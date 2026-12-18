@@ -265,3 +265,64 @@ describe("TripCache subscription lifecycle", () => {
     expect(pool.has("tripB")).toBe(false);
   });
 });
+
+describe("TripCache reads", () => {
+  it("shares one subscription between concurrent first reads", async () => {
+    const { cache, pool, getTripCalls } = makeCache();
+
+    const [a, b] = await Promise.all([cache.get("tripA"), cache.get("tripA")]);
+
+    expect(a).toBe(b);
+    expect(getTripCalls()).toBe(1);
+    expect(pool.created.get("tripA")).toHaveLength(1);
+  });
+});
+
+describe("TripCache edits made elsewhere", () => {
+  it("applies another client's edit to the cached trip without refetching", async () => {
+    const { cache, pool, getTripCalls } = makeCache();
+    await cache.get("tripA");
+    const client = pool.created.get("tripA")![0]!;
+
+    client.emit(
+      "remoteOp",
+      [{ p: ["title"], od: "tripA snapshot 1", oi: "Edited in the browser" }],
+      11,
+    );
+
+    const entry = await cache.getEntry("tripA");
+    expect(entry.snapshot.title).toBe("Edited in the browser");
+    expect(entry.version).toBe(11);
+    expect(getTripCalls()).toBe(1);
+  });
+
+  it("drops a trip whose cached copy can no longer take the edit, then refetches it", async () => {
+    const { cache, pool } = makeCache();
+    await cache.get("tripA");
+    const client = pool.created.get("tripA")![0]!;
+
+    client.emit("remoteOp", [{ p: ["itinerary", "sections", 3, "blocks", 0], li: {} }], 11);
+
+    expect(client.closeCalled).toBe(1);
+    expect(pool.has("tripA")).toBe(false);
+    expect((await cache.get("tripA")).title).toBe("tripA snapshot 2");
+  });
+});
+
+describe("TripCache.applyLocalOp", () => {
+  it("applies our own acknowledged op and adopts the new version", async () => {
+    const { cache } = makeCache();
+    await cache.get("tripA");
+
+    cache.applyLocalOp("tripA", [{ p: ["title"], od: "tripA snapshot 1", oi: "Renamed" }], 11);
+
+    const entry = await cache.getEntry("tripA");
+    expect(entry.snapshot.title).toBe("Renamed");
+    expect(entry.version).toBe(11);
+  });
+
+  it("ignores an op for a trip that isn't cached", () => {
+    const { cache } = makeCache();
+    expect(() => cache.applyLocalOp("tripA", [{ p: ["title"], oi: "x" }], 1)).not.toThrow();
+  });
+});
