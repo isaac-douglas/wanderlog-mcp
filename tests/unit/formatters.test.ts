@@ -259,6 +259,19 @@ describe("place lines", () => {
       "Pier\n    📝 first second third",
       "Pier · 📝 first\n      second   third",
     ],
+    [
+      "a note that is a nested list item",
+      place(
+        {},
+        {
+          text: {
+            ops: [{ insert: "a" }, { insert: "\n", attributes: { list: "bullet", indent: 1 } }],
+          },
+        },
+      ),
+      "Pier\n    📝 - a",
+      "Pier · 📝   - a",
+    ],
     ["a blank note", place({}, { text: rich("  \n \n") }), "Pier", "Pier"],
     [
       "a 120-character note",
@@ -451,6 +464,17 @@ describe("transit lines", () => {
   ]);
 });
 
+describe("transit lines with a placeless departure", () => {
+  renders([
+    [
+      "a time only",
+      { type: "bus", depart: {}, arrive: {} },
+      "🚌 bus · ? → ?",
+      "🚌 bus · ? → ? ·  → ",
+    ],
+  ]);
+});
+
 describe("rental car lines", () => {
   const at = (name: string, date?: string, time?: string) => ({ place: { name }, date, time });
 
@@ -591,10 +615,12 @@ describe("formatTrip – whole output", () => {
       section("hotels", { heading: " Stays " }),
       section("normal", { heading: undefined, text: rich("Intro\n") }),
       section("normal", { blocks: [] }),
+      section("normal", { date: "2026-05-03", heading: "Dated list" }),
       section("normal", { blocks: undefined }),
       section("normal", { blocks: [blankNote], text: rich("  \n") }),
       day("2026-05-03", { heading: " Arrival ", blocks: [blankNote, asBlock({ type: "x" })] }),
       day("2026-05-04", { heading: "  " }),
+      day("2026-05-04", { heading: undefined }),
       day(null, { heading: "Undated", blocks: [asBlock({ type: "x" })] }),
     ]);
     expect(formatTrip(trip, "concise")).toBe(
@@ -608,7 +634,9 @@ describe("formatTrip – whole output", () => {
         `📌 Places\n${line}`,
         `🏨 Stays\n${line}`,
         `📌 Places\nIntro\n${line}`,
+        `📌 Dated list\n${line}`,
         `📅 Sun May 3 — Arrival\n${line}`,
+        "📅 Mon May 4\n  (no plans)",
         "📅 Mon May 4\n  (no plans)",
         `📌 Undated\n${line}`,
       ].join("\n\n"),
