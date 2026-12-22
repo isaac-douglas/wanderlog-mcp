@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { WanderlogValidationError } from "../errors.js";
 import { formatTrip } from "../formatters/trip-summary.js";
 import { resolveDay } from "../resolvers/day.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const getGuideInputSchema = {
   guide_key: z
@@ -36,23 +37,14 @@ export type GetGuideArgs = {
   response_format?: "concise" | "detailed";
 };
 
-export async function getGuide(
-  ctx: AppContext,
-  args: GetGuideArgs,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function getGuide(ctx: AppContext, args: GetGuideArgs): Promise<ToolResult> {
+  return runTool(async () => {
     if (!args.guide_key || args.guide_key.trim().length === 0) {
       throw new WanderlogValidationError("guide_key is required");
     }
     const trip = await ctx.rest.getGuideContent(args.guide_key);
     const day = args.day ? resolveDay(trip, args.day) : undefined;
     const text = formatTrip(trip, args.response_format ?? "concise", day);
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const e =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: e }], isError: true };
-  }
+    return textResult(text);
+  });
 }

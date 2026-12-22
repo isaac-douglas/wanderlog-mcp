@@ -1,12 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createContext, type AppContext } from "../../src/context.ts";
+import type { AppContext } from "../../src/context.ts";
 import { addChecklist } from "../../src/tools/add-checklist.ts";
 import { addHotel } from "../../src/tools/add-hotel.ts";
 import { addNote } from "../../src/tools/add-note.ts";
 import { addPlace } from "../../src/tools/add-place.ts";
 import { annotatePlace } from "../../src/tools/annotate-place.ts";
 import { addSection } from "../../src/tools/add-section.ts";
-import { createTrip } from "../../src/tools/create-trip.ts";
 import { deleteSection } from "../../src/tools/delete-section.ts";
 import { getTrip } from "../../src/tools/get-trip.ts";
 import { moveBlock } from "../../src/tools/move-block.ts";
@@ -18,57 +17,42 @@ import { updateTripDates } from "../../src/tools/update-trip-dates.ts";
 import { updateSection } from "../../src/tools/update-section.ts";
 import { isChecklistBlock, isPlaceBlock } from "../../src/types.ts";
 import type { ChecklistBlock, NoteBlock } from "../../src/types.ts";
+import { openLiveSession, type LiveSession } from "../support/live.ts";
 
 /**
- * End-to-end mutation round trip. Creates a throwaway trip, exercises
- * add_place / add_hotel / remove_place, deletes the trip. Runs against
- * the live Wanderlog API.
- *
- * If this test leaves a stray trip behind (e.g. crash mid-run), it'll
- * show up in wanderlog.com labeled "WANDERDOG_TEST_<timestamp>" — delete
- * it manually.
+ * End-to-end mutation round trip on one throwaway trip: the tests run in order and build on
+ * each other.
  */
 describe("Mutation tools (live round-trip)", () => {
+  let session: LiveSession;
   let ctx: AppContext;
+  let createdText: string;
   let tripKey: string | undefined;
 
   beforeAll(async () => {
-    if (!process.env.WANDERLOG_COOKIE) {
-      throw new Error("WANDERLOG_COOKIE must be set");
-    }
-    ctx = createContext();
-    const user = await ctx.rest.getUser();
-    ctx.userId = user.id;
-  }, 20_000);
-
-  afterAll(async () => {
-    ctx?.pool.closeAll();
-    if (tripKey) {
-      try {
-        await ctx.rest.deleteTrip(tripKey);
-      } catch {
-        // best-effort cleanup
-      }
-    }
+    session = await openLiveSession();
+    ctx = session.ctx;
+    tripKey = await session.createTrip(
+      {
+        label: "mutations",
+        destination: "Lisbon",
+        start: "2099-01-01",
+        end: "2099-01-03",
+      },
+      (text) => {
+        createdText = text;
+      },
+    );
   });
 
-  it("creates a trip to Lisbon for 3 days", async () => {
-    const timestamp = Date.now();
-    const result = await createTrip(ctx, {
-      destination: "Lisbon",
-      start_date: "2099-01-01",
-      end_date: "2099-01-03",
-      title: `WANDERDOG_TEST_${timestamp}`,
-      privacy: "private",
-    });
-    expect(result.isError).not.toBe(true);
-    const text = result.content[0]!.text;
-    expect(text).toContain("Lisbon");
-    const keyMatch = /Key: (\w+)/.exec(text);
-    expect(keyMatch).not.toBeNull();
-    tripKey = keyMatch![1]!;
-    expect(tripKey.length).toBeGreaterThan(8);
-  }, 15_000);
+  afterAll(async () => {
+    await session?.close();
+  });
+
+  it("reports the new trip's destination and key", () => {
+    expect(createdText).toContain("Lisbon");
+    expect(tripKey!.length).toBeGreaterThan(8);
+  });
 
   it("get_trip returns the newly created trip with all expected day sections", async () => {
     expect(tripKey).toBeDefined();
@@ -217,7 +201,7 @@ describe("Mutation tools (live round-trip)", () => {
     expect(tripKey).toBeDefined();
     const added = await addPlace(ctx, {
       trip_key: tripKey!,
-      place: "Praça do Comércio",
+      place: "Time Out Market Lisboa",
       section: "Sights",
       note: "Preserve this integration-test note",
       start_time: "11:00",
@@ -227,7 +211,7 @@ describe("Mutation tools (live round-trip)", () => {
 
     const moved = await movePlace(ctx, {
       trip_key: tripKey!,
-      place_ref: "Praça do Comércio",
+      place_ref: "Time Out Market Lisboa",
       target_day: "day 2",
     });
     if (moved.isError) throw new Error(`move_place failed: ${moved.content[0]!.text}`);
@@ -236,15 +220,15 @@ describe("Mutation tools (live round-trip)", () => {
     const day2 = trip.itinerary.sections.find(
       (section) => section.mode === "dayPlan" && section.date === "2099-01-02",
     );
-    const praça = day2?.blocks.find(
-      (block) => isPlaceBlock(block) && /praça do comércio/i.test(block.place.name),
+    const market = day2?.blocks.find(
+      (block) => isPlaceBlock(block) && /time out market/i.test(block.place.name),
     );
-    expect(praça).toBeDefined();
-    if (praça && isPlaceBlock(praça)) {
-      expect(praça.startTime).toBe("11:00");
-      expect(praça.endTime).toBe("12:00");
+    expect(market).toBeDefined();
+    if (market && isPlaceBlock(market)) {
+      expect(market.startTime).toBe("11:00");
+      expect(market.endTime).toBe("12:00");
       expect(
-        praça.text?.ops?.some(
+        market.text?.ops?.some(
           (op) => typeof op.insert === "string" && op.insert.includes("integration-test note"),
         ),
       ).toBe(true);

@@ -1,10 +1,11 @@
 import WebSocket from "ws";
 
 const cookie = process.env.WANDERLOG_COOKIE;
-const tripKey = process.env.WANDERLOG_TRIP_KEY;
+// Read-only: npm run probe -- TRIP_KEY
+const tripKey = process.argv[2];
 
 if (!cookie || !tripKey) {
-  console.error("missing WANDERLOG_COOKIE or WANDERLOG_TRIP_KEY in env");
+  console.error("usage: WANDERLOG_COOKIE in .env, then npm run probe -- TRIP_KEY");
   process.exit(1);
 }
 

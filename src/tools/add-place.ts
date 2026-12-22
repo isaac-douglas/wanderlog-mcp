@@ -17,6 +17,7 @@ import {
   submitOp,
   validateTimeInputs,
 } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addPlaceInputSchema = {
   trip_key: z
@@ -101,11 +102,8 @@ type Args = {
   end_time?: string;
 };
 
-export async function addPlace(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     validateTimeInputs(args.start_time, args.end_time);
     if (!args.place && !args.place_id) {
       throw new WanderlogValidationError("At least one of place or place_id must be provided");
@@ -256,12 +254,6 @@ export async function addPlace(
       parts.push(`Note: "${preview}"`);
     }
     const text = parts.join(" ");
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

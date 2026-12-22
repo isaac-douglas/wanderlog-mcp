@@ -214,10 +214,7 @@ function matchPlaceName(trip: TripPlan, ref: string, mode: "exact" | "substring"
 function splitCompound(ref: string): { left: string; right: string } | null {
   const idx = ref.indexOf(" on ");
   if (idx < 0) return null;
-  const left = ref.slice(0, idx).trim();
-  const right = ref.slice(idx + 4).trim();
-  if (!left || !right) return null;
-  return { left, right };
+  return { left: ref.slice(0, idx).trim(), right: ref.slice(idx + 4).trim() };
 }
 
 function filterByContext(

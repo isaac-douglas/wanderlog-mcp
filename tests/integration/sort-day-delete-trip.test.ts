@@ -1,52 +1,32 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createContext, type AppContext } from "../../src/context.ts";
+import type { AppContext } from "../../src/context.ts";
 import { addNote } from "../../src/tools/add-note.ts";
 import { addPlace } from "../../src/tools/add-place.ts";
-import { createTrip } from "../../src/tools/create-trip.ts";
 import { deleteTrip } from "../../src/tools/delete-trip.ts";
 import { sortDay } from "../../src/tools/sort-day.ts";
+import { openLiveSession, type LiveSession } from "../support/live.ts";
 
-/**
- * Live round trip for sort_day and delete_trip on a throwaway trip. delete_trip is itself the
- * cleanup; afterAll only deletes the trip if the test failed before that point. A stray trip
- * shows up as "WANDERDOG_TEST_<timestamp>" on wanderlog.com.
- */
+/** Live round trip for sort_day and delete_trip on a throwaway trip. */
 describe("sort_day and delete_trip (live round-trip)", () => {
+  let session: LiveSession;
   let ctx: AppContext;
   let tripKey: string | undefined;
-  const title = `WANDERDOG_TEST_${Date.now()}`;
+  let title: string;
 
   beforeAll(async () => {
-    if (!process.env.WANDERLOG_COOKIE) {
-      throw new Error("WANDERLOG_COOKIE must be set");
-    }
-    ctx = createContext();
-    const user = await ctx.rest.getUser();
-    ctx.userId = user.id;
-
-    const created = await createTrip(ctx, {
+    session = await openLiveSession();
+    ctx = session.ctx;
+    tripKey = await session.createTrip({
+      label: "sort-day",
       destination: "Lisbon",
-      start_date: "2099-01-01",
-      end_date: "2099-01-02",
-      title,
-      privacy: "private",
+      start: "2099-01-01",
+      end: "2099-01-02",
     });
-    const keyMatch = /Key: (\w+)/.exec(created.content[0]!.text);
-    if (created.isError || !keyMatch) {
-      throw new Error(`create_trip failed: ${created.content[0]!.text}`);
-    }
-    tripKey = keyMatch[1]!;
-  }, 30_000);
+    title = (await ctx.rest.getTrip(tripKey)).title;
+  });
 
   afterAll(async () => {
-    ctx?.pool.closeAll();
-    if (tripKey) {
-      try {
-        await ctx.rest.deleteTrip(tripKey);
-      } catch {
-        // best-effort cleanup
-      }
-    }
+    await session?.close();
   });
 
   async function dayOneBlocks() {
@@ -102,8 +82,6 @@ describe("sort_day and delete_trip (live round-trip)", () => {
 
     const deleted = await deleteTrip(ctx, { trip_key: tripKey!, confirm_title: title });
     expect(deleted.isError).toBeUndefined();
-    const deletedKey = tripKey!;
-    tripKey = undefined;
-    await expect(ctx.rest.getTrip(deletedKey)).rejects.toThrow();
+    await expect(ctx.rest.getTrip(tripKey!)).rejects.toThrow(/not found/i);
   }, 30_000);
 });

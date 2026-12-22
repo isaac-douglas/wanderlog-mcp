@@ -11,6 +11,7 @@ import {
   validatePosition,
 } from "./organization-shared.js";
 import { describeSection, findBlockById, submitOp } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const movePlaceInputSchema = z.object({
   trip_key: z.string().min(1).describe("The trip containing the place to move."),
@@ -54,11 +55,8 @@ The optional position is 1-based among places at the destination; omitted means 
 
 type Args = z.infer<typeof movePlaceInputSchema>;
 
-export async function movePlace(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const resolved = resolvePlaceRef(trip, args.place_ref);
@@ -161,19 +159,8 @@ export async function movePlace(
     });
 
     const action = result.unchanged ? "Already positioned" : "Moved";
-    return {
-      content: [
-        {
-          type: "text",
-          text: `${action} ${result.placeName} from ${result.sourceLabel} to ${result.targetLabel} at place position ${result.position} in "${result.tripTitle}".`,
-        },
-      ],
-    };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(
+      `${action} ${result.placeName} from ${result.sourceLabel} to ${result.targetLabel} at place position ${result.position} in "${result.tripTitle}".`,
+    );
+  });
 }

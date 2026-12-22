@@ -3,6 +3,7 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { isCustomSection, resolveSectionRef, submitOp } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const deleteSectionInputSchema = {
   trip_key: z.string().min(1).describe("The trip to delete the section from."),
@@ -31,11 +32,8 @@ type Args = {
   section: string;
 };
 
-export async function deleteSection(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function deleteSection(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const resolved = resolveSectionRef(trip, args.section);
@@ -67,12 +65,6 @@ export async function deleteSection(
       return { label: section.heading || "(untitled)", tripTitle: trip.title };
     });
     const text = `Deleted section "${result.label}" from "${result.tripTitle}".`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

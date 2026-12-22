@@ -20,6 +20,7 @@ import {
   isValidDate,
   submitOp,
 } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const editFlightInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the flight."),
@@ -80,11 +81,8 @@ const EDITABLE_FIELDS = [
   "notes",
 ] as const;
 
-export async function editFlight(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     if (EDITABLE_FIELDS.every((field) => args[field] === undefined)) {
       throw new WanderlogValidationError(
         `At least one of ${EDITABLE_FIELDS.join(", ")} must be provided`,
@@ -158,14 +156,8 @@ export async function editFlight(
     const text = result.changed
       ? `Updated flight in "${result.tripTitle}" · ${result.label}.`
       : `Flight ${result.label} in "${result.tripTitle}" already has those values; nothing changed.`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }
 
 function resolveUniqueFlight(trip: TripPlan, ref: string, tripKey: string) {

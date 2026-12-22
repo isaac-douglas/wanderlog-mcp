@@ -174,7 +174,7 @@ export function formatBlockLine(block: Block, format: ResponseFormat): string | 
         return formatUnknownBlock(block as UnknownBlock);
     }
   } catch {
-    return `${block.type ?? "block"} (malformed)`;
+    return `${block.type} (malformed)`;
   }
 }
 
@@ -293,10 +293,10 @@ function formatFlightBlock(block: FlightBlock, format: ResponseFormat): string {
   return parts.join(" · ");
 }
 
-const TRANSIT_ICON: Record<string, string> = { train: "🚆", ferry: "⛴", bus: "🚌" };
+const TRANSIT_ICON: Record<TransitBlock["type"], string> = { train: "🚆", ferry: "⛴", bus: "🚌" };
 
 function formatTransitBlock(block: TransitBlock, format: ResponseFormat): string {
-  const icon = TRANSIT_ICON[block.type] ?? "🚆";
+  const icon = TRANSIT_ICON[block.type];
   const carrier = block.carrier ?? block.type;
   const from = block.depart?.place?.name ?? "?";
   const to = block.arrive?.place?.name ?? "?";

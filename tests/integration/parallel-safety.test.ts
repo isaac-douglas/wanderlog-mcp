@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createContext, type AppContext } from "../../src/context.ts";
+import type { AppContext } from "../../src/context.ts";
 import { annotatePlace } from "../../src/tools/annotate-place.ts";
 import { addPlace } from "../../src/tools/add-place.ts";
-import { createTrip } from "../../src/tools/create-trip.ts";
 import { removePlace } from "../../src/tools/remove-place.ts";
 import { isPlaceBlock } from "../../src/types.ts";
+import { openLiveSession, type LiveSession } from "../support/live.ts";
 
 /**
  * Isolated live test for the per-trip submit mutex introduced to fix the
@@ -13,39 +13,23 @@ import { isPlaceBlock } from "../../src/types.ts";
  * other mutation tests in the same run.
  */
 describe("Parallel write safety (live)", () => {
+  let session: LiveSession;
   let ctx: AppContext;
   let tripKey: string | undefined;
 
   beforeAll(async () => {
-    if (!process.env.WANDERLOG_COOKIE) {
-      throw new Error("WANDERLOG_COOKIE must be set");
-    }
-    ctx = createContext();
-    const user = await ctx.rest.getUser();
-    ctx.userId = user.id;
-
-    const timestamp = Date.now();
-    const create = await createTrip(ctx, {
+    session = await openLiveSession();
+    ctx = session.ctx;
+    tripKey = await session.createTrip({
+      label: "parallel",
       destination: "Lisbon",
-      start_date: "2099-06-01",
-      end_date: "2099-06-05",
-      title: `WANDERDOG_PARALLEL_${timestamp}`,
-      privacy: "private",
+      start: "2099-06-01",
+      end: "2099-06-05",
     });
-    if (create.isError) throw new Error(create.content[0]!.text);
-    const keyMatch = /Key: (\w+)/.exec(create.content[0]!.text);
-    tripKey = keyMatch![1]!;
-  }, 30_000);
+  });
 
   afterAll(async () => {
-    ctx?.pool.closeAll();
-    if (tripKey) {
-      try {
-        await ctx.rest.deleteTrip(tripKey);
-      } catch {
-        /* best-effort */
-      }
-    }
+    await session?.close();
   });
 
   it("five parallel add_place calls on the same trip all succeed with no conflicts or duplicates", async () => {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
 import { formatTripList } from "../formatters/trip-summary.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const listTripsInputSchema = {
   response_format: z
@@ -27,19 +27,10 @@ reservation confirmations into the trip; see also wanderlog_get_trip_forwarding_
 
 type Args = { response_format?: "concise" | "detailed" };
 
-export async function listTrips(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function listTrips(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const trips = await ctx.rest.listTrips();
     const text = formatTripList(trips, args.response_format ?? "concise");
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const e =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: e }], isError: true };
-  }
+    return textResult(text);
+  });
 }

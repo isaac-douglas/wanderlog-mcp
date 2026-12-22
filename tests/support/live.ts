@@ -1,0 +1,242 @@
+// The only way live tests may write to Wanderlog. It proves the account is the dedicated test
+// account, and refuses to change or delete a trip this run did not create.
+import { setTimeout as sleep } from "node:timers/promises";
+import { createContext, type AppContext } from "../../src/context.ts";
+import { WanderlogError, WanderlogNotFoundError } from "../../src/errors.ts";
+import { createTrip } from "../../src/tools/create-trip.ts";
+import type { RestClient } from "../../src/transport/rest.ts";
+import type { TripPlan, TripPlanSummary, User } from "../../src/types.ts";
+
+export const TITLE_PREFIX = "MCP test - ";
+const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+const BACKOFF_MS = [2_000, 5_000, 10_000];
+
+export function newRunId(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.GITHUB_RUN_ID) return `${env.GITHUB_RUN_ID}.${env.GITHUB_RUN_ATTEMPT ?? 1}`;
+  return `local-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+function isTransient(err: unknown): boolean {
+  if (!(err instanceof WanderlogError)) return false;
+  if (err.code === "network" || err.code === "upstream_error") return true;
+  return err.code === "unexpected_status" && err.message.includes(" 429 ");
+}
+
+/** Only for calls that are safe to repeat: reads and deletes. */
+export async function withBackoff<T>(run: () => Promise<T>, delays = BACKOFF_MS): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run();
+    } catch (err) {
+      if (!isTransient(err) || attempt >= delays.length) throw err;
+      await sleep(delays[attempt]);
+    }
+  }
+}
+
+/** A line break inside the cookie would make fetch print it in its error (public logs). */
+export function assertCookieShape(raw: string | undefined): void {
+  if (!raw?.trim()) throw new Error("WANDERLOG_COOKIE is not set");
+  if ([...raw.trim()].some((c) => c < " " || c > "~")) {
+    throw new Error("WANDERLOG_COOKIE contains a line break or other unprintable character");
+  }
+}
+
+/** Never names the signed-in user: the logs are public and it may be a personal account. */
+export async function assertTestAccount(
+  rest: Pick<RestClient, "getUser">,
+  expected: string | undefined,
+): Promise<User> {
+  if (!expected) {
+    throw new Error("WANDERLOG_TEST_USERNAME is not set; refusing to write to an unknown account");
+  }
+  const user = await withBackoff(() => rest.getUser());
+  if (user.username !== expected) {
+    throw new Error(
+      `The cookie does not belong to the test account "${expected}"; nothing was written`,
+    );
+  }
+  return user;
+}
+
+type CleanupRest = Pick<RestClient, "listTrips" | "getTrip" | "deleteTrip">;
+type Candidate = Pick<TripPlan, "title" | "userId" | "createdAt">;
+
+/** A leftover from an earlier run: ours, named by the helper, and provably over a day old. */
+export function isStaleTestTrip(trip: Candidate, userId: number, now: number): boolean {
+  if (trip.userId !== userId || !trip.title?.startsWith(TITLE_PREFIX)) return false;
+  // An unreadable date gives NaN, which compares false: keep the trip
+  return now - Date.parse(trip.createdAt) > STALE_AFTER_MS;
+}
+
+async function deleteIfPresent(rest: Pick<RestClient, "deleteTrip">, key: string): Promise<void> {
+  try {
+    await withBackoff(() => rest.deleteTrip(key));
+  } catch (err) {
+    if (!(err instanceof WanderlogNotFoundError)) throw err;
+  }
+}
+
+async function deleteMatching(
+  rest: CleanupRest,
+  titlePrefix: string,
+  matches: (trip: TripPlan) => boolean,
+): Promise<number> {
+  let deleted = 0;
+  for (const summary of await withBackoff(() => rest.listTrips())) {
+    if (!summary.title?.startsWith(titlePrefix)) continue;
+    let trip: TripPlan;
+    try {
+      trip = await withBackoff(() => rest.getTrip(summary.key));
+    } catch (err) {
+      if (err instanceof WanderlogNotFoundError) continue;
+      throw err;
+    }
+    if (!matches(trip)) continue;
+    await deleteIfPresent(rest, summary.key);
+    deleted++;
+  }
+  return deleted;
+}
+
+export function removeStaleTrips(
+  rest: CleanupRest,
+  userId: number,
+  now = Date.now(),
+): Promise<number> {
+  return deleteMatching(rest, TITLE_PREFIX, (trip) => isStaleTestTrip(trip, userId, now));
+}
+
+/** A delete can answer 200 and do nothing, so only the list says whether a trip is gone. */
+async function assertGone(
+  rest: Pick<RestClient, "listTrips">,
+  remains: (trip: TripPlanSummary) => boolean,
+): Promise<void> {
+  const left = (await withBackoff(() => rest.listTrips())).filter(remains).length;
+  if (left > 0) throw new Error(`Could not delete ${left} throwaway trip(s): still listed`);
+}
+
+/** Catches a trip this run created whose key never reached the suite that made it. */
+export async function removeRunTrips(
+  rest: CleanupRest,
+  userId: number,
+  runId: string,
+): Promise<number> {
+  const prefix = `${TITLE_PREFIX}${runId} `;
+  const deleted = await deleteMatching(rest, prefix, (trip) => trip.userId === userId);
+  await assertGone(rest, (trip) => !!trip.title?.startsWith(prefix));
+  return deleted;
+}
+
+/**
+ * Makes `ctx` refuse writes outside the trips it creates, whatever tool or test asks. Returns
+ * the keys of those trips that still exist.
+ */
+function guardContext(ctx: AppContext, created: Set<string>): Set<string> {
+  const owned = new Set<string>();
+  const refuse = (what: string) =>
+    new Error(`Live-test guard: refusing to ${what} a trip this run did not create`);
+  const { rest, pool } = ctx;
+
+  const create = rest.createTrip.bind(rest);
+  rest.createTrip = async (args) => {
+    if (!args.title?.startsWith(TITLE_PREFIX)) {
+      throw new Error(`Live-test guard: trip titles must start with "${TITLE_PREFIX}"`);
+    }
+    const trip = await create(args);
+    owned.add(trip.key);
+    created.add(trip.key);
+    return trip;
+  };
+
+  const remove = rest.deleteTrip.bind(rest);
+  rest.deleteTrip = async (key) => {
+    if (!owned.has(key)) throw refuse("delete");
+    await remove(key);
+    owned.delete(key);
+  };
+
+  rest.setCurrencyPreference = () =>
+    Promise.reject(new Error("Live-test guard: account settings are not to be changed"));
+
+  const get = pool.get.bind(pool);
+  const guarded = new WeakSet<object>();
+  pool.get = (key) => {
+    const client = get(key);
+    if (!guarded.has(client)) {
+      guarded.add(client);
+      const submit = client.submit.bind(client);
+      client.submit = (ops) => (owned.has(key) ? submit(ops) : Promise.reject(refuse("edit")));
+    }
+    return client;
+  };
+
+  return owned;
+}
+
+type NewTrip = { label: string; destination: string; start: string; end: string };
+
+export type LiveSession = {
+  ctx: AppContext;
+  user: User;
+  /** Creates an empty private throwaway trip and returns its key. */
+  createTrip(trip: NewTrip, onResult?: (text: string) => void): Promise<string>;
+  /** For code that writes around `ctx`, such as a raw socket. */
+  assertOwned(key: string): void;
+  /** Deletes every trip this session created; throws if one could not be deleted. */
+  close(): Promise<void>;
+};
+
+export async function openLiveSession(): Promise<LiveSession> {
+  const { env } = process;
+  assertCookieShape(env.WANDERLOG_COOKIE);
+  const ctx = createContext();
+  const created = new Set<string>();
+  const owned = guardContext(ctx, created);
+  const user = await assertTestAccount(ctx.rest, env.WANDERLOG_TEST_USERNAME);
+  ctx.userId = user.id;
+  const runId = env.WANDERLOG_TEST_RUN_ID ?? newRunId(env);
+  const paceMs = Number(env.WANDERLOG_TEST_PACE_MS ?? 2_000);
+
+  return {
+    ctx,
+    user,
+    async createTrip({ label, destination, start, end }, onResult) {
+      await sleep(paceMs);
+      const result = await createTrip(ctx, {
+        destination,
+        start_date: start,
+        end_date: end,
+        title: `${TITLE_PREFIX}${runId} ${label}`,
+        privacy: "private",
+      });
+      const text = result.content[0]!.text;
+      const key = /Key: (\w+)/.exec(text)?.[1];
+      if (result.isError || !key || !owned.has(key)) throw new Error(`create_trip failed: ${text}`);
+      onResult?.(text);
+      return key;
+    },
+    assertOwned(key) {
+      if (!owned.has(key)) {
+        throw new Error("Live-test guard: refusing to touch a trip this run did not create");
+      }
+    },
+    async close() {
+      ctx.tripCache.clear();
+      ctx.pool.closeAll();
+      const failures: unknown[] = [];
+      for (const key of [...owned]) {
+        try {
+          await deleteIfPresent(ctx.rest, key);
+          owned.delete(key);
+        } catch (err) {
+          failures.push(err);
+        }
+      }
+      if (failures.length > 0) {
+        throw new AggregateError(failures, "Could not delete throwaway trips");
+      }
+      await assertGone(ctx.rest, (trip) => created.has(trip.key));
+    },
+  };
+}

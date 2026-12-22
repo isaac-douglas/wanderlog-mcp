@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
 import { findStopMatches, formatStop } from "./journal-shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const listJournalInputSchema = {
   trip_key: z.string().min(1).describe("The trip whose journal to list."),
@@ -33,11 +33,8 @@ type Args = {
   date?: string;
 };
 
-export async function listJournal(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function listJournal(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const trip = await ctx.tripCache.get(args.trip_key);
     const matches = findStopMatches(trip, { title: args.title, date: args.date });
     const summary = trip.itinerary.journal?.summary?.trim();
@@ -47,25 +44,14 @@ export async function listJournal(
       const text = filtered
         ? `No journal stops match those filters in "${trip.title}".`
         : `"${trip.title}" has no journal stops yet. Add one with wanderlog_add_journal.`;
-      return { content: [{ type: "text", text }] };
+      return textResult(text);
     }
 
     const lines = matches.map((m, i) => `  ${i + 1}. ${formatStop(m.stop)}`).join("\n");
     const noun = matches.length === 1 ? "stop" : "stops";
     const summaryLine = summary ? `\n\nJournal summary: "${summary}"` : "";
-    return {
-      content: [
-        {
-          type: "text",
-          text: `${matches.length} journal ${noun} in "${trip.title}":\n${lines}${summaryLine}`,
-        },
-      ],
-    };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(
+      `${matches.length} journal ${noun} in "${trip.title}":\n${lines}${summaryLine}`,
+    );
+  });
 }

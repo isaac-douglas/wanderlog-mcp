@@ -35,23 +35,23 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 
 ## Architecture
 
-| Layer                 | Files                                        | Role                                                                                           |
-| --------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Entry                 | `src/index.ts` (stdio), `src/http.ts` (HTTP) | Config, auth, transport                                                                        |
-| Registration          | `src/server.ts`                              | All tools, `requireAuth`, server instructions                                                  |
-| Tools                 | `src/tools/`                                 | One file per tool plus `*-shared.ts` and `shared.ts` (locking, section lookup, block builders) |
-| Resolvers, formatters | `src/resolvers/`, `src/formatters/`          | Natural-language refs to days/places/flights; trip to text                                     |
-| Cache                 | `src/cache/trip-cache.ts`                    | One live snapshot per trip, updated by ops                                                     |
-| OT                    | `src/ot/apply.ts`, `src/rich-text.ts`        | Apply JSON0 ops (and rich-text Deltas) locally                                                 |
-| Transport             | `src/transport/rest.ts`, `sharedb.ts`        | REST calls; one WebSocket per trip                                                             |
+| Layer                 | Files                                        | Role                                                                                                                                      |
+| --------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Entry                 | `src/index.ts` (stdio), `src/http.ts` (HTTP) | Config, auth, transport                                                                                                                   |
+| Registration          | `src/server.ts`                              | All tools, `requireAuth`, server instructions                                                                                             |
+| Tools                 | `src/tools/`                                 | One file per tool plus `*-shared.ts`, `tool-result.ts` (results, error mapping) and `shared.ts` (locking, section lookup, block builders) |
+| Resolvers, formatters | `src/resolvers/`, `src/formatters/`          | Natural-language refs to days/places/flights; trip to text                                                                                |
+| Cache                 | `src/cache/trip-cache.ts`                    | One live snapshot per trip, updated by ops                                                                                                |
+| OT                    | `src/ot/apply.ts`, `src/rich-text.ts`        | Apply JSON0 ops (and rich-text Deltas) locally                                                                                            |
+| Transport             | `src/transport/rest.ts`, `sharedb.ts`        | REST calls; one WebSocket per trip                                                                                                        |
 
 - **Read:** tool → `tripCache.read` (warm snapshot; else subscribe, falling back to REST after 5 s) → formatter. Only `get_trip` does this: the other read tools use `tripCache.get`, and `search_places` and all writes use `getEntry`; both wait for the subscription.
 - **Write:** tool → `submitOp` (per-trip lock, cache entry) → resolve targets in `entry.snapshot` → build JSON0 ops → `submit` (waits for ack, retries rate limits) → `tripCache.applyLocalOp`. Other clients' ops arrive as `remoteOp` events and are applied to the snapshot.
 
 ### Adding a tool
 
-1. `src/tools/<name>.ts`: export the input schema (zod), description and handler. Return `{content, isError?}`; turn `WanderlogError` into `toUserMessage()`.
-2. Register it in `src/server.ts` wrapped in `requireAuth`; update `SERVER_INSTRUCTIONS` if agents need to know when to use it.
+1. `src/tools/<name>.ts`: export the input schema (zod), description and handler. Wrap the handler body in `runTool` and return `textResult` or `errorResult` (`tool-result.ts`). Throw `WanderlogError` for failures; `runTool` turns anything thrown into an error result, so don't write your own `try`/`catch` for that.
+2. Register it in `src/server.ts` with `tool(name, { title, description, inputSchema, annotations? }, handler)`, which adds the auth check and checks the handler's args against the schema; update `SERVER_INSTRUCTIONS` if agents need to know when to use it.
 3. Add its success and failure case to `tests/unit/e2e/tool-cases.ts`, and every other option to `param-cases.ts`.
 4. Add unit tests and a row in the README tool table.
 
@@ -94,7 +94,15 @@ Also:
 - Raising a baseline number (CI warns) or adding `// Stryker disable` needs a justification: in the commit message for a raise, in the comment for a disable (lint requires one).
 - Run unit tests with `npm test`. Bare `vitest run` also picks up the live tests.
 
-**Live tests** (`npm run test:integration`, `npm run probe`) hit real wanderlog.com. `probe.mjs` sends `WANDERLOG_COOKIE` as the whole header, so it needs the `connect.sid=` prefix. Run them for `src/transport/**` or `src/tools/**` changes when credentials are available. Only touch throwaway trips you created: set `WANDERLOG_TRIP_KEY` to one (some tests otherwise default to a key that is not ours).
+**Live tests** (`npm run test:integration`, `npm run probe`) hit real wanderlog.com. `npm run probe -- TRIP_KEY` only reads; `probe.mjs` sends `WANDERLOG_COOKIE` as the whole header, so it needs the `connect.sid=` prefix. Run them for `src/transport/**` or `src/tools/**` changes when credentials are available; CI runs the integration tests nightly and on demand (`.github/workflows/live.yml`, `main` only, never on PRs).
+
+Rules for integration tests (`tests/integration/`):
+
+- Get a context only from `openLiveSession()` (`tests/support/live.ts`). It writes nothing unless the signed-in username equals `WANDERLOG_TEST_USERNAME`, and refuses to edit or delete a trip the run did not create. Never use a personal account or an existing trip.
+- Create trips with `session.createTrip` (titled `MCP test - <run id> <label>`) and delete them with `session.close()` in `afterAll`. Each run first removes leftovers with that prefix that are over a day old.
+- Logs are public: never print or assert on a whole user object, a cookie or request headers.
+- Be gentle: files run one at a time; don't provoke rate limiting.
+- `protocol.test.ts` checks the facts the fake relies on. `npm run test:integration:offline` runs the whole suite against the fake, so keep it passing; it proves nothing about the real service.
 
 ## Don't
 

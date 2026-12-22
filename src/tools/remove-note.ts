@@ -5,6 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import type { NoteBlock, QuillDelta, TripPlan } from "../types.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const removeNoteInputSchema = {
   trip_key: z.string().min(1).describe("The trip to remove from."),
@@ -85,11 +86,8 @@ function notePreview(plainText: string): string {
   return flat.length > 60 ? `${flat.slice(0, 57)}…` : flat;
 }
 
-export async function removeNote(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function removeNote(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const matches = findNoteMatches(trip, args.text, args.day);
@@ -103,15 +101,9 @@ export async function removeNote(
           .join("\n");
         const suffix = matches.length > 5 ? `\n  (${matches.length - 5} more…)` : "";
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `"${args.text}" matches ${matches.length} notes:\n${lines}${suffix}\n\nCall again with a more specific substring to identify the one you want.`,
-              },
-            ],
-            isError: true,
-          },
+          response: errorResult(
+            `"${args.text}" matches ${matches.length} notes:\n${lines}${suffix}\n\nCall again with a more specific substring to identify the one you want.`,
+          ),
         };
       }
       const { sectionIndex, blockIndex, block, plainText } = matches[0]!;
@@ -128,12 +120,6 @@ export async function removeNote(
     });
     if ("response" in result && result.response) return result.response;
     const text = `Removed note "${notePreview(result.plainText)}" from "${result.tripTitle}".`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

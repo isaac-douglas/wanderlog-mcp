@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { WanderlogValidationError } from "../errors.js";
 import type { PlaceSuggestion } from "../types.js";
 import { findTripCenter } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const searchPlacesInputSchema = {
   trip_key: z
@@ -42,11 +43,8 @@ type Args = {
   response_format?: "concise" | "detailed";
 };
 
-export async function searchPlaces(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function searchPlaces(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const entry = await ctx.tripCache.getEntry(args.trip_key);
     const trip = entry.snapshot;
     const center = findTripCenter(trip, entry.geos);
@@ -65,25 +63,14 @@ export async function searchPlaces(
     });
 
     if (predictions.length === 0) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: `No results for "${args.query}" near ${trip.title}. Try broadening the query.`,
-          },
-        ],
-      };
+      return textResult(
+        `No results for "${args.query}" near ${trip.title}. Try broadening the query.`,
+      );
     }
 
     const text = formatPredictions(predictions, args.response_format ?? "concise");
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const e =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: e }], isError: true };
-  }
+    return textResult(text);
+  });
 }
 
 function formatPredictions(predictions: PlaceSuggestion[], format: "concise" | "detailed"): string {

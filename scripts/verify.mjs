@@ -1,7 +1,13 @@
 import { spawn } from "node:child_process";
 
 // Each lane runs concurrently; steps within a lane depend on the one before
-const lanes = [["format:check"], ["lint"], ["typecheck"], ["knip"], ["build", "test:coverage"]];
+const lanes = [
+  ["format:check"],
+  ["lint"],
+  ["typecheck"],
+  ["knip"],
+  ["build", "test:coverage", "test:integration:fake"],
+];
 
 function run(step) {
   return new Promise((resolve) => {

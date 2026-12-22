@@ -1,21 +1,20 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createContext, type AppContext } from "../../src/context.ts";
-import { createTrip } from "../../src/tools/create-trip.ts";
+import type { AppContext } from "../../src/context.ts";
 import { addExpense } from "../../src/tools/add-expense.ts";
 import { listExpenses } from "../../src/tools/list-expenses.ts";
 import { editExpense } from "../../src/tools/edit-expense.ts";
 import { removeExpense } from "../../src/tools/remove-expense.ts";
 import type { Expense, TripPlan } from "../../src/types.ts";
+import { openLiveSession, type LiveSession } from "../support/live.ts";
 
 /**
  * Live round-trip for the budget-expense tools against the real Wanderlog API.
  * Creates a throwaway trip, adds an UNLINKED expense (no place required), then
  * lists / edits / removes it — re-reading the server via REST between steps for
- * authoritative assertions. Deletes the trip in afterAll.
- *
- * A stray trip from a mid-run crash shows up as "WANDERDOG_TEST_<timestamp>".
+ * authoritative assertions.
  */
 describe("Expense tools (live round-trip)", () => {
+  let session: LiveSession;
   let ctx: AppContext;
   let tripKey: string | undefined;
 
@@ -23,38 +22,19 @@ describe("Expense tools (live round-trip)", () => {
     (trip.itinerary.budget?.expenses ?? []).find((e) => e.description === desc);
 
   beforeAll(async () => {
-    if (!process.env.WANDERLOG_COOKIE) {
-      throw new Error("WANDERLOG_COOKIE must be set");
-    }
-    ctx = createContext();
-    const user = await ctx.rest.getUser();
-    ctx.userId = user.id;
-  }, 20_000);
-
-  afterAll(async () => {
-    ctx?.pool.closeAll();
-    if (tripKey) {
-      try {
-        await ctx.rest.deleteTrip(tripKey);
-      } catch {
-        // best-effort cleanup
-      }
-    }
+    session = await openLiveSession();
+    ctx = session.ctx;
+    tripKey = await session.createTrip({
+      label: "expenses",
+      destination: "Tokyo",
+      start: "2099-02-01",
+      end: "2099-02-03",
+    });
   });
 
-  it("creates a throwaway trip", async () => {
-    const result = await createTrip(ctx, {
-      destination: "Tokyo",
-      start_date: "2099-02-01",
-      end_date: "2099-02-03",
-      title: `WANDERDOG_TEST_${Date.now()}`,
-      privacy: "private",
-    });
-    expect(result.isError).not.toBe(true);
-    const keyMatch = /Key: (\w+)/.exec(result.content[0]!.text);
-    expect(keyMatch).not.toBeNull();
-    tripKey = keyMatch![1]!;
-  }, 15_000);
+  afterAll(async () => {
+    await session?.close();
+  });
 
   it("add_expense adds an UNLINKED expense (no place required)", async () => {
     expect(tripKey).toBeDefined();

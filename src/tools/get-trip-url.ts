@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
 import type { TripPlan } from "../types.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const getTripUrlInputSchema = {
   trip_key: z.string().min(1).describe("The trip key from wanderlog_list_trips."),
@@ -43,11 +43,8 @@ export function buildTripUrl(
   return `${baseUrl}/plan/${pickKey(trip, mode)}`;
 }
 
-export async function getTripUrl(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function getTripUrl(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const trip = await ctx.tripCache.get(args.trip_key);
     const mode = args.mode ?? "edit";
     const url = buildTripUrl(trip, mode, ctx.config.baseUrl);
@@ -58,12 +55,6 @@ export async function getTripUrl(
         : mode === "suggest"
           ? "\n(Suggest-mode link — collaborators can propose changes.)"
           : "";
-    return { content: [{ type: "text", text: `${url}${suffix}` }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(`${url}${suffix}`);
+  });
 }

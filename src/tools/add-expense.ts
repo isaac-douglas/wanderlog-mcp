@@ -5,6 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { isPlaceBlock } from "../types.js";
 import { generateBlockId, requireUserId, submitOp } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addExpenseInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the expense to."),
@@ -70,11 +71,8 @@ type Args = {
   date?: string;
 };
 
-export async function addExpense(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const userId = requireUserId(ctx);
     const expenseDate = args.date ?? new Date().toISOString().slice(0, 10);
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
@@ -92,14 +90,9 @@ export async function addExpense(
             return `  ${i + 1}. ${name} (${loc})`;
           });
           return {
-            response: {
-              content: [
-                {
-                  type: "text" as const,
-                  text: `Multiple places match "${args.place}":\n${lines.join("\n")}\n\nRetry with a more specific reference.`,
-                },
-              ],
-            },
+            response: textResult(
+              `Multiple places match "${args.place}":\n${lines.join("\n")}\n\nRetry with a more specific reference.`,
+            ),
           };
         }
         if (resolved.kind === "none") {
@@ -149,12 +142,6 @@ export async function addExpense(
     const currencyLabel = args.currency.toUpperCase();
     const linkLabel = args.place ? ` (linked to ${args.place})` : "";
     const text = `Added expense: ${currencyLabel} ${args.amount} for "${args.description}"${linkLabel} in "${result.tripTitle}".`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

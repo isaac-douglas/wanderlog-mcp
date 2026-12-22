@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogNotFoundError } from "../errors.js";
+import { WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import type { ChecklistBlock, NoteBlock, QuillDelta, TripPlan } from "../types.js";
@@ -8,6 +8,7 @@ import { isChecklistBlock, isPlaceBlock } from "../types.js";
 import { markdownToDelta } from "../rich-text.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { extractDeltaText } from "./remove-note.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const editNoteInputSchema = {
   trip_key: z.string().min(1).describe("The trip to edit."),
@@ -197,11 +198,8 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
   return targets;
 }
 
-export async function editNote(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const targets = findEditTargets(trip, args.old_text, args.day);
@@ -215,29 +213,17 @@ export async function editNote(
           .join("\n");
         const suffix = targets.length > 5 ? `\n  (${targets.length - 5} more…)` : "";
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `"${args.old_text}" matches ${targets.length} notes:\n${lines}${suffix}\n\nCall again with a more specific substring to identify the one you want.`,
-              },
-            ],
-            isError: true,
-          },
+          response: errorResult(
+            `"${args.old_text}" matches ${targets.length} notes:\n${lines}${suffix}\n\nCall again with a more specific substring to identify the one you want.`,
+          ),
         };
       }
       const target = targets[0]!;
       if (target.kind === "rich-text" && target.crossesBoundary) {
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `Cannot replace "${args.old_text}": the match crosses a formatting boundary (e.g. a link or bold section). Use a more specific substring that stays within one formatting run.`,
-              },
-            ],
-            isError: true,
-          },
+          response: errorResult(
+            `Cannot replace "${args.old_text}": the match crosses a formatting boundary (e.g. a link or bold section). Use a more specific substring that stays within one formatting run.`,
+          ),
         };
       }
       let ops: Json0Op[];
@@ -261,19 +247,8 @@ export async function editNote(
 
     const oldPreview = previewText(args.old_text);
     const newPreview = previewText(args.new_text || "(empty)");
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Updated ${result.targetLabel} in "${result.tripTitle}". Changed "${oldPreview}" → "${newPreview}".`,
-        },
-      ],
-    };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(
+      `Updated ${result.targetLabel} in "${result.tripTitle}". Changed "${oldPreview}" → "${newPreview}".`,
+    );
+  });
 }

@@ -1,55 +1,32 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createContext, type AppContext } from "../../src/context.ts";
+import type { AppContext } from "../../src/context.ts";
 import { addCarRental } from "../../src/tools/add-car-rental.ts";
 import { addTransit } from "../../src/tools/add-transit.ts";
-import { createTrip } from "../../src/tools/create-trip.ts";
+import { openLiveSession, type LiveSession } from "../support/live.ts";
 
 /**
  * End-to-end round trip for the transit and rental-car tools. Creates a
  * throwaway trip, exercises add_transit (ferry + bus sharing one section)
- * and add_car_rental, then deletes the trip. Runs against the live
- * Wanderlog API.
- *
- * If this test leaves a stray trip behind (e.g. crash mid-run), it'll
- * show up in wanderlog.com labeled "WANDERDOG_TEST_<timestamp>" — delete
- * it manually.
+ * and add_car_rental.
  */
 describe("Transit & rental-car tools (live round-trip)", () => {
+  let session: LiveSession;
   let ctx: AppContext;
   let tripKey: string | undefined;
 
   beforeAll(async () => {
-    if (!process.env.WANDERLOG_COOKIE) {
-      throw new Error("WANDERLOG_COOKIE must be set");
-    }
-    ctx = createContext();
-    const user = await ctx.rest.getUser();
-    ctx.userId = user.id;
-
-    const result = await createTrip(ctx, {
+    session = await openLiveSession();
+    ctx = session.ctx;
+    tripKey = await session.createTrip({
+      label: "transit",
       destination: "Guadeloupe",
-      start_date: "2099-01-01",
-      end_date: "2099-01-10",
-      title: `WANDERDOG_TEST_${Date.now()}`,
-      privacy: "private",
+      start: "2099-01-01",
+      end: "2099-01-10",
     });
-    if (result.isError) {
-      throw new Error(`create_trip failed: ${result.content[0]!.text}`);
-    }
-    const keyMatch = /Key: (\w+)/.exec(result.content[0]!.text);
-    expect(keyMatch).not.toBeNull();
-    tripKey = keyMatch![1]!;
-  }, 30_000);
+  });
 
   afterAll(async () => {
-    ctx?.pool.closeAll();
-    if (tripKey) {
-      try {
-        await ctx.rest.deleteTrip(tripKey);
-      } catch {
-        // best-effort cleanup
-      }
-    }
+    await session?.close();
   });
 
   it("adds a ferry and a bus into a shared transit section", async () => {

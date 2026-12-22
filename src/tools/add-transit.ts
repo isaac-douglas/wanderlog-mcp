@@ -1,6 +1,5 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
 import type { TransitEndpoint } from "../types.js";
 import {
   buildTransitBlock,
@@ -10,6 +9,7 @@ import {
   submitOp,
   validateChronology,
 } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addTransitInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the transit leg to."),
@@ -64,11 +64,8 @@ type Args = {
   notes?: string;
 };
 
-export async function addTransit(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function addTransit(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     validateChronology(
       "depart",
       args.depart_date,
@@ -109,12 +106,6 @@ export async function addTransit(
     });
 
     const text = `Added ${args.type} ${args.carrier} to "${tripTitle}" · ${fromPlace.name} → ${toPlace.name} · ${args.depart_date} ${args.depart_time}.`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

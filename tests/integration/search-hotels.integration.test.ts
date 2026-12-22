@@ -1,12 +1,21 @@
-import { describe, expect, it } from "vitest";
-import { createContext } from "../../src/context.ts";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { searchHotels } from "../../src/tools/search-hotels.ts";
+import { openLiveSession, type LiveSession } from "../support/live.ts";
 
-const HAS_COOKIE = Boolean(process.env.WANDERLOG_COOKIE);
+// Read-only, so it needs no trip
+describe("wanderlog_search_hotels (integration)", () => {
+  let session: LiveSession;
 
-describe.skipIf(!HAS_COOKIE)("wanderlog_search_hotels (integration)", () => {
+  beforeAll(async () => {
+    session = await openLiveSession();
+  });
+
+  afterAll(async () => {
+    await session?.close();
+  });
+
   it("returns offers for Bangkok with valid shape", async () => {
-    const ctx = createContext();
+    const { ctx } = session;
     // Use ~30 days out to avoid date-too-soon edge cases
     const start = new Date(Date.now() + 30 * 86400e3);
     const end = new Date(Date.now() + 32 * 86400e3);
