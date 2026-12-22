@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org/)
 
-> This is a fork of [shaikhspeare/wanderlog-mcp](https://github.com/shaikhspeare/wanderlog-mcp). It is not published to npm: `npx wanderlog-mcp` in the instructions below installs the upstream package. To run the fork, use `npx https://github.com/isaac-douglas/wanderlog-mcp/releases/download/vVERSION/wanderlog-mcp-VERSION.tgz`, replacing `VERSION` with one from its [releases](https://github.com/isaac-douglas/wanderlog-mcp/releases) (none until the first fork release). Change the version to update: npx caches by URL, so a fixed `latest` link would keep running the old build.
+> This is [isaac-douglas](https://github.com/isaac-douglas)'s fork of [shaikhspeare/wanderlog-mcp](https://github.com/shaikhspeare/wanderlog-mcp), which did the original work. It is not published to npm: `npx wanderlog-mcp` installs the upstream package, not this one.
 
 An MCP server that lets Claude (or any MCP-compatible agent) view and build [Wanderlog](https://wanderlog.com) trip itineraries through conversation.
 
@@ -12,20 +12,6 @@ Instead of clicking through the Wanderlog UI to plan a trip, you just ask:
 > _"Create a 14-day Japan Golden Route trip — Tokyo, Hakone, Kyoto, Nara, and Osaka."_
 
 The agent calls the tools, interleaves places and notes for each day, adds hotel blocks, ferries, buses, trains, rental cars, and checklists, and you end up with a fully populated Wanderlog trip in a few minutes.
-
-**See a real example:** [14-day Japan Golden Route](https://wanderlog.com/view/dmvegdhqsa/japan-golden-route--tokyo--hakone--kyoto--nara--osaka) — built entirely by an AI agent using this MCP server.
-
-## What's New (Unreleased)
-
-- `wanderlog_add_flight` and `wanderlog_edit_flight` — add a flight to the trip's Flights section (created if missing) and correct an existing flight's airports, local dates/times, confirmation number, or notes. Flights are referenced by code (`"UA3553"`, `"UA 3553"`), route (`"EWR-YYZ"`), or ordinal (`"1st flight"`); ambiguous references list the candidates instead of guessing. Flight notes now show up in `wanderlog_get_trip`.
-- Place and custom-list ordering tools support explicit 1-based positions with safe boundary validation.
-- `wanderlog_move_place` moves an existing place between custom lists and itinerary days while preserving its complete metadata.
-- Custom-list lifecycle operations now reject duplicate or ambiguous section headings instead of silently changing the first match.
-- `wanderlog_search_hotels` — search Wanderlog's hotel aggregator across airbnb, expedia, google, and kayak. Returns ranked offers with per-vendor price comparison and faceted filter discovery so the LLM never has to memorise Wanderlog's internal enum values.
-- A failed startup authentication probe now gets one shared retry on the first tool call, allowing valid sessions to recover from a transient network or proxy error without restarting the server.
-- `wanderlog_add_place` accepts an optional `place_id`, so `wanderlog_search_places` (`response_format: "detailed"`) now has somewhere to send its results — pass the id straight through to add the exact candidate when a name matches multiple branches or the wrong city, instead of hoping the top autocomplete match is right.
-- `wanderlog_annotate_place` now replaces a place's existing note instead of appending the new text to it, including notes that contain images.
-- Place lookups no longer fail with "Place not found" when Wanderlog's autocomplete returns an entry with no place ID ahead of the real result. This affected adding places, hotels, journal stops and transit endpoints, and `wanderlog_search_places` listed those entries as `undefined`.
 
 ## What's New in v0.3.1
 
@@ -109,7 +95,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_search_hotels`             | Search Wanderlog's hotel aggregator (airbnb/expedia/google/kayak) with per-vendor deal comparison |
 | `wanderlog_create_trip`               | Create a new trip with destination + date range                                                   |
 | `wanderlog_delete_trip`               | Permanently delete a trip; requires its exact title as confirmation                               |
-| `wanderlog_add_place`                 | Add a place to a specific day or general list                                                     |
+| `wanderlog_add_place`                 | Add a place to a day or list, by name or by `place_id` from a detailed search                     |
 | `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice)                                             |
 | `wanderlog_edit_note`                 | Find-and-replace text in notes, place annotations, and checklists                                 |
 | `wanderlog_remove_note`               | Remove a standalone note block by natural-language reference                                      |
@@ -124,7 +110,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_list_expenses`             | List budget expenses, optionally filtered by description / date / amount / currency               |
 | `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)           |
 | `wanderlog_edit_expense`              | Change a budget expense's description, amount, currency, category, or date                        |
-| `wanderlog_annotate_place`            | Update an existing place with a note, start/end time, or both                                     |
+| `wanderlog_annotate_place`            | Set a place's note (replacing the old one), start/end time, or both                               |
 | `wanderlog_remove_place`              | Remove a place by natural-language reference                                                      |
 | `wanderlog_move_block`                | Move an existing place or reservation block within its current section                            |
 | `wanderlog_move_place`                | Move an existing place to another undated list or itinerary day, preserving its metadata          |
@@ -148,6 +134,11 @@ Create one with `wanderlog_add_section`, rename it with `wanderlog_update_sectio
 it with `wanderlog_delete_section`. Deleting is destructive: every block in that section is
 removed. Section headings used by these tools must be unique (matching ignores case); ambiguous
 or duplicate targets return errors without submitting a mutation.
+
+### Referring to flights
+
+`wanderlog_edit_flight` accepts a flight code (`UA3553` or `UA 3553`), a route (`EWR-YYZ`) or an
+ordinal (`1st flight`). An ambiguous reference lists the candidates and changes nothing.
 
 ### Moving places between lists and days
 
@@ -204,11 +195,19 @@ Wanderlog doesn't have a public API, so wanderlog-mcp authenticates using your b
 
 ### Step 2 — Configure your MCP client
 
+The examples run a release tarball. Replace `VERSION` (in both places) with a version from the
+[releases page](https://github.com/isaac-douglas/wanderlog-mcp/releases), and change it to update:
+npx caches by URL, so a `latest` link would keep running the old build.
+
+If there is no release yet, or you want to run from source, clone the repository, run
+`npm ci && npm run build`, and use `node` with the argument `/absolute/path/to/wanderlog-mcp/dist/index.js`
+in place of `npx` and the URL.
+
 #### Claude Code
 
 ```bash
-claude mcp add wanderlog-mcp npx wanderlog-mcp \
-  --env WANDERLOG_COOKIE="s%3A...your value here..."
+claude mcp add wanderlog-mcp --env WANDERLOG_COOKIE="s%3A...your value here..." \
+  -- npx https://github.com/isaac-douglas/wanderlog-mcp/releases/download/vVERSION/wanderlog-mcp-VERSION.tgz
 ```
 
 #### Claude Desktop
@@ -224,7 +223,9 @@ Edit `claude_desktop_config.json`:
   "mcpServers": {
     "wanderlog": {
       "command": "npx",
-      "args": ["wanderlog-mcp"],
+      "args": [
+        "https://github.com/isaac-douglas/wanderlog-mcp/releases/download/vVERSION/wanderlog-mcp-VERSION.tgz"
+      ],
       "env": {
         "WANDERLOG_COOKIE": "s%3A...your value here..."
       }
@@ -244,7 +245,9 @@ Settings → MCP → Add server, or edit `~/.cursor/mcp.json`:
   "mcpServers": {
     "wanderlog": {
       "command": "npx",
-      "args": ["wanderlog-mcp"],
+      "args": [
+        "https://github.com/isaac-douglas/wanderlog-mcp/releases/download/vVERSION/wanderlog-mcp-VERSION.tgz"
+      ],
       "env": {
         "WANDERLOG_COOKIE": "s%3A...your value here..."
       }
@@ -263,7 +266,9 @@ Add to your workspace `.vscode/mcp.json`:
     "wanderlog": {
       "type": "stdio",
       "command": "npx",
-      "args": ["wanderlog-mcp"],
+      "args": [
+        "https://github.com/isaac-douglas/wanderlog-mcp/releases/download/vVERSION/wanderlog-mcp-VERSION.tgz"
+      ],
       "env": {
         "WANDERLOG_COOKIE": "s%3A...your value here..."
       }
@@ -279,19 +284,13 @@ Edit `~/.codex/config.toml`:
 ```toml
 [mcp_servers.wanderlog]
 command = "npx"
-args = ["wanderlog-mcp"]
+args = ["https://github.com/isaac-douglas/wanderlog-mcp/releases/download/vVERSION/wanderlog-mcp-VERSION.tgz"]
 
 [mcp_servers.wanderlog.env]
 WANDERLOG_COOKIE = "s%3A...your value here..."
 ```
 
 Run `/mcp` inside Codex to confirm the server loaded.
-
-#### Smithery (one-click install)
-
-```bash
-npx @smithery/cli install wanderlog-mcp --client claude
-```
 
 ### Step 3 — Verify
 
@@ -309,10 +308,13 @@ Repeat Step 1 above, update your config, and restart your MCP client.
 
 ## Troubleshooting
 
+**Server exits at startup**
+`WANDERLOG_COOKIE` is missing or is not a `connect.sid` value. The error is printed to stderr.
+
 **Server starts but list_trips returns an auth error**
 Your cookie is expired or wrong. Re-capture it from DevTools and update your config.
 
-**`npx wanderlog-mcp` hangs or does nothing**
+**Running the server in a terminal appears to hang**
 The server speaks stdio MCP — it's designed to be launched by an MCP host, not run directly in a terminal. Run it through Claude Code or Claude Desktop as described above.
 
 **Tools work but the agent ignores notes/checklists**
@@ -327,28 +329,8 @@ The server injects instructions into the MCP `initialize` response that tell the
 
 ## Contributing
 
-Before submitting:
-
-```bash
-npm run verify   # format, lint, types, unused code, build, unit tests with coverage
-npm run smoke    # packs the tarball and checks the installed server answers MCP
-```
-
-To check that the tests would notice the code breaking:
-
-```bash
-npm run test:mutation -- src/config.ts   # no arguments runs all of src
-```
-
-It fails when a file gains undetected mutants over `mutation-baseline.json`. After killing some,
-add `--update-baseline` to lock the gain in. Raising a number needs a justification in the commit message
-(the run flags every raise). Exempting a mutant with `// Stryker disable` needs a reason too.
-
-For changes to transport or tool code, also run (needs a live account in `.env`):
-
-```bash
-npm run test:integration
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, releases and syncing with upstream, and
+[AGENTS.md](AGENTS.md) for the architecture and rules. Run `npm run verify` before submitting.
 
 ## Disclaimer
 
@@ -360,4 +342,5 @@ MIT — see [LICENSE](LICENSE)
 
 ---
 
-Made by [shaikhspeare](https://github.com/shaikhspeare)
+Originally made by [shaikhspeare](https://github.com/shaikhspeare). This fork is maintained by
+[isaac-douglas](https://github.com/isaac-douglas).

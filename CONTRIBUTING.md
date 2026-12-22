@@ -1,0 +1,72 @@
+# Contributing
+
+This is a fork of [shaikhspeare/wanderlog-mcp](https://github.com/shaikhspeare/wanderlog-mcp). The architecture, invariants and testing rules are in [AGENTS.md](AGENTS.md); they apply to people too.
+
+## Setup
+
+Needs Node.js 22 or newer.
+
+```bash
+git clone https://github.com/isaac-douglas/wanderlog-mcp.git
+cd wanderlog-mcp
+npm ci
+npm run verify
+```
+
+No Wanderlog account is needed for unit tests. For live tests and `npm run dev`, copy `.env.example` to `.env` and fill it in. `.env` is gitignored.
+
+## Commands
+
+| Command                                  | What it does                                                            |
+| ---------------------------------------- | ----------------------------------------------------------------------- |
+| `npm run verify`                         | Format check, lint, types, unused code, build, unit tests with coverage |
+| `npm test`                               | Unit and e2e tests (offline)                                            |
+| `npm run test:watch`                     | Unit tests, watching                                                    |
+| `npm run test:mutation -- src/config.ts` | Mutation testing; no file means all of `src`                            |
+| `npm run smoke`                          | Pack the tarball, install it and check the server answers MCP           |
+| `npm run format`                         | Apply Prettier                                                          |
+| `npm run dev`                            | Run the stdio server from source with `.env`                            |
+| `npm run test:integration`               | Live tests against wanderlog.com (uses `.env`)                          |
+
+Read the live-test rules in [AGENTS.md](AGENTS.md#testing) before running anything live.
+
+## Workflow
+
+1. Branch from `main`.
+2. Make the change with its tests. Run `npm run verify`, and `npm run test:mutation` on the files you changed.
+3. Get it reviewed, merge into `main` and push. A pull request is optional; if you open one, CI requires `## Summary` and `## Test plan` sections.
+4. Check that CI passes on `main`.
+
+## Commit messages
+
+[Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`, for example `fix: ...`, `feat: ...`, `docs: ...`, `test: ...`, `build: ...`, `ci: ...`. release-please reads them to choose the version and write the changelog, so don't edit `CHANGELOG.md` or version numbers by hand. Mark breaking changes with `!` or a `BREAKING CHANGE:` footer.
+
+## Releases
+
+Releases are GitHub Releases; nothing is published to npm.
+
+1. A push to `main` runs the CI checks, then release-please opens or updates a release pull request.
+2. Merging that pull request tags the version and creates a draft release.
+3. The workflow re-runs all checks on the tag, builds and smoke-tests the tarball, attaches it as `wanderlog-mcp-VERSION.tgz` (and `wanderlog-mcp.tgz`), and publishes the release.
+
+See `.github/workflows/release.yml`.
+
+## Syncing with upstream
+
+Merge upstream `main` regularly. Never rebase: it would rewrite the fork's published history.
+
+```bash
+git remote add upstream https://github.com/shaikhspeare/wanderlog-mcp.git   # once
+git fetch upstream
+git switch -c sync/upstream main
+git merge upstream/main
+npm ci && npm run verify
+```
+
+When resolving:
+
+- Upstream's `CLAUDE.md` is our `AGENTS.md`; carry over only what is true here.
+- New upstream tools and options need e2e cases, and new files must meet the mutation ratchet.
+- Keep our `package.json` metadata, release configuration and install instructions.
+
+Then review and merge the branch into `main` as usual.
