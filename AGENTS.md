@@ -90,7 +90,7 @@ Also:
 - Every tool option needs an e2e case in `tests/unit/e2e/`. The suite fails if a parameter is unused or leaving an optional one out changes nothing asserted.
 - E2E tests run the real server against the fake through an MCP client. Teardown fails on unexpected requests or refused ops.
 - `.only` is rejected by vitest; lint rejects `skip`/`todo` in unit tests.
-- **Mutation ratchet** (`npm run test:mutation -- src/path.ts`): for each file, surviving plus uncovered mutants may not exceed its number in `mutation-baseline.json`; a file not listed may leave 10%. After killing mutants, run with `--update-baseline` to lock in the gain. CI runs it on every push to `main` and every PR.
+- **Mutation ratchet** (`npm run test:mutation -- src/path.ts`): for each file, surviving plus uncovered mutants may not exceed its number in `mutation-baseline.json`; a file not listed may leave 10%. After killing mutants, run with `--update-baseline` to lock in the gain. A timeout counts as caught, so a busy machine flatters the score: lock numbers in from CI or an idle machine only. CI runs it on every push to `main` and every PR.
 - Raising a baseline number (CI warns) or adding `// Stryker disable` needs a justification: in the commit message for a raise, in the comment for a disable (lint requires one).
 - Run unit tests with `npm test`. Bare `vitest run` also picks up the live tests.
 

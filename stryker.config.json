@@ -6,6 +6,7 @@
   "coverageAnalysis": "perTest",
   "incremental": true,
   "concurrency": 3,
+  "timeoutMS": 20000,
   "reporters": ["progress", "html", "json"],
   "thresholds": {
     "high": 90,
