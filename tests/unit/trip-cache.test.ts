@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TripCache } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import type { Json0Op } from "../../src/ot/apply.ts";
@@ -303,6 +303,22 @@ describe("TripCache.read", () => {
     });
 
     await expect(cache.read("tripA", 1000)).rejects.toThrow("auth expired");
+  });
+
+  it("logs, rather than leaks, a subscribe that fails after the REST fallback", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    let fail!: (err: Error) => void;
+    const { cache, restTrip } = makeSlowCache(
+      () => new Promise((_resolve, reject) => (fail = reject)),
+    );
+
+    await expect(cache.read("tripA", 10)).resolves.toBe(restTrip);
+    fail(new Error("socket dropped"));
+
+    await vi.waitFor(() =>
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("socket dropped")),
+    );
+    log.mockRestore();
   });
 });
 
