@@ -11,7 +11,7 @@ import { RestClient } from "../../src/transport/rest.ts";
 
 /**
  * Secret-leak canary. The `connect.sid` cookie is a long-lived credential.
- * Invariant #5 in docs/architecture.md: "Cookie must never appear in tool
+ * Invariant #5 in AGENTS.md: "Cookie must never appear in tool
  * responses, logs, or error messages." This test plants a sentinel cookie
  * and walks every path that might touch it — success, error, and parse
  * failure — asserting the sentinel never makes it out alive.
