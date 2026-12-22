@@ -5,7 +5,7 @@
   "mutate": ["src/**/*.ts"],
   "coverageAnalysis": "perTest",
   "incremental": true,
-  "incrementalFile": "reports/stryker-incremental.json",
+  "concurrency": 3,
   "reporters": ["progress", "html", "json"],
   "thresholds": {
     "high": 90,

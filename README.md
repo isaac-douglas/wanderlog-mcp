@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org/)
 
-> This is a fork of [shaikhspeare/wanderlog-mcp](https://github.com/shaikhspeare/wanderlog-mcp). It is not published to npm: `npx wanderlog-mcp` in the instructions below installs the upstream package. To run the fork, use `npx https://github.com/isaac-douglas/wanderlog-mcp/releases/latest/download/wanderlog-mcp.tgz` (available once the fork has its first release).
+> This is a fork of [shaikhspeare/wanderlog-mcp](https://github.com/shaikhspeare/wanderlog-mcp). It is not published to npm: `npx wanderlog-mcp` in the instructions below installs the upstream package. To run the fork, use `npx https://github.com/isaac-douglas/wanderlog-mcp/releases/download/vVERSION/wanderlog-mcp-VERSION.tgz`, replacing `VERSION` with one from its [releases](https://github.com/isaac-douglas/wanderlog-mcp/releases) (none until the first fork release). Change the version to update: npx caches by URL, so a fixed `latest` link would keep running the old build.
 
 An MCP server that lets Claude (or any MCP-compatible agent) view and build [Wanderlog](https://wanderlog.com) trip itineraries through conversation.
 
@@ -337,11 +337,12 @@ npm run smoke    # packs the tarball and checks the installed server answers MCP
 To check that the tests would notice the code breaking:
 
 ```bash
-npm run test:mutation -- --since main   # or name source files; no arguments runs all of src
+npm run test:mutation -- src/config.ts   # no arguments runs all of src
 ```
 
 It fails when a file gains undetected mutants over `mutation-baseline.json`. After killing some,
-add `--update-baseline` to lock the gain in. Never raise a number to make a change pass.
+add `--update-baseline` to lock the gain in. Raising a number needs a justification in the commit message
+(the run flags every raise). Exempting a mutant with `// Stryker disable` needs a reason too.
 
 For changes to transport or tool code, also run (needs a live account in `.env`):
 

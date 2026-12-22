@@ -4,6 +4,7 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     testTimeout: 15_000,
+    allowOnly: false,
     coverage: {
       provider: "v8",
       reporter: ["text", "json", "html", "lcov"],

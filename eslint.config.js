@@ -2,6 +2,21 @@ import eslint from "@eslint/js";
 import tseslint from "typescript-eslint";
 import globals from "globals";
 
+const strykerReason = {
+  create: (context) => ({
+    Program() {
+      for (const { value, loc } of context.sourceCode.getAllComments()) {
+        if (/^\s*Stryker disable\b/.test(value) && !/:\s*\S/.test(value)) {
+          context.report({
+            loc,
+            message: "Say why: `Stryker disable next-line <mutator>: reason`",
+          });
+        }
+      }
+    },
+  }),
+};
+
 export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
@@ -41,6 +56,29 @@ export default tseslint.config(
           argsIgnorePattern: "^_",
           varsIgnorePattern: "^_",
           caughtErrorsIgnorePattern: "^_",
+        },
+      ],
+    },
+  },
+  {
+    plugins: { local: { rules: { "stryker-reason": strykerReason } } },
+    rules: { "local/stryker-reason": "error" },
+  },
+  {
+    // it.fails stays allowed: it still runs, and breaks once the bug is fixed
+    files: ["tests/**/*.ts"],
+    ignores: ["tests/integration/**"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "MemberExpression[property.name=/^(skip|skipIf|runIf|todo)$/]",
+          message: "Skipped and todo tests look like coverage but check nothing.",
+        },
+        {
+          selector:
+            "CallExpression[callee.name=/^(it|test|describe)$/] > ObjectExpression > Property[key.name=/^(skip|todo)$/]",
+          message: "Skipped and todo tests look like coverage but check nothing.",
         },
       ],
     },
