@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
 import { tripForwardingEmail } from "../forwarding-email.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const getTripForwardingEmailInputSchema = {
   trip_key: z.string().min(1).describe("The trip key from wanderlog_list_trips."),
@@ -23,20 +23,9 @@ the address into a booking confirmation forward.
 
 type Args = { trip_key: string };
 
-export async function getTripForwardingEmail(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function getTripForwardingEmail(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const trip = await ctx.tripCache.get(args.trip_key);
-    return {
-      content: [{ type: "text", text: tripForwardingEmail(trip.id) }],
-    };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(tripForwardingEmail(trip.id));
+  });
 }

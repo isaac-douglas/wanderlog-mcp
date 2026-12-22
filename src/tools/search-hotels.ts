@@ -14,6 +14,7 @@ import type {
 } from "../types.js";
 import type { RestClient } from "../transport/rest.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SORT_VALUES = ["ratings", "price_low_to_high", "price_high_to_low", "deals"] as const;
@@ -445,11 +446,8 @@ function applied(args: SearchHotelsArgs): Record<string, unknown> {
   return out;
 }
 
-export async function searchHotels(
-  ctx: AppContext,
-  args: SearchHotelsArgs,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function searchHotels(ctx: AppContext, args: SearchHotelsArgs): Promise<ToolResult> {
+  return runTool(async () => {
     const norm = validateArgs(args);
     const { geo, alternative_geos } = await resolveGeo(ctx, norm);
     // WHY: currencyPreference is stored on the SHARED server-side Wanderlog
@@ -503,14 +501,6 @@ export async function searchHotels(
       offers: offersForWire as HotelOffer[],
     };
 
-    return {
-      content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
-    };
-  } catch (err) {
-    const e =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: e }], isError: true };
-  }
+    return textResult(JSON.stringify(result, null, 2));
+  });
 }

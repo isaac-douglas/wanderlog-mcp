@@ -3,7 +3,11 @@ import type { CacheEntry } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import { formatTrip } from "../../src/formatters/trip-summary.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
-import { resolveFlightRef } from "../../src/resolvers/flight-ref.ts";
+import {
+  describeFlight,
+  parseFlightCode,
+  resolveFlightRef,
+} from "../../src/resolvers/flight-ref.ts";
 import { addFlight } from "../../src/tools/add-flight.ts";
 import { editFlight } from "../../src/tools/edit-flight.ts";
 import type { FlightBlock, TripPlan } from "../../src/types.ts";
@@ -280,5 +284,196 @@ describe("editFlight", () => {
     const empty = await editFlight(fake.ctx, { trip_key: "trip", flight: "UA3553" });
     expect(empty.isError).toBe(true);
     expect(fake.submittedOps).toHaveLength(0);
+  });
+});
+
+describe("parseFlightCode", () => {
+  it.each([
+    ["3553", { number: "3553" }],
+    ["105", { number: "105" }],
+    ["7", { number: "7" }],
+    ["0042", { number: "42" }],
+    ["0", { number: "0" }],
+    ["15a", { number: "15a" }],
+    ["UA 3553", { airline: "ua", number: "3553" }],
+    ["ua-0042", { airline: "ua", number: "42" }],
+    ["U2 1", { airline: "u2", number: "1" }],
+    ["3K512b", { airline: "3k", number: "512b" }],
+    ["12345", null],
+    ["35ab", null],
+    ["ua", null],
+    ["ua12345", null],
+    ["ua12ab", null],
+    ["ual12", null],
+    ["x ua12", null],
+    ["ua12!", null],
+    ["!12", null],
+    ["12!", null],
+  ])("parses %j", (input, expected) => {
+    expect(parseFlightCode(input)).toEqual(expected);
+  });
+});
+
+describe("describeFlight", () => {
+  it.each<[string, Partial<FlightBlock>, string]>([
+    ["a full booking", flight(1, "UA", 3553, "2027-01-28"), "UA 3553 EWR → YYZ 2027-01-28 07:45"],
+    ["only an airline name", { flightInfo: { airline: { name: "United" } } }, "United ? → ?"],
+    ["only a number", { flightInfo: { number: 0 } }, "0 ? → ?"],
+    ["nothing", {}, "flight ? → ?"],
+    ["empty endpoints", { depart: {}, arrive: {} }, "flight ? → ?"],
+    ["a time without a date", { depart: { time: "07:45" } }, "flight ? → ? 07:45"],
+    ["a date without a time", { depart: { date: "2027-01-28" } }, "flight ? → ? 2027-01-28"],
+  ])("labels %s", (_name, block, expected) => {
+    expect(describeFlight({ id: 1, type: "flight", ...block })).toBe(expected);
+  });
+});
+
+describe("resolveFlightRef – matching", () => {
+  const leg = (id: number, over: Partial<FlightBlock>): FlightBlock => ({
+    id,
+    type: "flight",
+    ...over,
+  });
+  const route = (from: string, to: string) => ({
+    depart: { airport: { iata: from } },
+    arrive: { airport: { iata: to } },
+  });
+
+  /** The ids a ref resolves to, in order. */
+  function ids(trip: TripPlan, ref: string): number[] {
+    const result = resolveFlightRef(trip, ref);
+    if (result.kind === "none") return [];
+    if (result.kind === "unique") return [result.match.block.id];
+    return result.candidates.map((c) => c.block.id);
+  }
+
+  const trip = tripWithFlights(
+    // Deliberately out of departure order; 2 and 3 share a date.
+    flight(3, "UA", 3553, "2027-02-02", { ...route("YYZ", "EWR") }),
+    flight(1, "UA", 100, "2027-01-28"),
+    flight(2, "AC", 3553, "2027-02-02"),
+  );
+  trip.itinerary.sections[1]!.blocks[0] = {
+    ...(trip.itinerary.sections[1]!.blocks[0] as FlightBlock),
+    depart: { date: "2027-02-02", time: "09:00", airport: { iata: "YYZ" } },
+  };
+
+  it.each<[string, number[]]>([
+    ["flight", [1, 2, 3]],
+    ["  The   Flight ", [1, 2, 3]],
+    ["my flight", [1, 2, 3]],
+    ["flights", [1, 2, 3]],
+    ["1st flight", [1]],
+    ["second flight", [2]],
+    ["last flight", [3]],
+    ["4th flight", []],
+    ["3553", [2, 3]],
+    ["flight 3553", [2, 3]],
+    ["flight   UA-3553", [3]],
+    ["ua 0100", [1]],
+    ["ua flight 100", []],
+    ["2nd 3553", [3]],
+    ["LH 3553", []],
+    ["9999", []],
+    ["EWR-YYZ", [1, 2]],
+    ["ewr - yyz", [1, 2]],
+    ["ewr – yyz", [1, 2]],
+    ["ewr — yyz", [1, 2]],
+    ["ewr → yyz", [1, 2]],
+    ["ewr->yyz", [1, 2]],
+    ["ewr > yyz", [1, 2]],
+    ["ewr to yyz", [1, 2]],
+    ["ewrtoyyz", [1, 2]],
+    ["yyz to ewr", [3]],
+    ["ewr to ewr", []],
+    ["xewr-yyz", []],
+    ["ewr-yyzx", []],
+    ["flight on 2027-02-02", [2, 3]],
+    ["flight  on  2027-01-28", [1]],
+    ["ua3553 on 2027-02-02", [3]],
+    ["ua3553 on 2027-01-28", []],
+    ["1st flight on 2027-02-02", [2]],
+    ["flight on x2027-02-02", []],
+    ["flight on 2027-02-02x", []],
+    ["flight on someday", []],
+    ["gibberish", []],
+    ["", []],
+    ["   ", []],
+  ])("%j finds %j", (ref, expected) => {
+    expect(ids(trip, ref)).toEqual(expected);
+  });
+
+  it("reports the coordinates of a match", () => {
+    const result = resolveFlightRef(trip, "ua100");
+    expect(result).toEqual({
+      kind: "unique",
+      match: {
+        sectionIndex: 1,
+        blockIndex: 1,
+        section: trip.itinerary.sections[1],
+        block: trip.itinerary.sections[1]!.blocks[1],
+      },
+    });
+  });
+
+  it("resolves a day reference in the date filter", () => {
+    expect(ids(tripWithFlights(flight(1, "UA", 1, "2025-11-14")), "flight on day 2")).toEqual([1]);
+  });
+
+  it("only considers flight blocks", () => {
+    expect(ids(mixedBlocksTrip, "flight")).toEqual([893453814]);
+  });
+
+  it("caps ambiguous candidates at ten", () => {
+    const many = tripWithFlights(
+      ...Array.from({ length: 11 }, (_, i) => flight(i, "UA", i + 1, "2027-01-28")),
+    );
+    expect(ids(many, "flight")).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it("copes with flights that lack details", () => {
+    const sparse = tripWithFlights(
+      leg(1, {}),
+      leg(2, { flightInfo: {}, depart: {}, arrive: {} }),
+      leg(3, { flightInfo: { number: "15A" }, ...route("EWR", "YYZ") }),
+    );
+    expect(ids(sparse, "ewr-yyz")).toEqual([3]);
+    expect(ids(sparse, "15a")).toEqual([3]);
+    expect(ids(sparse, "ua15a")).toEqual([]);
+    expect(ids(sparse, "null")).toEqual([]);
+    expect(ids(sparse, "flight")).toEqual([1, 2, 3]);
+  });
+
+  it("skips flights missing part of a route or an airline code", () => {
+    const sparse = tripWithFlights(
+      leg(1, { depart: {}, arrive: {} }),
+      leg(2, { depart: { airport: {} }, arrive: { airport: {} } }),
+      leg(3, { depart: { airport: { iata: "EWR" } } }),
+      leg(4, { depart: { airport: { iata: "EWR" } }, arrive: {} }),
+      leg(5, { depart: { airport: { iata: "EWR" } }, arrive: { airport: {} } }),
+      leg(6, { flightInfo: { number: 5, airline: { name: "United" } } }),
+    );
+    expect(ids(sparse, "ewr-yyz")).toEqual([]);
+    expect(ids(sparse, "ua5")).toEqual([]);
+    expect(ids(sparse, "flight on 2027-01-28")).toEqual([]);
+  });
+
+  it("orders same-day flights by time, a missing time counting as midnight", () => {
+    const at = (id: number, time?: string) =>
+      leg(id, { depart: { date: "2027-01-28", ...(time && { time }) } });
+    const sameDay = tripWithFlights(at(1, "00:01"), at(3, "00:00"), at(2));
+    expect(ids(sameDay, "flight")).toEqual([3, 2, 1]);
+  });
+
+  it.fails("sorts flights without a departure date after dated ones", () => {
+    // BUG: localeCompare puts the "~" sentinel before digits, so undated flights come first.
+    const mixed = tripWithFlights(leg(1, {}), flight(2, "UA", 1, "2027-01-28"));
+    expect(ids(mixed, "1st flight")).toEqual([2]);
+  });
+
+  it.fails("matches a flight number stored with leading zeros", () => {
+    // BUG: zeros are stripped from the reference but not from the stored number.
+    const padded = tripWithFlights(leg(1, { flightInfo: { number: "0042" } }));
+    expect(ids(padded, "0042")).toEqual([1]);
   });
 });

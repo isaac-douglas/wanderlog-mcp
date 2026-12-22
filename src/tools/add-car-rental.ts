@@ -1,6 +1,5 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
 import type { RentalCarEndpoint } from "../types.js";
 import {
   buildRentalCarBlock,
@@ -10,6 +9,7 @@ import {
   submitOp,
   validateChronology,
 } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addCarRentalInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the rental car to."),
@@ -58,11 +58,8 @@ type Args = {
   notes?: string;
 };
 
-export async function addCarRental(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function addCarRental(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     validateChronology(
       "pickup",
       args.pickup_date,
@@ -102,12 +99,6 @@ export async function addCarRental(
     });
 
     const text = `Added rental car to "${tripTitle}" · pick-up ${pickPlace.name} ${args.pickup_date} ${args.pickup_time} → drop-off ${dropPlace.name} ${args.dropoff_date} ${args.dropoff_time}.`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

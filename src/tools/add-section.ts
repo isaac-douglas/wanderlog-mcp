@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { buildSectionObject, resolveSectionRef, requireUserId, submitOp } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addSectionInputSchema = {
   trip_key: z
@@ -45,11 +46,8 @@ type Args = {
   after_section?: string;
 };
 
-export async function addSection(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function addSection(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     requireUserId(ctx);
     const heading = args.heading ?? "";
     const tripTitle = await submitOp(ctx, args.trip_key, async (entry, submit) => {
@@ -96,12 +94,6 @@ export async function addSection(
     const headingLabel = heading || "(untitled)";
     const positionLabel = args.after_section ? `after "${args.after_section}"` : "at the end";
     const text = `Added section "${headingLabel}" ${positionLabel} in "${tripTitle}".`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

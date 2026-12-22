@@ -7,6 +7,7 @@ import { resolvePlaceRef, type PlaceRefMatch } from "../resolvers/place-ref.js";
 import type { Block, Section, TripPlan } from "../types.js";
 import { isPlaceBlock, isTransitBlock } from "../types.js";
 import { submitOp } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const moveBlockInputSchema = z
   .object({
@@ -77,11 +78,8 @@ type MoveOutcome = {
   toPosition: number;
 };
 
-export async function moveBlock(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     // The MCP SDK unwraps refined Zod objects before protocol validation.
     const parsed = moveBlockInputSchema.safeParse(args);
     if (!parsed.success) {
@@ -108,14 +106,8 @@ export async function moveBlock(
     const text = outcome.moved
       ? `Moved ${outcome.blockName} from position ${outcome.fromPosition} to position ${outcome.toPosition} in ${outcome.sectionLabel} of "${outcome.tripTitle}".`
       : `${outcome.blockName} is already at position ${outcome.toPosition} in ${outcome.sectionLabel} of "${outcome.tripTitle}". No changes made.`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }
 
 function buildMove(

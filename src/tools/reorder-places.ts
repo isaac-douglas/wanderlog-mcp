@@ -10,6 +10,7 @@ import {
   validatePosition,
 } from "./organization-shared.js";
 import { submitOp } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const reorderPlacesInputSchema = z.object({
   trip_key: z.string().min(1).describe("The trip containing the list or day to reorder."),
@@ -49,11 +50,8 @@ ordinal. Position 1 moves to the first place slot; the number of places moves it
 
 type Args = z.infer<typeof reorderPlacesInputSchema>;
 
-export async function reorderPlaces(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function reorderPlaces(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const target = resolveOrganizationTarget(entry.snapshot, {
         section: args.section,
@@ -93,19 +91,8 @@ export async function reorderPlaces(
       };
     });
 
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Placed ${result.name} at position ${args.position} in ${result.targetLabel} of "${result.tripTitle}".`,
-        },
-      ],
-    };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(
+      `Placed ${result.name} at position ${args.position} in ${result.targetLabel} of "${result.tripTitle}".`,
+    );
+  });
 }

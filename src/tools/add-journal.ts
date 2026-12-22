@@ -5,6 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import type { JournalStop, PlaceData } from "../types.js";
 import { findTripCenter, generateBlockId, submitOp } from "./shared.js";
 import { findTripPlaces, getJournalStops, placeItineraryDate } from "./journal-shared.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addJournalInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the journal stop to."),
@@ -71,11 +72,8 @@ function existingStopOffset(stops: JournalStop[]): string {
   return "";
 }
 
-export async function addJournal(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const entry = await ctx.tripCache.getEntry(args.trip_key);
     let searchedPlace: PlaceData | undefined;
     const existingBeforeLock = findTripPlaces(entry.snapshot, args.place);
@@ -118,28 +116,16 @@ export async function addJournal(
           .map((place, index) => `  ${index + 1}. ${place.name}`)
           .join("\n");
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `"${args.place}" matches ${existing.length} places already in "${trip.title}":\n${lines}\n\nRe-call with a more specific name.`,
-              },
-            ],
-            isError: true,
-          },
+          response: errorResult(
+            `"${args.place}" matches ${existing.length} places already in "${trip.title}":\n${lines}\n\nRe-call with a more specific name.`,
+          ),
         };
       }
       if (existing.length === 0 && !args.allow_new_place) {
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `"${args.place}" isn't a place in "${trip.title}" yet. Add it to the trip first with wanderlog_add_place and then journal it, or re-call wanderlog_add_journal with allow_new_place: true to add it as a new (unplanned) journal place.`,
-              },
-            ],
-            isError: true,
-          },
+          response: errorResult(
+            `"${args.place}" isn't a place in "${trip.title}" yet. Add it to the trip first with wanderlog_add_place and then journal it, or re-call wanderlog_add_journal with allow_new_place: true to add it as a new (unplanned) journal place.`,
+          ),
         };
       }
       const place = existing[0] ?? searchedPlace;
@@ -177,19 +163,8 @@ export async function addJournal(
     const suffix = result.linkedToTrip
       ? " (reused a place already in your trip)"
       : ` (new place — ${result.place.name} wasn't in your itinerary)`;
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Added journal stop "${titleLabel}" (${result.date}) at ${result.place.name} in "${result.tripTitle}"${suffix}.`,
-        },
-      ],
-    };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(
+      `Added journal stop "${titleLabel}" (${result.date}) at ${result.place.name} in "${result.tripTitle}"${suffix}.`,
+    );
+  });
 }

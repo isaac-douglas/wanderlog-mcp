@@ -1,9 +1,9 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { NOTE_MARKDOWN_HINT } from "../rich-text.js";
 import { buildNoteBlock, findBlockTargetSection, requireUserId, submitOp } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addNoteInputSchema = z.object({
   trip_key: z
@@ -46,11 +46,8 @@ Returns a confirmation of where the note was added.
 
 type Args = z.infer<typeof addNoteInputSchema>;
 
-export async function addNote(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function addNote(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const userId = requireUserId(ctx);
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
@@ -70,12 +67,6 @@ export async function addNote(
 
     const preview = args.text.length > 60 ? `${args.text.slice(0, 57)}…` : args.text;
     const text = `Added note "${preview}" to ${result.targetLabel} in "${result.tripTitle}".`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

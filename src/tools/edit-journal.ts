@@ -1,10 +1,11 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
+import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { JournalStop } from "../types.js";
 import { findStopMatches, formatStop, formatStopCandidateList } from "./journal-shared.js";
 import { submitOp } from "./shared.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const editJournalInputSchema = {
   trip_key: z.string().min(1).describe("The trip whose journal to edit."),
@@ -115,11 +116,8 @@ function buildStopOps(
   return { ops, changes };
 }
 
-export async function editJournal(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function editJournal(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const hasStopEdit =
       args.new_title !== undefined ||
       args.new_text !== undefined ||
@@ -151,15 +149,9 @@ export async function editJournal(
         }
         if (matches.length > 1) {
           return {
-            response: {
-              content: [
-                {
-                  type: "text" as const,
-                  text: `"${args.title}" matches ${matches.length} journal stops:\n${formatStopCandidateList(matches)}\n\nRe-call with a more specific title, or add a date filter to pick one.`,
-                },
-              ],
-              isError: true,
-            },
+            response: errorResult(
+              `"${args.title}" matches ${matches.length} journal stops:\n${formatStopCandidateList(matches)}\n\nRe-call with a more specific title, or add a date filter to pick one.`,
+            ),
           };
         }
         const { index, stop } = matches[0]!;
@@ -179,14 +171,7 @@ export async function editJournal(
 
       if (ops.length === 0) {
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `No changes — those values already match in "${trip.title}".`,
-              },
-            ],
-          },
+          response: textResult(`No changes — those values already match in "${trip.title}".`),
         };
       }
       await submit(ops);
@@ -194,19 +179,6 @@ export async function editJournal(
     });
     if ("response" in result && result.response) return result.response;
     const target = result.stopLabel ? `stop ${result.stopLabel}` : "journal";
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Updated ${target} in "${result.tripTitle}": ${result.changes.join(", ")}.`,
-        },
-      ],
-    };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(`Updated ${target} in "${result.tripTitle}": ${result.changes.join(", ")}.`);
+  });
 }
