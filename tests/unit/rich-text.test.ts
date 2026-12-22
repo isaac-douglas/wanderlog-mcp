@@ -6,7 +6,7 @@ import {
   deltaToMarkdown,
   markdownToDelta,
 } from "../../src/rich-text.ts";
-import type { TripPlan } from "../../src/types.ts";
+import type { QuillDelta, TripPlan } from "../../src/types.ts";
 
 /** A note as Wanderlog's editor stores it after formatting by hand. */
 const handFormattedNote = {
@@ -257,5 +257,133 @@ describe("applyOp rich-text subtype", () => {
     expect(text.ops[0]).toEqual({ insert: "NEU 🥾 ~10km / ↗️ 700m\n" });
     expect(text.ops).toContainEqual(handFormattedNote.ops[1]);
     expect(text.ops).toContainEqual(handFormattedNote.ops[3]);
+  });
+});
+
+const t = (insert: string, ...formats: string[]) =>
+  formats.length
+    ? { insert, attributes: Object.fromEntries(formats.map((format) => [format, true])) }
+    : { insert };
+const linked = (insert: string, link: string) => ({ insert, attributes: { link } });
+const listEnd = (list: string, indent?: number) => ({
+  insert: "\n",
+  attributes: { list, ...(indent && { indent }) },
+});
+
+describe("markdownToDelta – exact parses", () => {
+  it.each([
+    ...["**a", "~~a", "<u>a", "_a", "*a", "a*", "a_", "a\\"],
+    ...["****", "~~~~", "<u></u>", "__", "**"],
+    ...["a * b * c", "* a*", "*a *", "_ a_", "_a _", "a_b_", "_a_b"],
+    ...["[a](ftp://x)"],
+  ])("leaves %j literal", (markdown) => {
+    expect(markdownToDelta(markdown)).toEqual([{ insert: markdown }]);
+  });
+
+  it.each<[string, object[]]>([
+    ["**a\\**b**", [t("a**b", "bold")]],
+    ["_a\\_ b_", [t("a_ b", "italic")]],
+    ["**a***", [t("a", "bold"), t("*")]],
+    ["***a** b*", [t("*a", "bold"), t(" b*")]],
+    ["*a **b** c*", [t("a ", "italic"), t("b", "italic", "bold"), t(" c", "italic")]],
+    ["*a***", [t("a", "italic"), t("**")]],
+    ["(_(x)_)", [t("("), t("(x)", "italic"), t(")")]],
+    ["x</u><u>a</u>", [t("x</u>"), t("a", "underline")]],
+    ["[a](http://x.io)", [linked("a", "http://x.io")]],
+    ["[a](mailto:a@b.co)", [linked("a", "mailto:a@b.co")]],
+    ["[x] see [a](https://a.io)", [t("[x] see "), linked("a", "https://a.io")]],
+    ["[https://a.io](https://b.io)", [linked("https://a.io", "https://b.io")]],
+    ["https://a.io", [linked("https://a.io", "https://a.io")]],
+    ["hi http://a.io", [t("hi "), linked("http://a.io", "http://a.io")]],
+    ["(https://a.io).", [t("("), linked("https://a.io", "https://a.io"), t(").")]],
+  ])("parses %j", (markdown, ops) => {
+    expect(markdownToDelta(markdown)).toEqual(ops);
+  });
+
+  it.each<[string, object[]]>([
+    ["* a\n", [t("a"), listEnd("bullet")]],
+    ["10. a\n", [t("a"), listEnd("ordered")]],
+    ["    - a\n", [t("a"), listEnd("bullet", 2)]],
+    [" - a\n", [t(" - a\n")]],
+    ["a - b\n", [t("a - b\n")]],
+  ])("parses the line %j", (markdown, ops) => {
+    expect(markdownToDelta(markdown)).toEqual(ops);
+  });
+});
+
+describe("deltaToMarkdown – exact renders", () => {
+  const url = "https://a.io";
+
+  it.each<[string, object[], string]>([
+    ["a link spanning a line break", [linked("a\n", url)], `[a](${url})\n`],
+    [
+      "a list on the first line",
+      [t("a"), listEnd("ordered"), t("b"), listEnd("ordered")],
+      "1. a\n2. b\n",
+    ],
+    [
+      "numbering after a bullet",
+      [t("a"), listEnd("bullet"), t("b"), listEnd("ordered")],
+      "- a\n1. b\n",
+    ],
+    ["bold whitespace", [t("a"), t(" ", "bold"), t("b")], "a b"],
+    ["italic after a word", [t("x y"), t("z", "italic")], "x y*z*"],
+    ["italic before a word", [t("a", "italic"), t("b")], "*a*b"],
+    ["italic between spaces", [t("x "), t("a", "italic"), t(" y")], "x _a_ y"],
+    ["bold inside a word", [t("a"), t("b", "bold"), t("c")], "a**b**c"],
+    ["a link that is not a string", [{ insert: "a", attributes: { link: true } }], "a"],
+    [
+      "a labelled link equal to a non-URL",
+      [linked("mailto:a@b.co", "mailto:a@b.co")],
+      "[mailto:a@b.co](mailto:a@b.co)",
+    ],
+  ])("renders %s", (_name, ops, markdown) => {
+    expect(deltaToMarkdown({ ops } as QuillDelta)).toBe(markdown);
+  });
+
+  it("renders nothing for a missing delta", () => {
+    expect([deltaToMarkdown(undefined), deltaToMarkdown({})]).toEqual(["", ""]);
+  });
+});
+
+describe("deltaPlainText", () => {
+  it("joins the text of a delta or its ops, skipping embeds and non-inserts", () => {
+    const ops = [{ insert: "a" }, { insert: { image: "x" } }, { retain: 1 }, { insert: "b" }];
+    expect([
+      deltaPlainText(ops),
+      deltaPlainText({ ops }),
+      deltaPlainText(undefined),
+      deltaPlainText({}),
+    ]).toEqual(["ab", "ab", "", ""]);
+  });
+});
+
+describe("composeDelta – degenerate ops", () => {
+  it("drops empty ops from the document and the change", () => {
+    expect(composeDelta([{ insert: "a" }, {}, { insert: { image: "x" } }], [])).toStrictEqual([
+      { insert: "a" },
+      { insert: { image: "x" } },
+    ]);
+    expect(composeDelta([], [{ insert: "" }])).toStrictEqual([]);
+  });
+});
+
+describe("round trips that lose text or formatting", () => {
+  it.fails("keeps a struck tilde struck", () => {
+    // BUG: the tilde merges with the ~~ markers, so "~~~~~" reads back as literal text.
+    const ops = [{ insert: "~", attributes: { strike: true } }];
+    expect(markdownToDelta(deltaToMarkdown({ ops }))).toEqual(ops);
+  });
+
+  it.fails("reads back italic that ends a bold run in mid-word", () => {
+    // BUG: "**a*b***" is not parsed as bold containing italic.
+    const ops = [t("a", "bold"), t("b", "bold", "italic")];
+    expect(markdownToDelta(deltaToMarkdown({ ops }))).toEqual(ops);
+  });
+
+  it.fails("reads back italic ending in an asterisk next to a word", () => {
+    // BUG: the closing * after an escaped \* is rejected, so both markers become text.
+    const ops = [t("*", "italic"), t("a")];
+    expect(markdownToDelta(deltaToMarkdown({ ops }))).toEqual(ops);
   });
 });
