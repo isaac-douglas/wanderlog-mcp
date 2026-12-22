@@ -4,7 +4,7 @@ What we tried to make development faster, including what didn't help, so nobody 
 
 | Date       | Idea                                                                     | Result                                                                                                                       | Kept |
 | ---------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ---- |
-| 2026-12-22 | Split CI mutation testing from 2 jobs into 8, balanced by estimated cost | Slowest job was 43 min; about 10-12 min expected, not yet measured                                                           | Yes  |
+| 2026-12-22 | Split CI mutation testing from 2 jobs into 8, balanced by estimated cost | Slowest job went from 43 min to 14.6 (measured); the average is 9, so better balance could save about 5 more                 | Yes  |
 | 2026-12-22 | Run unit tests alongside the build in `verify`                           | CI `verify` about 21 s to 12 s (estimated)                                                                                   | Yes  |
 | 2026-12-22 | Vitest without isolation, or with `vmThreads`                            | Tests failed                                                                                                                 | No   |
 | 2026-12-22 | Vitest `threads` pool; 4 workers; splitting the slowest test file        | No gain                                                                                                                      | No   |
