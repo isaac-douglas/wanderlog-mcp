@@ -284,7 +284,7 @@ describe("RestClient geo and guide lookups", () => {
   ])("%s returns the list, or an empty one", async (_name, call, path) => {
     respondWith({ success: true, data: [{ id: 1 }] });
     await expect(call()).resolves.toEqual([{ id: 1 }]);
-    expect(lastRequest().path).toBe(path);
+    expect(lastRequest()).toMatchObject({ method: "GET", path });
 
     respondWith({ success: true });
     await expect(call()).resolves.toEqual([]);
