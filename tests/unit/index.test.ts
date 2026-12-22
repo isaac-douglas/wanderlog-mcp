@@ -1,0 +1,212 @@
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
+import { FakeWanderlog, SESSION_SECRET } from "../support/fake-wanderlog.ts";
+
+// src/index.ts starts on import, so each test imports it afresh with the process
+// boundary (stdio, signals, exit, stderr) replaced.
+
+let fake: FakeWanderlog;
+let stderr: string[];
+/** Anything here would corrupt the MCP frames a real client reads. */
+let stdout: unknown[];
+let exits: unknown[];
+let signals: Map<string, () => void>;
+let client: Client;
+let connected: Promise<void>;
+let serverTransport: InMemoryTransport;
+
+beforeEach(async () => {
+  fake = await FakeWanderlog.start();
+  fake.addTrip(queenstownTrip);
+  vi.resetModules();
+  vi.stubEnv("WANDERLOG_COOKIE", SESSION_SECRET);
+  vi.stubEnv("WANDERLOG_BASE_URL", fake.baseUrl);
+  vi.stubEnv("WANDERLOG_WS_BASE_URL", fake.wsBaseUrl);
+
+  stderr = [];
+  stdout = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    stdout.push(chunk);
+    return true;
+  });
+  // vitest's console does not go through process.stdout
+  for (const method of ["log", "info", "debug", "dir", "table"] as const) {
+    vi.spyOn(console, method).mockImplementation((...parts: unknown[]) => void stdout.push(parts));
+  }
+  exits = [];
+  signals = new Map();
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    stderr.push(String(chunk));
+    return true;
+  });
+  // A real exit never returns. Only the startup failure has code after it to stop.
+  vi.spyOn(process, "exit").mockImplementation((code) => {
+    exits.push(code);
+    if (exits.length === 1 && stderr.at(-1)?.includes("startup failed")) throw new Error("exit");
+    return undefined as never;
+  });
+  const on = process.on.bind(process);
+  vi.spyOn(process, "on").mockImplementation((event, listener) => {
+    if (event !== "SIGINT" && event !== "SIGTERM") return on(event, listener);
+    signals.set(event, listener as () => void);
+    return process;
+  });
+
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  serverTransport = serverSide;
+  client = new Client({ name: "stdio-test", version: "0" });
+  vi.doMock("@modelcontextprotocol/sdk/server/stdio.js", () => ({
+    StdioServerTransport: class {
+      constructor() {
+        return serverTransport;
+      }
+    },
+  }));
+  // Resolves only once the entry point serves; the pair queues `initialize` until then
+  connected = client.connect(clientSide);
+  connected.catch(() => {});
+});
+
+afterEach(async () => {
+  await client.close();
+  await fake.close();
+  vi.doUnmock("@modelcontextprotocol/sdk/server/stdio.js");
+  vi.doUnmock("../../src/context.js");
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  expect(stdout, "wrote to stdout, the MCP channel").toEqual([]);
+});
+
+/** Starts the entry point and waits for it to serve or to exit. */
+async function start(): Promise<void> {
+  await import("../../src/index.ts");
+  await vi.waitFor(() =>
+    expect(exits.length > 0 || stderr.at(-1) === "[wanderdog] ready (stdio)\n").toBe(true),
+  );
+  if (exits.length === 0) await connected;
+}
+
+async function call(name: string, args: Record<string, unknown> = {}) {
+  const result = await client.callTool({ name, arguments: args });
+  return (result.content as { text: string }[])[0]!.text;
+}
+
+const AUTH_EXPIRED = "[wanderdog] auth probe failed: Wanderlog session invalid or expired\n\n";
+
+describe("stdio entry point", () => {
+  it("probes the session, then serves MCP over the transport", async () => {
+    await start();
+
+    expect(stderr).toEqual([
+      "[wanderdog] authenticated as traveller (4242)\n",
+      "[wanderdog] ready (stdio)\n",
+    ]);
+    expect(fake.requestsTo("/api/user")).toHaveLength(1);
+    expect(await call("wanderlog_list_trips")).toContain(queenstownTrip.key);
+    // The probe's success is remembered: no second login for the tool call
+    expect(fake.requestsTo("/api/user")).toHaveLength(1);
+    expect([...signals.keys()]).toEqual(["SIGINT", "SIGTERM"]);
+    expect(exits).toEqual([]);
+  });
+
+  it.each([
+    [
+      "missing",
+      undefined,
+      "WANDERLOG_COOKIE environment variable is not set\n\nSet WANDERLOG_COOKIE in your MCP config. See README for how to capture the cookie.",
+    ],
+    [
+      "malformed",
+      "not-a-cookie",
+      "WANDERLOG_COOKIE does not look like a connect.sid cookie\n\nExpected a value starting with",
+    ],
+  ])("exits 1 with advice when the cookie is %s", async (_case, cookie, message) => {
+    vi.stubEnv("WANDERLOG_COOKIE", cookie);
+    await start();
+
+    expect(stderr[0]).toContain(`[wanderdog] startup failed: ${message}`);
+    expect(exits[0]).toBe(1);
+    expect(fake.requests).toEqual([]);
+  });
+
+  it("reports an unexpected startup error by its message", async () => {
+    vi.doMock("../../src/context.js", () => ({
+      createContext: () => {
+        throw new Error("disk on fire");
+      },
+    }));
+    await start();
+
+    expect(stderr[0]).toBe("[wanderdog] startup failed: disk on fire\n");
+    expect(exits[0]).toBe(1);
+  });
+
+  it("stays alive when the probe is refused, and tools ask for credentials", async () => {
+    fake.expireAuth();
+    await start();
+
+    expect(stderr[0]!.startsWith(AUTH_EXPIRED)).toBe(true);
+    expect(stderr[0]).toMatch(
+      /Next steps:\n• Ask the user .*\n\[wanderdog\] server will start but all tools will require valid credentials\n$/,
+    );
+    expect(await call("wanderlog_list_trips")).toContain("Authentication required");
+    expect(exits).toEqual([]);
+  });
+
+  it("reports an unexpected probe error by its message", async () => {
+    const { RestClient } = await import("../../src/transport/rest.js");
+    vi.spyOn(RestClient.prototype, "getUser").mockRejectedValue(new TypeError("boom"));
+    await start();
+
+    expect(stderr[0]).toBe(
+      "[wanderdog] auth probe failed: boom\n" +
+        "[wanderdog] server will start but all tools will require valid credentials\n",
+    );
+    expect(exits).toEqual([]);
+  });
+
+  it("logs in on the first tool call after a failed probe", async () => {
+    fake.failNextRequest("/api/user", 503);
+    await start();
+
+    expect(await call("wanderlog_list_trips")).toContain(queenstownTrip.key);
+  });
+
+  // server.ts keeps the failed retry for the life of the process
+  it.fails("recovers once Wanderlog is back after two failed logins", async () => {
+    fake.failNextRequest("/api/user", 503);
+    fake.failNextRequest("/api/user", 503);
+    await start();
+    expect(await call("wanderlog_list_trips")).toContain("Authentication required");
+
+    expect(await call("wanderlog_list_trips")).toContain(queenstownTrip.key);
+  });
+
+  it.each(["SIGINT", "SIGTERM"])("closes sockets and the server on %s", async (signal) => {
+    await start();
+    await call("wanderlog_get_trip", { trip_key: queenstownTrip.key });
+    await vi.waitFor(() => expect(fake.connectionCount).toBe(1));
+    const closed = vi.fn();
+    client.onclose = closed;
+
+    signals.get(signal)!();
+
+    await vi.waitFor(() => expect(exits).toEqual([0]));
+    expect(stderr.at(-1)).toBe(`[wanderdog] ${signal} received, shutting down\n`);
+    expect(closed).toHaveBeenCalled();
+    await vi.waitFor(() => expect(fake.connectionCount).toBe(0));
+  });
+
+  it.each([
+    ["with its stack", new Error("pipe broke"), /^\[wanderdog\] fatal: Error: pipe broke\n {4}at /],
+    ["without a stack", { toString: (): string => "bare" }, /^\[wanderdog\] fatal: bare\n$/],
+  ])("exits 1 when the transport cannot start, reporting it %s", async (_case, error, line) => {
+    serverTransport.start = () => Promise.reject(error);
+    await start();
+
+    expect(stderr.at(-1)).toMatch(line);
+    expect(exits[0]).toBe(1);
+  });
+});
