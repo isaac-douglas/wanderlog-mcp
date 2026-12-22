@@ -1,20 +1,28 @@
 name: CI
 
+# Pushes to main run these checks through release.yml, which gates releases on them
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   test:
     name: test (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    concurrency:
+      group: ci-${{ github.workflow }}-${{ github.ref }}-${{ matrix.node-version }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
         node-version: [22, 24, 26]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
@@ -22,14 +30,5 @@ jobs:
       - run: npm ci
       - run: npm audit signatures
       - run: npm audit --omit=dev --audit-level=high
-      - run: npm run format:check
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm run build
-      - run: npm run test -- --coverage
-      - name: Coveralls
-        if: matrix.node-version == 22
-        uses: coverallsapp/github-action@v2
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          fail-on-error: false
+      - run: npm run verify
+      - run: npm run smoke
