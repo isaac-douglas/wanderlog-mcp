@@ -206,11 +206,11 @@ describe("Protocol facts the fake server relies on (live)", () => {
     }
     const before = socket.frames.length;
     if (socket.ws.readyState === WebSocket.OPEN) {
-      socket.send({ a: "s", c: "TripPlans", d: "mcpnosuchtripkey" });
+      socket.send({ a: "s", c: "TripPlans", d: tripKey });
     }
     await wait(() => socket.frames.length > before);
     const replies = socket.frames.slice(before).map((frame) => shapeOf(frame));
-    console.log(`Bad cookie, subscribe to an unknown trip: ${replies.join(", ") || "no reply"}`);
+    console.log(`Bad cookie, subscribe to our trip: ${replies.join(", ") || "no reply"}`);
   });
 
   it("refuses an unknown trip with 200 {success: false, error}", async () => {

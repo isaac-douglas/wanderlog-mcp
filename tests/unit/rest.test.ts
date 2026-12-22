@@ -134,13 +134,14 @@ describe("RestClient.listTrips", () => {
   // BUG: rest.ts never checks `success`, and live refuses an expired session with 200
   // {success: false, error}, so it reads as an account with no trips
   it.fails("does not report a refused request as an account with no trips", async () => {
-    respondWith({ success: false, error: "Not authorized" });
+    respondWith({ success: false, error: "made-up wording" });
     await expect(client.listTrips()).rejects.toBeInstanceOf(WanderlogError);
   });
 
-  // BUG: same, so delete_trip reports a trip deleted when it was not
+  // BUG: same. Assumed, not seen live: that a refused delete is answered like other refusals,
+  // in which case delete_trip reports a trip deleted when it was not
   it.fails("does not report a refused delete as done", async () => {
-    respondWith({ success: false, error: "Not authorized" });
+    respondWith({ success: false, error: "made-up wording" });
     await expect(client.deleteTrip("k")).rejects.toBeInstanceOf(WanderlogError);
   });
 

@@ -13,13 +13,14 @@
 // without `od`, and a delta past the end of a text are rejected (live accepts a wrong od silently);
 // a frame sent before `init` is ignored and reported (live answered an early `hs` in one run and
 // not in another, so it is undefined).
-// Unknown: what a subscribe returns on a socket with a bad cookie or for an unknown trip (answered
+// Unknown: the wording of any refusal (random here, so nothing can match on it), what a subscribe returns on a socket with a bad cookie or for an unknown trip (answered
 // here with an error), how a delete answers a refused session or unknown trip (given the same 200
 // here), whether a placeCount change is pushed to subscribers (here it is not), and the first
 // default heading.
 // Still assumed: rate limiting as a bare {code:4001}, and new trips having empty budget and journal.
 // tests/integration/protocol.test.ts checks these against the real service, except rate limiting
 // and simultaneous commits (rejected, lost or stored twice), which are not checked live.
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
@@ -295,11 +296,11 @@ export class FakeWanderlog {
           const trip = this.trips.get(frame.d!);
           if (!authorized || !this.authValid) {
             if (this.authValid) this.problems.push(`bad cookie subscribe ${frame.d}`);
-            return void send({ ...frame, error: { message: "Not authorized" } });
+            return void send({ ...frame, error: { message: unknownWording() } });
           }
           if (!trip) {
             this.problems.push(`subscribe to unknown trip ${frame.d}`);
-            return void send({ ...frame, error: { message: "Document not found" } });
+            return void send({ ...frame, error: { message: unknownWording() } });
           }
           state.subscribed = true;
           this.subscribeCount++;
@@ -421,7 +422,7 @@ export class FakeWanderlog {
       if (request.method === "GET" && request.path === "/api/user") {
         return respond(200, { success: true, user: null });
       }
-      return refused("Not authorized");
+      return refused(unknownWording());
     }
     const fault = this.requestFaults.findIndex((f) => url.pathname.startsWith(f.path));
     if (fault >= 0) {
@@ -435,7 +436,7 @@ export class FakeWanderlog {
     if (body) respond(200, { success: true, ...body });
     else if (unknownTrip) {
       this.problems.push(`unknown trip ${request.method} ${request.path}`);
-      refused("Trip not found");
+      refused(unknownWording());
     } else {
       this.problems.push(`404 ${request.method} ${request.path}`);
       respond(404, { success: false });
@@ -581,6 +582,9 @@ type CreateTripBody = {
   title: string | null;
   privacy: string;
 };
+
+// The real error texts are unknown (logs mask them), so no client may match on the fake's
+const unknownWording = () => `made-up error ${randomUUID()}`;
 
 const countPlaces = (trip: TripPlan) =>
   trip.itinerary.sections.flatMap((s) => s.blocks).filter((b) => b.type === "place").length;
