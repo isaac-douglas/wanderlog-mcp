@@ -4,6 +4,7 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { Section, TripPlan } from "../types.js";
 import { generateBlockId, submitOp, isValidDate, validateDateRange } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const updateTripDatesInputSchema = {
   trip_key: z.string().min(1).describe("The trip to update."),
@@ -230,11 +231,8 @@ export function buildUpdateDatesOps(
   return ops;
 }
 
-export async function updateTripDates(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function updateTripDates(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     if (!isValidDate(args.start_date)) {
       throw new WanderlogValidationError(
         `Invalid start_date: "${args.start_date}". Must be a valid calendar date.`,
@@ -251,14 +249,9 @@ export async function updateTripDates(
       const ops = buildUpdateDatesOps(trip, args.start_date, args.end_date, args.force ?? false);
       if (ops.length === 0) {
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `"${trip.title}" already has dates ${args.start_date} → ${args.end_date}. No changes made.`,
-              },
-            ],
-          },
+          response: textResult(
+            `"${trip.title}" already has dates ${args.start_date} → ${args.end_date}. No changes made.`,
+          ),
         };
       }
       const diff = diffDays(trip, args.start_date, args.end_date);
@@ -281,12 +274,6 @@ export async function updateTripDates(
         `  Removed ${result.diff.toRemove.length} day(s): ${result.diff.toRemove.map((r) => r.date).join(", ")}`,
       );
     }
-    return { content: [{ type: "text", text: summary.join("\n") }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(summary.join("\n"));
+  });
 }

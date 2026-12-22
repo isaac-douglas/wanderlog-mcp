@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
 import { findExpenseMatches, formatExpense } from "./expenses-shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const listExpensesInputSchema = {
   trip_key: z.string().min(1).describe("The trip whose expenses to list."),
@@ -46,11 +46,8 @@ type Args = {
   currency?: string;
 };
 
-export async function listExpenses(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function listExpenses(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const trip = await ctx.tripCache.get(args.trip_key);
     const matches = findExpenseMatches(trip, {
       description: args.description,
@@ -64,19 +61,11 @@ export async function listExpenses(
       const text = filtered
         ? `No expenses match those filters in "${trip.title}".`
         : `No expenses logged in "${trip.title}" yet. Add one with wanderlog_add_expense.`;
-      return { content: [{ type: "text", text }] };
+      return textResult(text);
     }
 
     const lines = matches.map((m, i) => `  ${i + 1}. ${formatExpense(m.expense)}`).join("\n");
     const noun = matches.length === 1 ? "expense" : "expenses";
-    return {
-      content: [{ type: "text", text: `${matches.length} ${noun} in "${trip.title}":\n${lines}` }],
-    };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(`${matches.length} ${noun} in "${trip.title}":\n${lines}`);
+  });
 }

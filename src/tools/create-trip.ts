@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const createTripInputSchema = {
   destination: z
@@ -58,11 +59,8 @@ type Args = {
   privacy?: "private" | "friends" | "public";
 };
 
-export async function createTrip(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     if (args.end_date < args.start_date) {
       throw new WanderlogValidationError(
         `end_date (${args.end_date}) is before start_date (${args.start_date})`,
@@ -105,12 +103,6 @@ export async function createTrip(
       `Also call wanderlog_add_hotel for accommodation, and wanderlog_add_checklist (no day) for a packing list.`,
       `A great itinerary interleaves places and notes — don't add all places first and skip the notes.`,
     ].join("\n");
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

@@ -35,23 +35,23 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 
 ## Architecture
 
-| Layer                 | Files                                        | Role                                                                                           |
-| --------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Entry                 | `src/index.ts` (stdio), `src/http.ts` (HTTP) | Config, auth, transport                                                                        |
-| Registration          | `src/server.ts`                              | All tools, `requireAuth`, server instructions                                                  |
-| Tools                 | `src/tools/`                                 | One file per tool plus `*-shared.ts` and `shared.ts` (locking, section lookup, block builders) |
-| Resolvers, formatters | `src/resolvers/`, `src/formatters/`          | Natural-language refs to days/places/flights; trip to text                                     |
-| Cache                 | `src/cache/trip-cache.ts`                    | One live snapshot per trip, updated by ops                                                     |
-| OT                    | `src/ot/apply.ts`, `src/rich-text.ts`        | Apply JSON0 ops (and rich-text Deltas) locally                                                 |
-| Transport             | `src/transport/rest.ts`, `sharedb.ts`        | REST calls; one WebSocket per trip                                                             |
+| Layer                 | Files                                        | Role                                                                                                                                      |
+| --------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Entry                 | `src/index.ts` (stdio), `src/http.ts` (HTTP) | Config, auth, transport                                                                                                                   |
+| Registration          | `src/server.ts`                              | All tools, `requireAuth`, server instructions                                                                                             |
+| Tools                 | `src/tools/`                                 | One file per tool plus `*-shared.ts`, `tool-result.ts` (results, error mapping) and `shared.ts` (locking, section lookup, block builders) |
+| Resolvers, formatters | `src/resolvers/`, `src/formatters/`          | Natural-language refs to days/places/flights; trip to text                                                                                |
+| Cache                 | `src/cache/trip-cache.ts`                    | One live snapshot per trip, updated by ops                                                                                                |
+| OT                    | `src/ot/apply.ts`, `src/rich-text.ts`        | Apply JSON0 ops (and rich-text Deltas) locally                                                                                            |
+| Transport             | `src/transport/rest.ts`, `sharedb.ts`        | REST calls; one WebSocket per trip                                                                                                        |
 
 - **Read:** tool → `tripCache.read` (warm snapshot; else subscribe, falling back to REST after 5 s) → formatter. Only `get_trip` does this: the other read tools use `tripCache.get`, and `search_places` and all writes use `getEntry`; both wait for the subscription.
 - **Write:** tool → `submitOp` (per-trip lock, cache entry) → resolve targets in `entry.snapshot` → build JSON0 ops → `submit` (waits for ack, retries rate limits) → `tripCache.applyLocalOp`. Other clients' ops arrive as `remoteOp` events and are applied to the snapshot.
 
 ### Adding a tool
 
-1. `src/tools/<name>.ts`: export the input schema (zod), description and handler. Return `{content, isError?}`; turn `WanderlogError` into `toUserMessage()`.
-2. Register it in `src/server.ts` wrapped in `requireAuth`; update `SERVER_INSTRUCTIONS` if agents need to know when to use it.
+1. `src/tools/<name>.ts`: export the input schema (zod), description and handler. Wrap the handler body in `runTool` and return `textResult` or `errorResult` (`tool-result.ts`). Throw `WanderlogError` for failures; `runTool` turns anything thrown into an error result, so don't write your own `try`/`catch` for that.
+2. Register it in `src/server.ts` with `tool(name, { title, description, inputSchema, annotations? }, handler)`, which adds the auth check and checks the handler's args against the schema; update `SERVER_INSTRUCTIONS` if agents need to know when to use it.
 3. Add its success and failure case to `tests/unit/e2e/tool-cases.ts`, and every other option to `param-cases.ts`.
 4. Add unit tests and a row in the README tool table.
 

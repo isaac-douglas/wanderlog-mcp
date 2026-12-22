@@ -8,6 +8,7 @@ import type {
   WanderlogGuide,
 } from "../types.js";
 import { WanderlogError, WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const searchGuidesInputSchema = {
   destination: z
@@ -165,11 +166,8 @@ function geoRef(g: GeoWithGoodGuides): GuideGeoRef {
   };
 }
 
-export async function searchGuides(
-  ctx: AppContext,
-  args: SearchGuidesArgs,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function searchGuides(ctx: AppContext, args: SearchGuidesArgs): Promise<ToolResult> {
+  return runTool(async () => {
     const norm = validateArgs(args);
     const { geo: stub, alternative_geos } = await resolveGeo(ctx, norm);
 
@@ -192,7 +190,7 @@ export async function searchGuides(
         resolved_geo,
         alternative_geos_with_guides: top5,
       };
-      return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
+      return textResult(JSON.stringify(body, null, 2));
     }
 
     const projected = guidesResp.guides.map((g) => projectGuide(g, norm.response_format));
@@ -204,12 +202,6 @@ export async function searchGuides(
       total: projected.length,
       guides: projected,
     };
-    return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
-  } catch (err) {
-    const e =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: e }], isError: true };
-  }
+    return textResult(JSON.stringify(body, null, 2));
+  });
 }

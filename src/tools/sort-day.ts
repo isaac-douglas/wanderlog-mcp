@@ -5,6 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import type { Block } from "../types.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const sortDayInputSchema = z.object({
   trip_key: z.string().min(1).describe("The trip containing the day to sort."),
@@ -80,11 +81,8 @@ export function computeMoveOps(
   return ops;
 }
 
-export async function sortDay(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function sortDay(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const day = resolveDay(trip, args.day);
@@ -116,12 +114,6 @@ export async function sortDay(
       result.moves === 0
         ? `Day ${result.date} in "${result.tripTitle}" is already in chronological order.`
         : `Sorted day ${result.date} in "${result.tripTitle}" into chronological order (${result.moves} move${result.moves === 1 ? "" : "s"}).`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

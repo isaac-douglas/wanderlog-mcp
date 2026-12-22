@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { WanderlogValidationError } from "../errors.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const deleteTripInputSchema = z.object({
   trip_key: z.string().min(1).describe("The unique trip key from wanderlog_list_trips."),
@@ -26,11 +27,8 @@ speculatively or as part of a cleanup sweep.
 
 type Args = z.infer<typeof deleteTripInputSchema>;
 
-export async function deleteTrip(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function deleteTrip(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const trip = await ctx.tripCache.get(args.trip_key);
     if (trip.title !== args.confirm_title) {
       throw new WanderlogValidationError("confirm_title does not match the trip's current title.", {
@@ -42,19 +40,8 @@ export async function deleteTrip(
     ctx.tripCache.invalidate(args.trip_key);
     ctx.pool.evict(args.trip_key);
 
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Deleted trip "${trip.title}" (key ${args.trip_key}). This cannot be undone.`,
-        },
-      ],
-    };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(
+      `Deleted trip "${trip.title}" (key ${args.trip_key}). This cannot be undone.`,
+    );
+  });
 }

@@ -5,6 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { isPlaceBlock } from "../types.js";
 import { submitOp } from "./shared.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const removePlaceInputSchema = {
   trip_key: z.string().min(1).describe("The trip to remove from."),
@@ -37,11 +38,8 @@ type Args = {
   place_ref: string;
 };
 
-export async function removePlace(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const resolved = resolvePlaceRef(trip, args.place_ref);
@@ -63,15 +61,9 @@ export async function removePlace(
           : "the block";
         const retryHint = `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${firstCandidateName}" or "last ${firstCandidateName}". You can also combine with a day filter, e.g. "2nd ${firstCandidateName} on day 2".`;
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `"${args.place_ref}" matches ${resolved.candidates.length} places:\n${lines}\n\n${retryHint}`,
-              },
-            ],
-            isError: true,
-          },
+          response: errorResult(
+            `"${args.place_ref}" matches ${resolved.candidates.length} places:\n${lines}\n\n${retryHint}`,
+          ),
         };
       }
       const { sectionIndex, blockIndex, block, section } = resolved.match;
@@ -95,14 +87,8 @@ export async function removePlace(
     });
     if ("response" in result && result.response) return result.response;
     const text = `Removed ${result.removedName} from ${result.location} in "${result.tripTitle}".`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }
 
 function formatLocation(section: {

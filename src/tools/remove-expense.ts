@@ -4,6 +4,7 @@ import { WanderlogError, WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { findExpenseMatches, formatCandidateList, formatExpense } from "./expenses-shared.js";
 import { submitOp } from "./shared.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const removeExpenseInputSchema = {
   trip_key: z.string().min(1).describe("The trip to remove the expense from."),
@@ -45,11 +46,8 @@ type Args = {
   currency?: string;
 };
 
-export async function removeExpense(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function removeExpense(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const matches = findExpenseMatches(trip, {
@@ -63,15 +61,9 @@ export async function removeExpense(
       }
       if (matches.length > 1) {
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `"${args.description}" matches ${matches.length} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.`,
-              },
-            ],
-            isError: true,
-          },
+          response: errorResult(
+            `"${args.description}" matches ${matches.length} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.`,
+          ),
         };
       }
       const { index, expense } = matches[0]!;
@@ -85,19 +77,8 @@ export async function removeExpense(
     });
     if ("response" in result && result.response) return result.response;
 
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Removed expense ${formatExpense(result.expense)} from "${result.tripTitle}".`,
-        },
-      ],
-    };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(
+      `Removed expense ${formatExpense(result.expense)} from "${result.tripTitle}".`,
+    );
+  });
 }

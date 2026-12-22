@@ -1,9 +1,10 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const renameDayInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the day to rename."),
@@ -33,11 +34,8 @@ type Args = {
   heading: string;
 };
 
-export async function renameDay(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function renameDay(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const newHeading = args.heading;
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
@@ -49,14 +47,9 @@ export async function renameDay(
       const oldHeading = found.section.heading;
       if (oldHeading === newHeading) {
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `Day ${daySection.date} heading is already "${newHeading}" — no change made.`,
-              },
-            ],
-          },
+          response: textResult(
+            `Day ${daySection.date} heading is already "${newHeading}" — no change made.`,
+          ),
         };
       }
       const ops: Json0Op[] = [
@@ -74,12 +67,6 @@ export async function renameDay(
     const oldLabel = result.oldHeading || "(auto-generated)";
     const newLabel = newHeading || "(auto-generated)";
     const text = `Renamed day ${result.date} in "${result.tripTitle}": "${oldLabel}" → "${newLabel}"`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

@@ -10,6 +10,7 @@ import {
   requireUserId,
   submitOp,
 } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addHotelInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the hotel to."),
@@ -43,11 +44,8 @@ type Args = {
   check_out: string;
 };
 
-export async function addHotel(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     if (args.check_out <= args.check_in) {
       throw new WanderlogValidationError(
         `check_out (${args.check_out}) must be after check_in (${args.check_in})`,
@@ -121,12 +119,6 @@ export async function addHotel(
     });
 
     const text = `Added ${detail.name} to "${tripTitle}" · check-in ${args.check_in} → check-out ${args.check_out}.`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

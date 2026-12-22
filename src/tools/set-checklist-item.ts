@@ -1,12 +1,13 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
+import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import type { TripPlan } from "../types.js";
 import { isChecklistBlock } from "../types.js";
 import { extractDeltaText } from "./remove-note.js";
 import { describeSection, findDaySectionByDate, resolveSectionRef, submitOp } from "./shared.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const setChecklistItemInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the checklist."),
@@ -136,11 +137,8 @@ function describeTarget(target: ChecklistItemTarget): string {
   return `${box} "${flat(target.itemText)}" — ${list} in ${target.location}`;
 }
 
-export async function setChecklistItem(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function setChecklistItem(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const checked = args.checked ?? true;
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
@@ -153,15 +151,9 @@ export async function setChecklistItem(
           .join("\n");
         const suffix = targets.length > 5 ? `\n  (${targets.length - 5} more…)` : "";
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `"${args.item}" matches ${targets.length} checklist items:\n${lines}${suffix}\n\nCall again with a more specific substring, or narrow with 'checklist', 'day' or 'section'.`,
-              },
-            ],
-            isError: true,
-          },
+          response: errorResult(
+            `"${args.item}" matches ${targets.length} checklist items:\n${lines}${suffix}\n\nCall again with a more specific substring, or narrow with 'checklist', 'day' or 'section'.`,
+          ),
         };
       }
 
@@ -197,12 +189,6 @@ export async function setChecklistItem(
     const text = changed
       ? `Marked "${flat(target.itemText)}" as ${state} in ${target.location} of "${tripTitle}".`
       : `"${flat(target.itemText)}" is already ${state} in ${target.location} of "${tripTitle}". No change made.`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }
