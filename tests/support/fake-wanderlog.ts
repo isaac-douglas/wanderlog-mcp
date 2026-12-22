@@ -1,0 +1,535 @@
+// Stateful stand-in for wanderlog.com on 127.0.0.1.
+// Observed live: init -> hs -> s {v,data}; acks are {a:"op",v,seq,src} with no op; a stale op is
+// transformed and the ops it missed are resent to the submitter even if already broadcast; a
+// simultaneous commit returns the loser's op with an error and no src, sometimes having applied it;
+// acked writes have been lost or stored twice; bad lm gives ERR_OT_OP_NOT_APPLIED; autocomplete
+// mixes in entries with no place_id.
+// STRICTER than live, on purpose, to catch client bugs: a wrong od/ld, `oi` over an existing key
+// without `od`, and a delta past the end of a text are rejected (live accepts a wrong od silently).
+// Still assumed: 401 for a bad cookie on HTTP and WS upgrade, 404 for unknown trips, rate limiting
+// as a bare {code:4001}, future versions rejected, new trips having empty budget and journal, and
+// placeCount not being updated by ops.
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { WebSocket, WebSocketServer } from "ws";
+import type {
+  Geo,
+  GuidesForGeoResponse,
+  LodgingSearchResponse,
+  PlaceData,
+  TripPlan,
+  User,
+} from "../../src/types.ts";
+import { applyStrict, rebase, type Component } from "./json0-document.js";
+
+export const SESSION_SECRET = "s%3Afake-session-secret.signature";
+
+type StoredTrip = {
+  doc: TripPlan;
+  version: number;
+  history: Map<number, Commit>;
+  geos: Geo[];
+  friend: boolean;
+};
+
+type Commit = { ops: Component[]; src: string; seq: number };
+
+export type ReceivedOp = {
+  tripKey: string;
+  sentVersion: number;
+  ops: Component[];
+  accepted: boolean;
+  error?: string;
+};
+
+export type ReceivedRequest = {
+  method: string;
+  path: string;
+  query: URLSearchParams;
+  body: unknown;
+};
+
+/** What to do with the next op frame instead of (or before) processing it normally. */
+type OpFault =
+  | { kind: "before"; run: () => void | Promise<void> }
+  | { kind: "reject"; message: string }
+  | { kind: "rate_limit" }
+  | { kind: "drop"; applied: boolean }
+  | { kind: "conflict"; applied: boolean }
+  | { kind: "lose" }
+  | { kind: "silent"; applied: boolean }
+  | { kind: "store_twice" };
+
+type Frame = { a?: string; d?: string; v?: number; seq?: number; op?: Component[] };
+
+export class FakeWanderlog {
+  readonly user: User = { id: 4242, username: "traveller" };
+  readonly trips = new Map<string, StoredTrip>();
+  readonly ops: ReceivedOp[] = [];
+  readonly requests: ReceivedRequest[] = [];
+  readonly deletedTrips: string[] = [];
+  places: PlaceData[] = [];
+  geos: Geo[] = [];
+  guides = new Map<number, GuidesForGeoResponse>();
+  guideContent = new Map<string, TripPlan>();
+  goodGuideGeos: Geo[] = [];
+  /** Successive answers to the hotel search; the last one repeats. */
+  lodgingPages: LodgingSearchResponse[] = [{ isComplete: true, offers: [] }];
+  subscribeCount = 0;
+  /** Everything the server was not expecting or had to refuse; see the harness teardown. */
+  readonly problems: string[] = [];
+
+  private authValid = true;
+  private readonly opFaults: OpFault[] = [];
+  private requestFaults: { path: string; status: number }[] = [];
+  private readonly sockets = new Map<WebSocket, { tripKey: string; subscribed: boolean }>();
+  private readonly http: Server;
+  private readonly wss = new WebSocketServer({ noServer: true });
+  private sessions = 0;
+  private created = 0;
+
+  private constructor() {
+    this.http = createServer((req, res) => void this.handleHttp(req, res));
+    this.http.on("upgrade", (req, socket, head) => {
+      const match = /^\/api\/tripPlans\/wsOverall\/([^?]+)\?clientSchemaVersion=2$/.exec(req.url!);
+      if (!this.isAuthorized(req) || !match) {
+        if (this.authValid) this.problems.push(`refused upgrade ${req.url}`);
+        socket.end(`HTTP/1.1 ${match ? "401 Unauthorized" : "404 Not Found"}\r\n\r\n`);
+        return;
+      }
+      this.wss.handleUpgrade(req, socket, head, (ws) =>
+        this.accept(ws, decodeURIComponent(match[1]!)),
+      );
+    });
+  }
+
+  static async start(): Promise<FakeWanderlog> {
+    const fake = new FakeWanderlog();
+    await new Promise<void>((resolve) => fake.http.listen(0, "127.0.0.1", resolve));
+    return fake;
+  }
+
+  get baseUrl(): string {
+    return `http://127.0.0.1:${(this.http.address() as AddressInfo).port}`;
+  }
+
+  get wsBaseUrl(): string {
+    return this.baseUrl.replace("http", "ws");
+  }
+
+  get connectionCount(): number {
+    return this.sockets.size;
+  }
+
+  async close(): Promise<void> {
+    this.dropConnections();
+    this.http.closeAllConnections();
+    await new Promise((resolve) => this.http.close(resolve));
+  }
+
+  // ---- state and controls -------------------------------------------------
+
+  addTrip(trip: TripPlan, options: { geos?: Geo[]; friend?: boolean } = {}): void {
+    this.trips.set(trip.key, {
+      doc: structuredClone(trip),
+      version: 1,
+      history: new Map(),
+      geos: options.geos ?? [],
+      friend: options.friend ?? false,
+    });
+  }
+
+  trip(tripKey: string): TripPlan {
+    return structuredClone(this.stored(tripKey).doc);
+  }
+
+  version(tripKey: string): number {
+    return this.stored(tripKey).version;
+  }
+
+  /**
+   * Applies an edit from another collaborator and broadcasts it to subscribers.
+   * `deliveries` above 1 sends the same frame (same v and src) more than once.
+   */
+  editAsOtherClient(tripKey: string, ops: Component[], deliveries = 1): void {
+    const commit = { ops, src: "other-client", seq: 1 };
+    const v = this.commit(tripKey, commit);
+    for (let i = 0; i < deliveries; i++) {
+      this.broadcast(tripKey, { v, src: commit.src, seq: commit.seq, op: ops });
+    }
+  }
+
+  /** Resolves once every client has read all the frames sent to it so far. */
+  async flush(): Promise<void> {
+    await Promise.all(
+      [...this.sockets.keys()]
+        .filter((ws) => ws.readyState === WebSocket.OPEN)
+        .map((ws) => new Promise((resolve) => ws.once("pong", resolve).ping())),
+    );
+  }
+
+  dropConnections(): void {
+    for (const ws of this.sockets.keys()) ws.terminate();
+    this.sockets.clear();
+  }
+
+  /** Runs before the next op is processed; return a promise to delay its ack. */
+  beforeNextOp(run: () => void | Promise<void>): void {
+    this.opFaults.push({ kind: "before", run });
+  }
+
+  rejectNextOp(message = "Op rejected by server"): void {
+    this.opFaults.push({ kind: "reject", message });
+  }
+
+  rateLimitNextOps(count = 1): void {
+    for (let i = 0; i < count; i++) this.opFaults.push({ kind: "rate_limit" });
+  }
+
+  /** Cuts the connection instead of acking; `applied` says whether the op landed first. */
+  dropOnNextOp(options: { applied: boolean }): void {
+    this.opFaults.push({ kind: "drop", ...options });
+  }
+
+  /** Answers "Conflict from simultaneous commit"; `applied` says whether it landed anyway. */
+  conflictNextOp(options: { applied: boolean }): void {
+    this.opFaults.push({ kind: "conflict", ...options });
+  }
+
+  /** Never answers the next op; `applied` says whether it landed anyway. */
+  ignoreNextOp(options: { applied: boolean }): void {
+    this.opFaults.push({ kind: "silent", ...options });
+  }
+
+  /** Acks the next op and advances the version without storing its changes. */
+  loseNextOp(): void {
+    this.opFaults.push({ kind: "lose" });
+  }
+
+  /** Acks the next op once but stores it twice. */
+  storeNextOpTwice(): void {
+    this.opFaults.push({ kind: "store_twice" });
+  }
+
+  failNextRequest(path: string, status: number): void {
+    this.requestFaults.push({ path, status });
+  }
+
+  expireAuth(): void {
+    this.authValid = false;
+  }
+
+  /** Faults a test injected that the server never got the chance to deliver. */
+  get pendingFaults(): string[] {
+    return [
+      ...this.opFaults.map((f) => `op ${f.kind}`),
+      ...this.requestFaults.map((f) => `${f.status} ${f.path}`),
+    ];
+  }
+
+  requestsTo(path: string): ReceivedRequest[] {
+    return this.requests.filter((request) => request.path.startsWith(path));
+  }
+
+  private stored(tripKey: string): StoredTrip {
+    const trip = this.trips.get(tripKey);
+    if (!trip) throw new Error(`fake has no trip ${tripKey}`);
+    return trip;
+  }
+
+  private commit(tripKey: string, commit: Commit): number {
+    const trip = this.stored(tripKey);
+    trip.doc = applyStrict(trip.doc, commit.ops);
+    trip.history.set(trip.version, commit);
+    return trip.version++;
+  }
+
+  // ---- ShareDB ------------------------------------------------------------
+
+  private accept(ws: WebSocket, tripKey: string): void {
+    const session = `session-${++this.sessions}`;
+    const state = { tripKey, subscribed: false };
+    this.sockets.set(ws, state);
+    const hello = {
+      id: session,
+      protocol: 1,
+      protocolMinor: 1,
+      type: "http://sharejs.org/types/JSONv0",
+    };
+    const send = (frame: object) =>
+      ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(frame));
+    let queue = Promise.resolve();
+
+    ws.on("error", () => {});
+    ws.on("close", () => this.sockets.delete(ws));
+    ws.on("message", (raw) => {
+      const frame = JSON.parse(raw.toString()) as Frame;
+      queue = queue.then(async () => {
+        if (frame.a === "hs") send({ a: "hs", ...hello });
+        else if (frame.a === "s") {
+          const trip = this.trips.get(frame.d!);
+          if (!trip) {
+            this.problems.push(`subscribe to unknown trip ${frame.d}`);
+            return void send({ ...frame, error: { message: "Document not found" } });
+          }
+          state.subscribed = true;
+          this.subscribeCount++;
+          send({ a: "s", c: "TripPlans", d: frame.d, data: { v: trip.version, data: trip.doc } });
+        } else if (frame.a === "op") await this.handleOp(ws, session, frame, send);
+        else this.problems.push(`unknown frame ${raw.toString()}`);
+      });
+    });
+    send({ a: "init", ...hello });
+  }
+
+  private async handleOp(
+    ws: WebSocket,
+    session: string,
+    frame: Frame,
+    send: (frame: object) => void,
+  ): Promise<void> {
+    const tripKey = frame.d!;
+    const record: ReceivedOp = {
+      tripKey,
+      sentVersion: frame.v!,
+      ops: frame.op!,
+      accepted: false,
+    };
+    this.ops.push(record);
+    const fault = this.opFaults.shift();
+    const header = { a: "op", c: "TripPlans", d: tripKey };
+    const refuse = (code: string, message: string) => {
+      record.error = message;
+      send({ ...header, v: frame.v, seq: frame.seq, op: frame.op, error: { code, message } });
+    };
+
+    if (fault?.kind === "rate_limit") return send({ code: 4001, message: "Too many requests" });
+    if (fault?.kind === "before") await fault.run();
+    if (fault?.kind === "drop" && !fault.applied) return ws.terminate();
+    if (fault?.kind === "silent" && !fault.applied) return;
+    if (fault?.kind === "reject") return refuse("ERR_OT_OP_NOT_APPLIED", fault.message);
+
+    try {
+      const trip = this.stored(tripKey);
+      let ops = frame.op!;
+      if (frame.v! > trip.version) throw new Error("Op version newer than current snapshot");
+      const missed: [number, Commit][] = [];
+      for (let v = frame.v!; v < trip.version; v++) {
+        const commit = trip.history.get(v);
+        if (!commit) throw new Error("Op version too old");
+        missed.push([v, commit]);
+        ops = rebase(ops, commit.ops);
+      }
+      const conflict = fault?.kind === "conflict";
+      if (conflict && !fault.applied) {
+        return refuse("ERR_UNKNOWN_ERROR", "Conflict from simultaneous commit");
+      }
+      const commit = { ops: fault?.kind === "lose" ? [] : ops, src: session, seq: frame.seq! };
+      const version = this.commit(tripKey, commit);
+      if (fault?.kind === "store_twice") trip.doc = applyStrict(trip.doc, ops);
+      record.accepted = true;
+      if (fault?.kind === "drop") return ws.terminate();
+      if (fault?.kind === "silent") return;
+      this.broadcast(tripKey, { v: version, seq: frame.seq, src: session, op: commit.ops }, ws);
+      if (conflict) return refuse("ERR_UNKNOWN_ERROR", "Conflict from simultaneous commit");
+      for (const [v, { src, seq, ops: op }] of missed) send({ ...header, v, src, seq, op });
+      send({ a: "op", v: version, seq: frame.seq, src: session });
+    } catch (err) {
+      this.problems.push(`rejected op: ${(err as Error).message}`);
+      refuse("ERR_OT_OP_NOT_APPLIED", (err as Error).message);
+    }
+  }
+
+  private broadcast(tripKey: string, op: object, except?: WebSocket): void {
+    const frame = JSON.stringify({ a: "op", c: "TripPlans", d: tripKey, ...op });
+    for (const [ws, state] of this.sockets) {
+      if (
+        ws !== except &&
+        ws.readyState === WebSocket.OPEN &&
+        state.subscribed &&
+        state.tripKey === tripKey
+      )
+        ws.send(frame);
+    }
+  }
+
+  // ---- REST ---------------------------------------------------------------
+
+  private isAuthorized(req: IncomingMessage): boolean {
+    return this.authValid && req.headers.cookie === `connect.sid=${SESSION_SECRET}`;
+  }
+
+  private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const url = new URL(req.url!, this.baseUrl);
+    const request: ReceivedRequest = {
+      method: req.method!,
+      path: url.pathname,
+      query: url.searchParams,
+      body: raw ? JSON.parse(raw) : undefined,
+    };
+    this.requests.push(request);
+    const respond = (status: number, body: object) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+
+    if (!this.isAuthorized(req)) {
+      if (this.authValid) this.problems.push(`401 ${request.method} ${request.path}`);
+      return respond(401, { success: false });
+    }
+    const fault = this.requestFaults.findIndex((f) => url.pathname.startsWith(f.path));
+    if (fault >= 0) {
+      const [{ status }] = this.requestFaults.splice(fault, 1) as [{ status: number }];
+      return respond(status, { success: false });
+    }
+    const body = this.route(request);
+    if (body) respond(200, { success: true, ...body });
+    else {
+      this.problems.push(`404 ${request.method} ${request.path}`);
+      respond(404, { success: false });
+    }
+  }
+
+  /** Returns the payload for a request, or undefined for a 404. */
+  private route({ method, path, query, body }: ReceivedRequest): object | undefined {
+    const route = `${method} ${path}`;
+    let m: RegExpExecArray | null;
+    const match = (pattern: RegExp) => (m = pattern.exec(route));
+    const param = () => decodeURIComponent(m![1]!);
+
+    if (route === "GET /api/user") return { user: this.user };
+    if (route === "GET /api/tripPlans/home") return this.home();
+    if (route === "POST /api/tripPlans") return { data: this.createTrip(body as CreateTripBody) };
+    if (route === "POST /api/sessionStore") return {};
+    if (route === "POST /api/lodging/searchLodgings") {
+      const page = this.lodgingPages.length > 1 ? this.lodgingPages.shift() : this.lodgingPages[0];
+      return { data: page };
+    }
+    if (route === "GET /api/geo/geosWithGoodGuides") return { data: this.goodGuideGeos };
+    if (match(/^GET \/api\/geo\/autocomplete\/(.+)$/))
+      return { data: this.geos.filter((g) => containsText(g.name, param())) };
+    if (match(/^GET \/api\/geo\/(\d+)\/clientGeo$/)) {
+      const geo = this.geos.find((g) => g.id === Number(param()));
+      return geo && { data: geo };
+    }
+    if (match(/^GET \/api\/tripPlans\/browse\/guides\/(\d+)$/)) {
+      const guides = this.guides.get(Number(param()));
+      return guides && { data: { geoWithGoodGuides: guides } };
+    }
+    if (route === "GET /api/placesAPI/autocomplete/v2") {
+      const sent = JSON.parse(query.get("request")!) as Record<string, unknown>;
+      const fields = Object.keys(sent).sort().join();
+      if (fields !== "input,language,location,radius,sessiontoken") return undefined;
+      const input = sent.input as string;
+      const hits = this.places.filter((p) => containsText(p.name, input));
+      return {
+        // The live endpoint mixes in suggestions that have no place_id.
+        data: [
+          { description: `${input} (search)` },
+          ...hits.map((p) => ({
+            place_id: p.place_id,
+            description: `${p.name}, ${p.formatted_address}`,
+            structured_formatting: { main_text: p.name, secondary_text: p.formatted_address },
+          })),
+        ],
+      };
+    }
+    if (route === "GET /api/placesAPI/getPlaceDetails/v2") {
+      const place = this.places.find((p) => p.place_id === query.get("placeId"));
+      return place && { data: place };
+    }
+    if (match(/^POST \/api\/placePhotos\/(.+)$/)) return { data: [`photo-${param()}`] };
+    if (match(/^DELETE \/api\/tripPlans\/([^/]+)$/)) {
+      if (!this.trips.delete(param())) return undefined;
+      this.deletedTrips.push(param());
+      return {};
+    }
+    if (match(/^GET \/api\/tripPlans\/([^/]+)$/)) {
+      if (query.get("clientSchemaVersion") !== "2") return undefined;
+      const guide = this.guideContent.get(param());
+      if (guide) return { tripPlan: guide };
+      const trip = this.trips.get(param());
+      return trip && { tripPlan: trip.doc, resources: { geos: trip.geos } };
+    }
+    return undefined;
+  }
+
+  private home(): object {
+    const summaries = (friend: boolean) =>
+      [...this.trips.values()]
+        .filter((trip) => trip.friend === friend)
+        .map(({ doc }) => ({
+          id: doc.id,
+          key: doc.key,
+          title: doc.title,
+          startDate: doc.startDate,
+          endDate: doc.endDate,
+          placeCount: doc.placeCount,
+          editedAt: doc.updatedAt,
+          user: friend ? { id: 7, username: "buddy" } : this.user,
+        }));
+    return {
+      ownTripPlans: summaries(false),
+      friendsPrivateSharedTripPlans: summaries(true),
+      friendsTripPlans: [],
+    };
+  }
+
+  private createTrip(args: CreateTripBody): object {
+    const n = ++this.created;
+    const geo = this.geos.find((g) => g.id === args.geoIds[0]);
+    const section = (id: number, fields: object) => ({
+      id: n * 100 + id,
+      type: "normal",
+      mode: "placeList",
+      heading: "",
+      date: null,
+      blocks: [],
+      text: { ops: [{ insert: "\n" }] },
+      ...fields,
+    });
+    const days: string[] = [];
+    for (let t = Date.parse(args.startDate); t <= Date.parse(args.endDate); t += 86_400_000) {
+      days.push(new Date(t).toISOString().slice(0, 10));
+    }
+    const trip: TripPlan = {
+      id: 9000 + n,
+      key: `newtripkey${n}`,
+      viewKey: `newviewkey${n}`,
+      title: args.title ?? `Trip to ${geo?.name}`,
+      userId: this.user.id,
+      privacy: args.privacy,
+      startDate: args.startDate,
+      endDate: args.endDate,
+      days: days.length,
+      placeCount: 0,
+      schemaVersion: 2,
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      itinerary: {
+        sections: [
+          section(1, { type: "textOnly", heading: "Notes" }),
+          section(2, { heading: "Places to visit" }),
+          ...days.map((date, i) => section(3 + i, { mode: "dayPlan", date })),
+        ],
+        budget: { expenses: [] },
+        journal: { stops: [] },
+      },
+    };
+    this.addTrip(trip, { geos: geo ? [geo] : [] });
+    return { id: trip.id, key: trip.key, viewKey: trip.viewKey, title: trip.title };
+  }
+}
+
+type CreateTripBody = {
+  geoIds: number[];
+  startDate: string;
+  endDate: string;
+  title: string | null;
+  privacy: string;
+};
+
+const containsText = (haystack: string, needle: string) =>
+  haystack.toLowerCase().includes(needle.toLowerCase());
