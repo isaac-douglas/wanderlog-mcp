@@ -6,7 +6,8 @@ const lanes = [
   ["lint"],
   ["typecheck"],
   ["knip"],
-  ["build", "test:coverage", "test:integration:fake"],
+  ["test:coverage"],
+  ["build", "test:integration:fake"],
 ];
 
 function run(step) {
