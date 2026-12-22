@@ -17,11 +17,13 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 
 1. Never assume block shape. Real trips contain `place`, `note`, `flight`, `train`, and unknown types. Always discriminate on `block.type` with a fallback.
 2. Never expose raw IDs (`place_id`, section indices, ShareDB paths) to the LLM by default. Use natural references.
+   - Note: they reach the LLM today: `block #<id>` (`annotate-place.ts:91,110`, `add-expense.ts:88`), ShareDB paths in `pathInvalid` errors (`ot/apply.ts`), and the `place_id` in "Place '…' not found" (`rest.ts` `getPlaceDetails`).
 3. Every REST response is `{success, payload}`. Always unwrap.
-   - Note: there is no `payload` key in `src/transport/rest.ts`. Data sits beside `success` under endpoint-specific keys (`user`, `tripPlan`, `data`, ...). Unwrap in `RestClient` and return the inner value.
+   - Note: there is no `payload` key in `src/transport/rest.ts`. Data sits beside `success` under endpoint-specific keys (`user`, `tripPlan`, `data`, ...). Unwrap in `RestClient` and return the inner value. `RestClient` never checks `success`.
 4. Startup must surface auth errors clearly. The server stays alive (for hosting platform health checks) but every tool returns an auth-required error until valid credentials are provided.
    - Note: this covers a failed auth probe (retried once on the first tool call). A missing or malformed `WANDERLOG_COOKIE` exits `src/index.ts` with status 1. `src/http.ts` authenticates each request instead.
 5. Cookie value must never appear in tool responses, logs, or error messages.
+   - Note: `RestClient.request` copies fetch's error text, so a cookie containing a line break is printed in full to stderr (`index.ts`) and into `http.ts`'s log line and response.
 6. Section indices are not stable across edits. Always resolve by `date`/`heading`/`type` from a fresh snapshot.
 7. Natural language in, natural language out: the LLM shouldn't need to touch ShareDB paths or `ChIJ...` place_ids.
 8. **All mutations go through `submitOp` in `src/tools/shared.ts`.** That helper holds the per-trip mutex, wraps the submit in try/catch, and invalidates the cache on failure. Do NOT call `ShareDBClient.submit()` directly from a tool: it bypasses parallel-safety and cache-consistency guarantees.
@@ -29,6 +31,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 9. Failed submits must invalidate the cache (`tripCache.invalidate(tripKey)`) so the next read refetches a fresh snapshot.
    - Note: `submitOp` keeps the cache for `empty_op`, `rate_limited`, `ws_not_open` and `ws_op_rejected`, which it treats as confirmed not applied. Live testing contradicts that for some rejections (see below).
 10. Error frames in `ShareDBClient.handleFrame` must be matched by `seq` first; only fall back to `failAllPending` when the error can't be attributed. One op's error must not kill unrelated in-flight ops.
+    - Note: bare `{code}` frames (no `a`) fail all pending ops without checking `seq`.
 
 ## Architecture
 
@@ -42,7 +45,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 | OT                    | `src/ot/apply.ts`, `src/rich-text.ts`        | Apply JSON0 ops (and rich-text Deltas) locally                                                 |
 | Transport             | `src/transport/rest.ts`, `sharedb.ts`        | REST calls; one WebSocket per trip                                                             |
 
-- **Read:** tool → `tripCache.read` (warm snapshot; else subscribe, falling back to REST after 5 s) → formatter. A few tools use `tripCache.get`, which always waits for the subscription.
+- **Read:** tool → `tripCache.read` (warm snapshot; else subscribe, falling back to REST after 5 s) → formatter. Only `get_trip` does this: the other read tools use `tripCache.get`, and `search_places` and all writes use `getEntry`; both wait for the subscription.
 - **Write:** tool → `submitOp` (per-trip lock, cache entry) → resolve targets in `entry.snapshot` → build JSON0 ops → `submit` (waits for ack, retries rate limits) → `tripCache.applyLocalOp`. Other clients' ops arrive as `remoteOp` events and are applied to the snapshot.
 
 ### Adding a tool
@@ -63,12 +66,12 @@ Tool descriptions, parameter docs and error messages are prompts for other agent
 - On simultaneous commits the loser gets its op back with an error and no `src`, sometimes having applied it anyway. Acked writes have been lost or stored twice. **An ack or an error does not prove the outcome:** verify against a fresh read after a conflict, and never auto-revert content we did not write.
 - A wrong `od` is accepted silently. A bad `lm` gives `ERR_OT_OP_NOT_APPLIED`. At one index, the later insert lands first.
 - Autocomplete mixes in entries with no `place_id`; `RestClient` filters them out.
+- A version from the future is refused with `ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT`.
 
 **Reported or assumed, not confirmed by us:**
 
 - `401` for a bad cookie (REST and WebSocket upgrade), `404` for an unknown trip.
 - Rate limiting is a bare `{code: 4001, message: "Too many requests"}` frame with no `a` or `seq` (a comment in `sharedb.ts` says observed).
-- A version from the future is refused with `ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT`.
 - New trips have an empty budget and journal; ops do not update `placeCount`.
 - Website UI edits and a socket drop mid-write have not been tested.
 
@@ -91,7 +94,7 @@ Also:
 - Raising a baseline number (CI warns) or adding `// Stryker disable` needs a justification: in the commit message for a raise, in the comment for a disable (lint requires one).
 - Run unit tests with `npm test`. Bare `vitest run` also picks up the live tests.
 
-**Live tests** (`npm run test:integration`, `npm run probe`) hit real wanderlog.com. Run them for `src/transport/**` or `src/tools/**` changes when credentials are available. Only touch throwaway trips you created: set `WANDERLOG_TRIP_KEY` to one (some tests otherwise default to a key that is not ours).
+**Live tests** (`npm run test:integration`, `npm run probe`) hit real wanderlog.com. `probe.mjs` sends `WANDERLOG_COOKIE` as the whole header, so it needs the `connect.sid=` prefix. Run them for `src/transport/**` or `src/tools/**` changes when credentials are available. Only touch throwaway trips you created: set `WANDERLOG_TRIP_KEY` to one (some tests otherwise default to a key that is not ours).
 
 ## Don't
 

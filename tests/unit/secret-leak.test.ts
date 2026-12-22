@@ -97,6 +97,18 @@ describe("secret-leak canary — cookie never appears in errors", () => {
     await assertNoLeakFromThrowable(() => makeClient().listTrips());
   });
 
+  // fetch quotes a header value it rejects, and RestClient copies that text
+  it.fails("a cookie containing a line break is not echoed in the error", async () => {
+    globalThis.fetch = originalFetch;
+    const client = new RestClient({
+      cookieHeader: `connect.sid=${SENTINEL}\nsecond-line`,
+      baseUrl: "http://127.0.0.1:9",
+      wsBaseUrl: "ws://127.0.0.1:9",
+      userAgent: "wanderdog-test",
+    });
+    await assertNoLeakFromThrowable(() => client.listTrips());
+  });
+
   it("JSON parse errors do not include the cookie", async () => {
     fetchSpy.mockResolvedValueOnce(
       new Response("<html>not json</html>", {
