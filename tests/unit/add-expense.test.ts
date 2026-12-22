@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
-import type { TripPlan } from "../../src/types.ts";
+import type { Expense, TripPlan } from "../../src/types.ts";
 import { addExpense } from "../../src/tools/add-expense.ts";
 import { budgetTrip } from "../fixtures/budget-trip.ts";
 
@@ -32,8 +32,7 @@ function makeFakeContext(trip: TripPlan): { ctx: AppContext; submittedOps: Json0
   return { ctx, submittedOps };
 }
 
-const liOf = (ops: Json0Op[][]) =>
-  ops[0]![0] as { p: (string | number)[]; li: Record<string, any> };
+const liOf = (ops: Json0Op[][]) => ops[0]![0] as { p: (string | number)[]; li: Expense };
 
 describe("addExpense — unlinked (no place)", () => {
   it("adds an expense with blockId null and no place in the message", async () => {

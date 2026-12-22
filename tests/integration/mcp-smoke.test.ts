@@ -1,6 +1,17 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 
+type RpcResponse = {
+  id?: number;
+  error?: unknown;
+  result: {
+    serverInfo: { name: string };
+    tools: Array<{ name: string }>;
+    isError?: boolean;
+    content: Array<{ text: string }>;
+  };
+};
+
 /**
  * Smoke-tests the compiled stdio server by sending JSON-RPC frames and reading
  * stdout. Assumes `npm run build` has been run.
@@ -21,7 +32,10 @@ describe("MCP stdio server (smoke)", () => {
     return proc;
   };
 
-  const sendRequest = async (p: ChildProcessWithoutNullStreams, request: object): Promise<any> => {
+  const sendRequest = async (
+    p: ChildProcessWithoutNullStreams,
+    request: object,
+  ): Promise<RpcResponse> => {
     return new Promise((resolve, reject) => {
       let buffer = "";
       const onData = (chunk: Buffer) => {
@@ -30,7 +44,7 @@ describe("MCP stdio server (smoke)", () => {
         for (const line of lines) {
           if (!line.trim()) continue;
           try {
-            const msg = JSON.parse(line);
+            const msg = JSON.parse(line) as RpcResponse;
             if ("id" in msg && msg.id === (request as { id?: number }).id) {
               p.stdout.off("data", onData);
               resolve(msg);
@@ -156,7 +170,7 @@ describe("MCP stdio server (smoke)", () => {
     });
     expect(resp.result).toBeDefined();
     expect(resp.result.isError).not.toBe(true);
-    const text = resp.result.content[0].text;
+    const text = resp.result.content[0]!.text;
     expect(text.length).toBeGreaterThan(0);
   });
 
@@ -178,7 +192,7 @@ describe("MCP stdio server (smoke)", () => {
     });
     expect(resp.result).toBeDefined();
     expect(resp.result.isError).not.toBe(true);
-    const text = resp.result.content[0].text;
+    const text = resp.result.content[0]!.text;
     // Content-agnostic: every trip shows title · dates · day count.
     expect(text).toMatch(/\d{4}-\d{2}-\d{2}\s+→\s+\d{4}-\d{2}-\d{2}/);
     expect(text).toMatch(/\d+\s+days/);
@@ -203,7 +217,7 @@ describe("MCP stdio server (smoke)", () => {
     });
     expect(resp.result).toBeDefined();
     expect(resp.result.isError).not.toBe(true);
-    const text = resp.result.content[0].text;
+    const text = resp.result.content[0]!.text;
     expect(text.length).toBeGreaterThan(0);
   });
 
@@ -225,7 +239,7 @@ describe("MCP stdio server (smoke)", () => {
     });
     expect(resp.result).toBeDefined();
     expect(resp.result.isError).not.toBe(true);
-    const text = resp.result.content[0].text;
+    const text = resp.result.content[0]!.text;
     expect(text).toMatch(/^https:\/\/wanderlog\.com\/plan\/\w+/);
   });
 
@@ -244,7 +258,7 @@ describe("MCP stdio server (smoke)", () => {
     });
     expect(resp.result).toBeDefined();
     expect(resp.result.isError).toBe(true);
-    const text = resp.result.content[0].text;
+    const text = resp.result.content[0]!.text;
     expect(text.toLowerCase()).toMatch(/not found|auth/);
   });
 });

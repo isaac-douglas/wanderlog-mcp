@@ -5,7 +5,7 @@ import type { AppContext } from "../../src/context.ts";
 import type { Json0Op } from "../../src/ot/apply.ts";
 import { submitOp } from "../../src/tools/shared.ts";
 import type { RestClient } from "../../src/transport/rest.ts";
-import type { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
+import type { ShareDBPool } from "../../src/transport/sharedb.ts";
 
 class FakeShareDBClient extends EventEmitter {
   public isSubscribed = false;

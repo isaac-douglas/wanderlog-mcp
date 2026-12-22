@@ -3,6 +3,8 @@ import { formatTrip, formatBlockLine } from "../../src/formatters/trip-summary.t
 import { resolveDay } from "../../src/resolvers/day.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
 
+import type { Block } from "../../src/types.ts";
+
 describe("formatTrip with mixed block types (regression)", () => {
   it("renders the full trip without throwing", () => {
     expect(() => formatTrip(mixedBlocksTrip, "concise")).not.toThrow();
@@ -55,13 +57,16 @@ describe("formatTrip with mixed block types (regression)", () => {
 
 describe("formatBlockLine defensive handling", () => {
   it("returns null for a place block with no place data", () => {
-    const result = formatBlockLine({ id: 1, type: "place", place: undefined } as any, "concise");
+    const result = formatBlockLine(
+      { id: 1, type: "place", place: undefined } as unknown as Block,
+      "concise",
+    );
     expect(result).toBeNull();
   });
 
   it("returns null for a place block with empty place.name", () => {
     const result = formatBlockLine(
-      { id: 1, type: "place", place: { place_id: "x", name: "" } } as any,
+      { id: 1, type: "place", place: { place_id: "x", name: "" } } as unknown as Block,
       "concise",
     );
     expect(result).toBeNull();
@@ -74,7 +79,7 @@ describe("formatBlockLine defensive handling", () => {
         get place() {
           throw new Error("boom");
         },
-      } as any,
+      } as unknown as Block,
       "concise",
     );
     expect(result).toContain("malformed");

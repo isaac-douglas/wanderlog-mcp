@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
-import { WanderlogError, WanderlogNotFoundError } from "../../src/errors.ts";
+import { WanderlogNotFoundError } from "../../src/errors.ts";
 import { getGuide } from "../../src/tools/get-guide.ts";
 import type { TripPlan } from "../../src/types.ts";
 

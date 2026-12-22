@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
-import type { TripPlan } from "../../src/types.ts";
+import type { RestClient } from "../../src/transport/rest.ts";
+import type { JournalStop, PlaceData, TripPlan } from "../../src/types.ts";
 import { findStopMatches, formatStop, getJournalStops } from "../../src/tools/journal-shared.ts";
 import { listJournal } from "../../src/tools/list-journal.ts";
 import { addJournal } from "../../src/tools/add-journal.ts";
@@ -13,10 +14,7 @@ function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);
 }
 
-type RestMock = {
-  searchPlacesAutocomplete?: (...a: any[]) => Promise<any[]>;
-  getPlaceDetails?: (id: string) => Promise<any>;
-};
+type RestMock = Partial<Pick<RestClient, "searchPlacesAutocomplete" | "getPlaceDetails">>;
 
 function makeFakeContext(
   trip: TripPlan,
@@ -157,7 +155,7 @@ describe("addJournal", () => {
     expect(res.isError).toBeUndefined();
     expect(res.content[0]!.text).toContain("reused a place already in your trip");
 
-    const op = submittedOps[0]![0] as { p: (string | number)[]; li: Record<string, any> };
+    const op = submittedOps[0]![0] as { p: (string | number)[]; li: JournalStop };
     expect(op.p).toEqual(["itinerary", "journal", "stops", 3]); // appended after 3 existing
     expect(op.li.type).toBe("confirmed");
     expect(op.li.title).toBe("Ōhori Park"); // defaults to the reused place name
@@ -224,7 +222,7 @@ describe("addJournal", () => {
     });
     expect(res.isError).toBeUndefined();
     expect(res.content[0]!.text).toContain("new place");
-    const op = submittedOps[0]![0] as { li: { place: any; dateTime: string } };
+    const op = submittedOps[0]![0] as { li: { place: PlaceData; dateTime: string } };
     expect(op.li.place).toEqual({ name: "Canal City Hakata", place_id: "ChIJcanal" });
     expect(op.li.dateTime).toBe("2026-05-31T09:00+09:00");
   });

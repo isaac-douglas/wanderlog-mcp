@@ -3,6 +3,25 @@ import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket as WsSocket } from "ws";
 import { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
 import { WanderlogAuthError, WanderlogError } from "../../src/errors.ts";
+import type { Config } from "../../src/config.ts";
+
+/** The private members these tests drive directly. */
+type Internals = {
+  reconnectTimer?: NodeJS.Timeout;
+  reconnectAttempts: number;
+  subscribePending?: unknown;
+  doConnect(): Promise<void>;
+  scheduleReconnect(resubscribe: boolean): void;
+  failAllPending(err: Error): void;
+  send(frame: unknown): void;
+  handleFrame(
+    frame: unknown,
+    onHandshake: undefined,
+    resolve: () => void,
+    reject: (err: Error) => void,
+  ): void;
+};
+const internals = (client: ShareDBClient) => client as unknown as Internals;
 
 describe("ShareDBClient reconnect logic", () => {
   beforeEach(() => {
@@ -18,23 +37,24 @@ describe("ShareDBClient reconnect logic", () => {
 
   it("stops reconnecting immediately when encountering WanderlogAuthError", async () => {
     const config = {
+      cookieHeader: "connect.sid=test",
       wsBaseUrl: "wss://test",
       baseUrl: "https://test",
       userAgent: "test",
-    } as any;
+    };
     const client = new ShareDBClient(config, "tripA");
 
     const rejectErr = new WanderlogAuthError();
-    const doConnectSpy = vi.spyOn(client as any, "doConnect").mockRejectedValue(rejectErr);
+    const doConnectSpy = vi.spyOn(internals(client), "doConnect").mockRejectedValue(rejectErr);
     const failAllPendingSpy = vi
-      .spyOn(client as any, "failAllPending")
+      .spyOn(internals(client), "failAllPending")
       .mockImplementation(() => {});
 
     // Trigger scheduleReconnect
-    (client as any).scheduleReconnect(false);
+    internals(client).scheduleReconnect(false);
 
     // Initial reconnect is scheduled, wait for the timer to fire (delay is 1000 * 2^0 = 1000ms)
-    expect((client as any).reconnectTimer).toBeDefined();
+    expect(internals(client).reconnectTimer).toBeDefined();
 
     await vi.advanceTimersByTimeAsync(1000);
 
@@ -42,7 +62,7 @@ describe("ShareDBClient reconnect logic", () => {
     expect(doConnectSpy).toHaveBeenCalledTimes(1);
 
     // The timer should be cleared/undefined, and no further reconnect scheduled
-    expect((client as any).reconnectTimer).toBeUndefined();
+    expect(internals(client).reconnectTimer).toBeUndefined();
     expect(failAllPendingSpy).toHaveBeenCalledWith(rejectErr);
 
     // Advance time further to make sure no more retries fire
@@ -52,59 +72,64 @@ describe("ShareDBClient reconnect logic", () => {
 
   it("deduplicates multiple scheduleReconnect calls using reconnectTimer", () => {
     const config = {
+      cookieHeader: "connect.sid=test",
       wsBaseUrl: "wss://test",
       baseUrl: "https://test",
       userAgent: "test",
-    } as any;
+    };
     const client = new ShareDBClient(config, "tripA");
 
     // Stub doConnect so it doesn't do real ws
-    vi.spyOn(client as any, "doConnect").mockResolvedValue(undefined);
+    vi.spyOn(internals(client), "doConnect").mockResolvedValue(undefined);
 
     // First call should schedule reconnect
-    (client as any).scheduleReconnect(false);
-    const initialTimer = (client as any).reconnectTimer;
+    internals(client).scheduleReconnect(false);
+    const initialTimer = internals(client).reconnectTimer;
     expect(initialTimer).toBeDefined();
 
     // Second call while timer is active should do nothing and keep the same timer
-    (client as any).scheduleReconnect(false);
-    expect((client as any).reconnectTimer).toBe(initialTimer);
+    internals(client).scheduleReconnect(false);
+    expect(internals(client).reconnectTimer).toBe(initialTimer);
   });
 
   it("resets reconnectAttempts back to 0 on a successful connection", async () => {
     const config = {
+      cookieHeader: "connect.sid=test",
       wsBaseUrl: "wss://test",
       baseUrl: "https://test",
       userAgent: "test",
-    } as any;
+    };
     const client = new ShareDBClient(config, "tripA");
 
-    const doConnectSpy = vi.spyOn(client as any, "doConnect").mockResolvedValue(undefined);
-    (client as any).reconnectAttempts = 3;
+    const doConnectSpy = vi.spyOn(internals(client), "doConnect").mockResolvedValue(undefined);
+    internals(client).reconnectAttempts = 3;
 
-    (client as any).scheduleReconnect(false);
+    internals(client).scheduleReconnect(false);
     await vi.advanceTimersByTimeAsync(8000); // 1000 * 2^3 = 8000ms
 
     expect(doConnectSpy).toHaveBeenCalledTimes(1);
-    expect((client as any).reconnectAttempts).toBe(0);
+    expect(internals(client).reconnectAttempts).toBe(0);
   });
 
   it("logs a warning after N consecutive failures (reconnectAttempts > 5)", async () => {
     const config = {
+      cookieHeader: "connect.sid=test",
       wsBaseUrl: "wss://test",
       baseUrl: "https://test",
       userAgent: "test",
-    } as any;
+    };
     const client = new ShareDBClient(config, "tripA");
 
     // Mock failures
-    vi.spyOn(client as any, "doConnect").mockRejectedValue(new Error("Transient connection error"));
+    vi.spyOn(internals(client), "doConnect").mockRejectedValue(
+      new Error("Transient connection error"),
+    );
     const consoleWarnSpy = vi.spyOn(console, "warn");
 
     // Set attempts to 5, so the next attempt increments it to 6 and warns
-    (client as any).reconnectAttempts = 5;
+    internals(client).reconnectAttempts = 5;
 
-    (client as any).scheduleReconnect(false);
+    internals(client).scheduleReconnect(false);
 
     expect(consoleWarnSpy).toHaveBeenCalledTimes(1);
     expect(consoleWarnSpy.mock.calls[0]![0]).toContain(
@@ -115,10 +140,11 @@ describe("ShareDBClient reconnect logic", () => {
 
 describe("ShareDBPool eviction", () => {
   const config = {
+    cookieHeader: "connect.sid=test",
     wsBaseUrl: "wss://test",
     baseUrl: "https://test",
     userAgent: "test",
-  } as any;
+  };
 
   it("closes and removes the current trip client", () => {
     const pool = new ShareDBPool(config);
@@ -148,7 +174,7 @@ describe("ShareDBPool eviction", () => {
 
 describe("ShareDBClient connect failures against a local server", () => {
   let server: WebSocketServer;
-  let config: any;
+  let config: Config;
 
   beforeEach(async () => {
     server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
@@ -187,7 +213,7 @@ describe("ShareDBClient connect failures against a local server", () => {
     const client = new ShareDBClient(config, "tripA");
 
     await expect(client.connect()).rejects.toMatchObject({ code: "ws_closed" });
-    expect((client as any).reconnectTimer).toBeUndefined();
+    expect(internals(client).reconnectTimer).toBeUndefined();
     client.close();
   });
 
@@ -223,7 +249,7 @@ describe("ShareDBClient connect failures against a local server", () => {
       code: "rate_limited",
       message: "Wanderlog rejected the request (4001): Too many requests",
     });
-    expect((client as any).reconnectTimer).toBeUndefined();
+    expect(internals(client).reconnectTimer).toBeUndefined();
     client.close();
   });
 
@@ -251,7 +277,7 @@ describe("ShareDBClient connect failures against a local server", () => {
     for (const socket of server.clients) socket.terminate();
     await closed;
 
-    expect((client as any).reconnectTimer).toBeDefined();
+    expect(internals(client).reconnectTimer).toBeDefined();
     client.close();
   });
 });
@@ -262,7 +288,7 @@ describe("ShareDBClient subscribe bookkeeping", () => {
     wsBaseUrl: "wss://test",
     baseUrl: "https://test",
     userAgent: "test",
-  } as any;
+  };
   const subscribeAck = (snapshot: unknown) => ({
     a: "s",
     c: "TripPlans",
@@ -284,18 +310,18 @@ describe("ShareDBClient subscribe bookkeeping", () => {
   it("does not let an earlier subscribe's timeout reject a later subscribe", async () => {
     const client = new ShareDBClient(config, "tripA");
     vi.spyOn(client, "connect").mockResolvedValue(undefined);
-    vi.spyOn(client as any, "send").mockImplementation(() => {});
+    vi.spyOn(internals(client), "send").mockImplementation(() => {});
 
     const first = client.subscribe();
     await vi.advanceTimersByTimeAsync(5_000);
-    (client as any).failAllPending(new WanderlogError("WebSocket closed", "ws_closed"));
+    internals(client).failAllPending(new WanderlogError("WebSocket closed", "ws_closed"));
     await expect(first).rejects.toMatchObject({ code: "ws_closed" });
 
     const second = client.subscribe();
     // Past the first request's deadline, well within the second's.
     await vi.advanceTimersByTimeAsync(6_000);
     const snapshot = { title: "Trip" };
-    (client as any).handleFrame(
+    internals(client).handleFrame(
       subscribeAck(snapshot),
       undefined,
       () => {},
@@ -311,7 +337,7 @@ describe("ShareDBClient subscribe bookkeeping", () => {
     vi.spyOn(client, "connect").mockResolvedValue(undefined);
 
     await expect(client.subscribe()).rejects.toMatchObject({ code: "ws_not_open" });
-    expect((client as any).subscribePending).toBeUndefined();
+    expect(internals(client).subscribePending).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -47,7 +47,9 @@ export interface ShareDBClient {
   on(event: "remoteOp", listener: (ops: Json0Op[], version: number) => void): this;
   on(event: "reconnected", listener: () => void): this;
   on(event: "closed", listener: (code: number) => void): this;
-  off(event: string, listener: (...args: any[]) => void): this;
+  off(event: "remoteOp", listener: (ops: Json0Op[], version: number) => void): this;
+  off(event: "reconnected", listener: () => void): this;
+  off(event: "closed", listener: (code: number) => void): this;
 }
 
 /**

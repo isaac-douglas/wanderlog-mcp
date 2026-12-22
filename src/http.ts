@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
+import type { Request, Response } from "express";
 import { normalizeCookie, type Config } from "./config.js";
 import { RestClient } from "./transport/rest.js";
 import { ShareDBPool } from "./transport/sharedb.js";
@@ -79,10 +80,7 @@ async function getOrCreateContext(cookieRaw: string): Promise<AppContext> {
 
 // --- extract cookie from Authorization header or query param ---
 
-function extractCookie(req: {
-  headers: Record<string, string | undefined>;
-  url?: string;
-}): string | null {
+function extractCookie(req: Pick<Request, "headers" | "url">): string | null {
   const auth = req.headers.authorization;
   if (auth) {
     const match = auth.match(/^Bearer\s+(.+)$/i);
@@ -106,8 +104,7 @@ async function main() {
 
   // All MCP methods (POST, GET, DELETE) go through auth + transport so
   // the transport itself decides what's allowed per the spec.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const handleMcp = async (req: any, res: any) => {
+  const handleMcp = async (req: Request, res: Response) => {
     const cookie = extractCookie(req);
     if (!cookie) {
       res.status(401).json({
@@ -158,8 +155,10 @@ async function main() {
     }
 
     res.on("close", () => {
-      transport.close();
-      server.close();
+      // An unhandled rejection here would take down every user's session
+      Promise.all([transport.close(), server.close()]).catch((error: unknown) => {
+        console.error("[wanderdog] error closing request:", error);
+      });
     });
   };
 
@@ -168,8 +167,7 @@ async function main() {
   app.delete("/mcp", handleMcp);
 
   // Health check for fly.io
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  app.get("/health", (_req: any, res: any) => {
+  app.get("/health", (_req, res) => {
     res.status(200).json({ status: "ok" });
   });
 

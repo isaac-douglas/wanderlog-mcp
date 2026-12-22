@@ -62,11 +62,18 @@ type FakeSocket = {
 };
 const FakeWebSocket = ws as unknown as { instances: FakeSocket[] };
 
-const config = { wsBaseUrl: "wss://test", baseUrl: "https://test", userAgent: "test" } as any;
+const config = {
+  cookieHeader: "connect.sid=test",
+  wsBaseUrl: "wss://test",
+  baseUrl: "https://test",
+  userAgent: "test",
+};
 const INIT = { a: "init", id: "sess", protocol: 1, protocolMinor: 2, type: "json0" };
 const HS = { a: "hs", id: "sess", protocol: 1, protocolMinor: 2, type: "json0" };
 const SUBSCRIBE_ACK = { a: "s", c: "TripPlans", d: "tripA", data: { v: 7, data: { title: "t" } } };
 
+const reconnectTimerOf = (client: ShareDBClient) =>
+  (client as unknown as { reconnectTimer?: NodeJS.Timeout }).reconnectTimer;
 const flush = () => vi.advanceTimersByTimeAsync(0);
 const latestSocket = () => FakeWebSocket.instances.at(-1)!;
 
@@ -131,14 +138,14 @@ describe("ShareDBClient connection lifecycle", () => {
     current.receive(SUBSCRIBE_ACK);
     await subscribed;
 
-    const timerBefore = (client as any).reconnectTimer;
+    const timerBefore = reconnectTimerOf(client);
     expect(() => {
       staleSocket.emit("open");
       staleSocket.emit("message", Buffer.from(JSON.stringify(INIT)));
       staleSocket.emit("close", 1006);
     }).not.toThrow();
     expect(client.isSubscribed).toBe(true);
-    expect((client as any).reconnectTimer).toBe(timerBefore);
+    expect(reconnectTimerOf(client)).toBe(timerBefore);
 
     // The reconnect scheduled by the timed-out attempt finds the live socket.
     await vi.advanceTimersByTimeAsync(1_000);
@@ -150,7 +157,7 @@ describe("ShareDBClient connection lifecycle", () => {
   it("shares one socket between the reconnect timer and an in-flight connect()", async () => {
     const client = await subscribedClient();
     latestSocket().terminate();
-    expect((client as any).reconnectTimer).toBeDefined();
+    expect(reconnectTimerOf(client)).toBeDefined();
 
     const toolConnect = client.connect();
     expect(FakeWebSocket.instances).toHaveLength(2);
@@ -182,7 +189,7 @@ describe("ShareDBClient connection lifecycle", () => {
 
     expect(client.isSubscribed).toBe(false);
     expect(FakeWebSocket.instances).toHaveLength(2);
-    expect((client as any).reconnectTimer).toBeUndefined();
+    expect(reconnectTimerOf(client)).toBeUndefined();
     client.close();
   });
 

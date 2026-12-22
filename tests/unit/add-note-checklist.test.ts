@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { formatBlockLine } from "../../src/formatters/trip-summary.ts";
 import { buildNoteBlock, buildChecklistBlock, findTargetSection } from "../../src/tools/shared.ts";
-import type { Block, ChecklistBlock, NoteBlock, TripPlan } from "../../src/types.ts";
+import type { ChecklistBlock, NoteBlock, TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
 
 function fresh(trip: TripPlan): TripPlan {
