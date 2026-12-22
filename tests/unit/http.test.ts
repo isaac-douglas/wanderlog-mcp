@@ -397,6 +397,7 @@ describe("HTTP per-user contexts", () => {
   it("checks for idle sessions every two minutes", async () => {
     await advance(60 * 1000);
     await readTrip();
+    expect(fake.connectionCount).toBe(1);
 
     // Idle for 11 minutes at the 12-minute check
     await advance(TEN_MINUTES + 60 * 1000);
@@ -406,6 +407,7 @@ describe("HTTP per-user contexts", () => {
 
   it.each(["SIGINT", "SIGTERM"])("closes every session's sockets on %s", async (signal) => {
     await readTrip();
+    expect(fake.connectionCount).toBe(1);
 
     signals.get(signal)!();
 

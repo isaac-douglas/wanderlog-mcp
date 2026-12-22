@@ -9,6 +9,8 @@ import { FakeWanderlog, SESSION_SECRET } from "../support/fake-wanderlog.ts";
 
 let fake: FakeWanderlog;
 let stderr: string[];
+/** Anything here would corrupt the MCP frames a real client reads. */
+let stdout: unknown[];
 let exits: unknown[];
 let signals: Map<string, () => void>;
 let client: Client;
@@ -24,6 +26,15 @@ beforeEach(async () => {
   vi.stubEnv("WANDERLOG_WS_BASE_URL", fake.wsBaseUrl);
 
   stderr = [];
+  stdout = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    stdout.push(chunk);
+    return true;
+  });
+  // vitest's console does not go through process.stdout
+  for (const method of ["log", "info", "debug", "dir", "table"] as const) {
+    vi.spyOn(console, method).mockImplementation((...parts: unknown[]) => void stdout.push(parts));
+  }
   exits = [];
   signals = new Map();
   vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
@@ -65,6 +76,7 @@ afterEach(async () => {
   vi.doUnmock("../../src/context.js");
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  expect(stdout, "wrote to stdout, the MCP channel").toEqual([]);
 });
 
 /** Starts the entry point and waits for it to serve or to exit. */

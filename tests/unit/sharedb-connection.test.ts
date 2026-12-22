@@ -124,6 +124,15 @@ describe("ShareDBClient connection lifecycle", () => {
     client.close();
   });
 
+  it("does not repeat the handshake on a second init", async () => {
+    const client = await subscribedClient();
+
+    latestSocket().receive(INIT);
+
+    expect(latestSocket().sentActions()).toEqual(["hs", "s"]);
+    client.close();
+  });
+
   it("ignores late events from a socket that has been replaced", async () => {
     const client = new ShareDBClient(config, "tripA");
     const first = client.connect();
