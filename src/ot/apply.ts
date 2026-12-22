@@ -113,9 +113,6 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
   }
 
   if ("r" in op) {
-    if (p.length === 0) {
-      pathInvalid(p, "replace at empty path is not supported");
-    }
     const parent = navigateParent(doc, p);
     const last = p[p.length - 1]!;
     if (Array.isArray(parent)) {
@@ -250,13 +247,11 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
       return;
     }
 
-    if (hasLi) {
-      if (last < 0 || last > parent.length) {
-        pathInvalid(p, `li index ${last} out of bounds`);
-      }
-      parent.splice(last, 0, op.li);
-      return;
+    if (last < 0 || last > parent.length) {
+      pathInvalid(p, `li index ${last} out of bounds`);
     }
+    parent.splice(last, 0, op.li);
+    return;
   }
 
   if (hasOi || hasOd) {
@@ -277,10 +272,8 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
       }
       return;
     }
-    if (hasOi) {
-      parent[last] = op.oi;
-      return;
-    }
+    parent[last] = op.oi;
+    return;
   }
 
   pathInvalid(p, "op contains no recognized action field");
