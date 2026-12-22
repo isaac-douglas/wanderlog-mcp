@@ -1,13 +1,22 @@
-import { describe, expect, it } from "vitest";
-import { createContext } from "../../src/context.ts";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { searchGuides } from "../../src/tools/search-guides.ts";
 import { getGuide } from "../../src/tools/get-guide.ts";
+import { openLiveSession, type LiveSession } from "../support/live.ts";
 
-const HAS_COOKIE = Boolean(process.env.WANDERLOG_COOKIE);
+// Read-only, so it needs no trip
+describe("wanderlog_search_guides + get_guide (integration)", () => {
+  let session: LiveSession;
 
-describe.skipIf(!HAS_COOKIE)("wanderlog_search_guides + get_guide (integration)", () => {
+  beforeAll(async () => {
+    session = await openLiveSession();
+  });
+
+  afterAll(async () => {
+    await session?.close();
+  });
+
   it("lists guides for New York City and reads the first one", async () => {
-    const ctx = createContext();
+    const { ctx } = session;
     const search = await searchGuides(ctx, { destination: "New York City" });
     expect(search.isError).toBeUndefined();
     const body = JSON.parse(search.content[0]!.text);

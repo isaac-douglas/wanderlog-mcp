@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { openLiveSession, type LiveSession } from "../support/live.ts";
 
 type RpcResponse = {
   id?: number;
@@ -18,6 +19,22 @@ type RpcResponse = {
  */
 describe("MCP stdio server (smoke)", () => {
   let proc: ChildProcessWithoutNullStreams | undefined;
+  let session: LiveSession;
+  let tripKey: string;
+
+  beforeAll(async () => {
+    session = await openLiveSession();
+    tripKey = await session.createTrip({
+      label: "smoke",
+      destination: "Lisbon",
+      start: "2099-07-01",
+      end: "2099-07-03",
+    });
+  });
+
+  afterAll(async () => {
+    await session?.close();
+  });
 
   afterEach(() => {
     proc?.kill("SIGINT");
@@ -25,7 +42,7 @@ describe("MCP stdio server (smoke)", () => {
   });
 
   const startServer = (): ChildProcessWithoutNullStreams => {
-    proc = spawn("node", ["--env-file=.env", "dist/index.js"], {
+    proc = spawn("node", ["dist/index.js"], {
       cwd: process.cwd(),
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -185,7 +202,7 @@ describe("MCP stdio server (smoke)", () => {
       params: {
         name: "wanderlog_get_trip",
         arguments: {
-          trip_key: process.env.WANDERLOG_TRIP_KEY,
+          trip_key: tripKey,
           response_format: "concise",
         },
       },
@@ -193,9 +210,8 @@ describe("MCP stdio server (smoke)", () => {
     expect(resp.result).toBeDefined();
     expect(resp.result.isError).not.toBe(true);
     const text = resp.result.content[0]!.text;
-    // Content-agnostic: every trip shows title · dates · day count.
-    expect(text).toMatch(/\d{4}-\d{2}-\d{2}\s+→\s+\d{4}-\d{2}-\d{2}/);
-    expect(text).toMatch(/\d+\s+days/);
+    expect(text).toMatch(/2099-07-01\s+→\s+2099-07-03/);
+    expect(text).toMatch(/3\s+days/);
   });
 
   it("invokes wanderlog_search_places near trip", async () => {
@@ -209,7 +225,7 @@ describe("MCP stdio server (smoke)", () => {
       params: {
         name: "wanderlog_search_places",
         arguments: {
-          trip_key: process.env.WANDERLOG_TRIP_KEY,
+          trip_key: tripKey,
           query: "coffee",
           response_format: "concise",
         },
@@ -232,7 +248,7 @@ describe("MCP stdio server (smoke)", () => {
       params: {
         name: "wanderlog_get_trip_url",
         arguments: {
-          trip_key: process.env.WANDERLOG_TRIP_KEY,
+          trip_key: tripKey,
           mode: "edit",
         },
       },
@@ -240,7 +256,7 @@ describe("MCP stdio server (smoke)", () => {
     expect(resp.result).toBeDefined();
     expect(resp.result.isError).not.toBe(true);
     const text = resp.result.content[0]!.text;
-    expect(text).toMatch(/^https:\/\/wanderlog\.com\/plan\/\w+/);
+    expect(text.startsWith(`${session.ctx.config.baseUrl}/plan/`)).toBe(true);
   });
 
   it("returns structured error for unknown trip_key", async () => {

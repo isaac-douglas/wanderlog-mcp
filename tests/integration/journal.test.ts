@@ -1,22 +1,21 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createContext, type AppContext } from "../../src/context.ts";
-import { createTrip } from "../../src/tools/create-trip.ts";
+import type { AppContext } from "../../src/context.ts";
 import { addPlace } from "../../src/tools/add-place.ts";
 import { addJournal } from "../../src/tools/add-journal.ts";
 import { listJournal } from "../../src/tools/list-journal.ts";
 import { editJournal } from "../../src/tools/edit-journal.ts";
 import { removeJournal } from "../../src/tools/remove-journal.ts";
 import type { JournalStop, TripPlan } from "../../src/types.ts";
+import { openLiveSession, type LiveSession } from "../support/live.ts";
 
 /**
  * Live round-trip for the journal tools against the real Wanderlog API.
  * Creates a throwaway trip, adds a place (location anchor for place search),
  * then adds / lists / edits / removes a journal stop — re-reading over REST
- * between steps for authoritative assertions. Deletes the trip in afterAll.
- *
- * A stray trip from a mid-run crash shows up as "WANDERDOG_TEST_<timestamp>".
+ * between steps for authoritative assertions.
  */
 describe("Journal tools (live round-trip)", () => {
+  let session: LiveSession;
   let ctx: AppContext;
   let tripKey: string | undefined;
 
@@ -26,39 +25,21 @@ describe("Journal tools (live round-trip)", () => {
     );
 
   beforeAll(async () => {
-    if (!process.env.WANDERLOG_COOKIE) {
-      throw new Error("WANDERLOG_COOKIE must be set");
-    }
-    ctx = createContext();
-    const user = await ctx.rest.getUser();
-    ctx.userId = user.id;
-  }, 20_000);
-
-  afterAll(async () => {
-    ctx?.pool.closeAll();
-    if (tripKey) {
-      try {
-        await ctx.rest.deleteTrip(tripKey);
-      } catch {
-        // best-effort cleanup
-      }
-    }
+    session = await openLiveSession();
+    ctx = session.ctx;
+    tripKey = await session.createTrip({
+      label: "journal",
+      destination: "Tokyo",
+      start: "2099-03-01",
+      end: "2099-03-03",
+    });
+    const place = await addPlace(ctx, { trip_key: tripKey, place: "Tokyo Tower" });
+    if (place.isError) throw new Error(`add_place failed: ${place.content[0]!.text}`);
   });
 
-  it("creates a throwaway trip with an itinerary place", async () => {
-    const result = await createTrip(ctx, {
-      destination: "Tokyo",
-      start_date: "2099-03-01",
-      end_date: "2099-03-03",
-      title: `WANDERDOG_TEST_${Date.now()}`,
-      privacy: "private",
-    });
-    expect(result.isError).not.toBe(true);
-    tripKey = /Key: (\w+)/.exec(result.content[0]!.text)?.[1];
-    expect(tripKey).toBeTruthy();
-    const place = await addPlace(ctx, { trip_key: tripKey!, place: "Tokyo Tower" });
-    if (place.isError) throw new Error(`add_place failed: ${place.content[0]!.text}`);
-  }, 30_000);
+  afterAll(async () => {
+    await session?.close();
+  });
 
   it("add_journal reuses an itinerary place (no override needed)", async () => {
     const res = await addJournal(ctx, {
