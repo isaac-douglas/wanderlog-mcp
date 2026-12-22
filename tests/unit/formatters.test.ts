@@ -495,7 +495,7 @@ describe("truncated notes", () => {
   ])("keeps an emoji whole on a %s line", (_name, before, block) => {
     // BUG: slice() cuts between the emoji's two UTF-16 halves.
     const text = rich(`${x(before)}😀${x(10)}`);
-    expect(formatBlockLine(asBlock({ ...block, text }), "concise")!.isWellFormed()).toBe(true);
+    expect(formatBlockLine(asBlock({ ...block, text }), "concise")).not.toMatch(/\p{Surrogate}/u);
   });
 });
 
