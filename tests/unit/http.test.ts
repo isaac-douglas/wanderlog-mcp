@@ -260,13 +260,13 @@ describe("HTTP authentication", () => {
 
   it.each([
     [
-      "a rejected cookie",
+      "a cookie Wanderlog does not know",
       "Bearer s%3Astale",
       null,
       403,
       "Authentication failed",
       "auth failed",
-      "Wanderlog session invalid or expired\n",
+      "No user returned for current session — cookie may be invalid\n",
     ],
     [
       "a malformed cookie",
@@ -276,6 +276,15 @@ describe("HTTP authentication", () => {
       "Authentication failed",
       "auth failed",
       "WANDERLOG_COOKIE does not look like a connect.sid cookie\n",
+    ],
+    [
+      "a 401 from Wanderlog",
+      `Bearer ${SESSION_SECRET}`,
+      401,
+      403,
+      "Authentication failed",
+      "auth failed",
+      "Wanderlog session invalid or expired\n",
     ],
     [
       "a Wanderlog outage",
