@@ -65,7 +65,7 @@ class FakeShareDBPool {
     return client;
   }
 
-  evict(tripKey: string, expectedClient?: ShareDBClient): boolean {
+  evict(tripKey: string, expectedClient?: unknown): boolean {
     const client = this.clients.get(tripKey);
     if (!client || (expectedClient && client !== expectedClient)) return false;
     this.clients.delete(tripKey);

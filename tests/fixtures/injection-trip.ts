@@ -59,6 +59,7 @@ export const injectionTrip: TripPlan = {
             hotel: {
               checkIn: "2026-06-01",
               checkOut: "2026-06-02",
+              travelerNames: [],
               confirmationNumber: INJECTION_STRINGS.hotelConfirmation,
             },
           },

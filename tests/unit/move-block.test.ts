@@ -3,9 +3,9 @@ import type { CacheEntry } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { moveBlock, moveBlockInputSchema } from "../../src/tools/move-block.ts";
-import type { Block, TripPlan } from "../../src/types.ts";
+import type { PlaceBlock, TripPlan } from "../../src/types.ts";
 
-function place(id: number, name: string): Block {
+function place(id: number, name: string): PlaceBlock {
   return {
     id,
     type: "place",
@@ -87,7 +87,7 @@ function makeFakeContext(
   currentTrip: () => TripPlan;
   invalidations: () => number;
 } {
-  const entry: CacheEntry = {
+  const entry: Pick<CacheEntry, "snapshot" | "version" | "geos"> = {
     snapshot: structuredClone(trip),
     version: 1,
     geos: [],

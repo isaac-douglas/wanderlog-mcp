@@ -38,7 +38,7 @@
     "test:watch": "vitest tests/unit",
     "test:integration": "node --env-file=.env ./node_modules/vitest/vitest.mjs run tests/integration",
     "test:all": "npm run test && npm run test:integration",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -p tsconfig.check.json",
     "eval": "node --env-file=.env --import tsx evals/run.ts",
     "start:http": "node --env-file=.env dist/http.js",
     "lint": "eslint .",

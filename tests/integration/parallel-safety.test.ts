@@ -148,7 +148,7 @@ describe("Parallel write safety (live)", () => {
     expect(finalTarget.startTime).toBe("14:15");
     expect(finalTarget.endTime).toBe("15:30");
     expect(
-      finalTarget.text?.ops.map((op) => (typeof op.insert === "string" ? op.insert : "")).join(""),
+      finalTarget.text?.ops?.map((op) => (typeof op.insert === "string" ? op.insert : "")).join(""),
     ).toContain(note);
   }, 90_000);
 });

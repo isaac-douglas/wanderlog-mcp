@@ -4,7 +4,7 @@ import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { addPlace } from "../../src/tools/add-place.ts";
 import { annotatePlace } from "../../src/tools/annotate-place.ts";
 import { removePlace } from "../../src/tools/remove-place.ts";
-import type { TripPlan } from "../../src/types.ts";
+import type { PlaceBlock, TripPlan } from "../../src/types.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -90,8 +90,8 @@ describe("concurrent mutation identity", () => {
 
     const blocks = entry.snapshot.itinerary.sections[0]!.blocks;
     expect(blocks.map((block) => block.id)).toEqual([target.id, decoy.id]);
-    expect(blocks[0]!.text?.ops[0]!.insert).toContain("Follow the target");
-    expect(blocks[1]!.text?.ops[0]!.insert).toBe("untouched\n");
+    expect((blocks[0] as PlaceBlock).text?.ops?.[0]?.insert).toContain("Follow the target");
+    expect((blocks[1] as PlaceBlock).text?.ops?.[0]?.insert).toBe("untouched\n");
   });
 
   it("re-finds a newly inserted place before a follow-up rich-text batch", async () => {
@@ -167,8 +167,8 @@ describe("concurrent mutation identity", () => {
     expect(submitted[1]![0]!.p).toEqual(["itinerary", "sections", 0, "blocks", 1, "text"]);
     const blocks = entry.snapshot.itinerary.sections[0]!.blocks;
     expect(blocks[0]!.id).toBe(404);
-    expect(blocks[0]!.text?.ops[0]!.insert).toBe("shift\n");
+    expect((blocks[0] as PlaceBlock).text?.ops?.[0]?.insert).toBe("shift\n");
     expect(blocks[1]!.type).toBe("place");
-    expect(blocks[1]!.text?.ops[0]!.insert).toContain("Attached to inserted ID");
+    expect((blocks[1] as PlaceBlock).text?.ops?.[0]?.insert).toContain("Attached to inserted ID");
   });
 });

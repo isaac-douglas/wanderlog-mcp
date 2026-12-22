@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolvePlaceRef } from "../../src/resolvers/place-ref.ts";
 import type { TripPlan } from "../../src/types.ts";
-import { isPlaceBlock } from "../../src/types.ts";
+import { isFlightBlock, isPlaceBlock, isTransitBlock } from "../../src/types.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 
@@ -61,7 +61,7 @@ describe("resolvePlaceRef", () => {
     if (result.kind !== "unique") return;
     expect(result.match.section.type).toBe("flights");
     expect(result.match.block.type).toBe("flight");
-    if (result.match.block.type === "flight") {
+    if (isFlightBlock(result.match.block)) {
       expect(result.match.block.flightInfo?.number).toBe(890);
     }
   });
@@ -72,7 +72,7 @@ describe("resolvePlaceRef", () => {
     if (result.kind !== "unique") return;
     expect(result.match.section.type).toBe("transit");
     expect(result.match.block.type).toBe("train");
-    if (result.match.block.type === "train") {
+    if (isTransitBlock(result.match.block)) {
       expect(result.match.block.carrier).toBe("Odakyu Electric Railway");
     }
   });

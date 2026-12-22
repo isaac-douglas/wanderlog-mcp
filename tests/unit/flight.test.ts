@@ -10,7 +10,11 @@ import type { FlightBlock, TripPlan } from "../../src/types.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
 
 function makeFakeContext(trip: TripPlan) {
-  const entry: CacheEntry = { snapshot: structuredClone(trip), version: 1, geos: [] };
+  const entry: Pick<CacheEntry, "snapshot" | "version" | "geos"> = {
+    snapshot: structuredClone(trip),
+    version: 1,
+    geos: [],
+  };
   const submittedOps: Json0Op[][] = [];
   const client = {
     isSubscribed: true,

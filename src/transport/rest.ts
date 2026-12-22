@@ -189,7 +189,7 @@ export class RestClient {
     Array<{
       id: number;
       name: string;
-      countryName?: string;
+      countryName?: string | null;
       stateName?: string;
       latitude: number;
       longitude: number;
@@ -202,7 +202,7 @@ export class RestClient {
         data?: Array<{
           id: number;
           name: string;
-          countryName?: string;
+          countryName?: string | null;
           stateName?: string;
           latitude: number;
           longitude: number;
@@ -254,7 +254,7 @@ export class RestClient {
   async getGeo(geoId: number): Promise<{
     id: number;
     name: string;
-    countryName?: string;
+    countryName?: string | null;
     bounds?: [number, number, number, number];
   }> {
     const env = await this.request<
@@ -262,7 +262,7 @@ export class RestClient {
         data?: {
           id: number;
           name: string;
-          countryName?: string;
+          countryName?: string | null;
           bounds?: [number, number, number, number];
         };
       }>
