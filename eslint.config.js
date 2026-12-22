@@ -61,6 +61,12 @@ export default tseslint.config(
     },
   },
   {
+    // In stdio mode stdout carries MCP frames; only the HTTP entry point may print to it
+    files: ["src/**/*.ts"],
+    ignores: ["src/http.ts"],
+    rules: { "no-console": ["error", { allow: ["error", "warn"] }] },
+  },
+  {
     plugins: { local: { rules: { "stryker-reason": strykerReason } } },
     rules: { "local/stryker-reason": "error" },
   },

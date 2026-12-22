@@ -88,13 +88,7 @@ function extractCookie(req: Pick<Request, "headers" | "url">): string | null {
   }
 
   // Fall back to ?token= query parameter (for clients without Bearer support)
-  if (req.url) {
-    const url = new URL(req.url, "http://localhost");
-    const token = url.searchParams.get("token");
-    if (token) return token;
-  }
-
-  return null;
+  return new URL(req.url, "http://localhost").searchParams.get("token") || null;
 }
 
 // --- HTTP server ---

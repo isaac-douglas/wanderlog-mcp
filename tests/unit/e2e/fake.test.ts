@@ -51,6 +51,14 @@ describe("fake server's op validation", () => {
   });
 });
 
+it("sends a transformed rich-text payload as a Delta, as live does", () => {
+  const type = (value: string) => [{ p: ["text"], t: "rich-text", o: [{ insert: value }] }];
+  const [transformed] = rebase(type("B"), type("A"));
+  expect(transformed!.o).toEqual({ ops: [expect.anything(), { insert: "B" }] });
+  const merged = applyStrict(applyStrict(doc, type("A")), [transformed!]);
+  expect(merged.text).toEqual({ ops: [{ insert: "ABhello\n" }] });
+});
+
 it("puts the later of two inserts at one index first, as live does", () => {
   const first = [{ p: ["list", 0], li: "first" }];
   const later = [{ p: ["list", 0], li: "later" }];
@@ -93,13 +101,11 @@ describe("fake server's protocol", () => {
     return fake;
   }
 
-  it("ignores a handshake sent before init", async () => {
+  it("answers a handshake sent without waiting for init, as live does", async () => {
     const fake = await started();
     const client = await connect(fake, (send) => send({ a: "hs" }));
-    await client.received(1);
-    client.send({ a: "s", c: "TripPlans", d: KEY });
 
-    expect((await client.received(2)).map((frame) => frame.a)).toEqual(["init", "s"]);
+    expect((await client.received(2)).map((frame) => frame.a)).toEqual(["init", "hs"]);
     await fake.close();
   });
 

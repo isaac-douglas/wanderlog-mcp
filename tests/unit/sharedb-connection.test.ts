@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ws from "ws";
-import { ShareDBClient } from "../../src/transport/sharedb.ts";
+import { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
 
 vi.mock("ws", async () => {
   const { EventEmitter } = await import("node:events");
@@ -80,6 +80,8 @@ const latestSocket = () => FakeWebSocket.instances.at(-1)!;
 function completeHandshake(socket: FakeSocket): void {
   socket.open();
   socket.receive(INIT);
+  // Fail here, rather than hang on a subscribe that will never settle
+  expect(socket.sentActions()).toEqual(["hs"]);
   socket.receive(HS);
 }
 
@@ -119,6 +121,15 @@ describe("ShareDBClient connection lifecycle", () => {
 
     socket.receive(HS);
     await expect(connected).resolves.toBeUndefined();
+    client.close();
+  });
+
+  it("does not repeat the handshake on a second init", async () => {
+    const client = await subscribedClient();
+
+    latestSocket().receive(INIT);
+
+    expect(latestSocket().sentActions()).toEqual(["hs", "s"]);
     client.close();
   });
 
@@ -493,5 +504,337 @@ describe("ShareDBClient after close()", () => {
     client.close();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+});
+
+/** The op frame the server would send; with an `op` it is a change to apply. */
+const opFrame = (seq: number, extra: object = {}) => ({
+  a: "op",
+  c: "TripPlans",
+  d: "tripA",
+  v: 20,
+  seq,
+  src: "sess",
+  ...extra,
+});
+const change = [{ p: ["title"], od: "t", oi: "u" }];
+
+function remoteListener(client: ShareDBClient) {
+  const listener = vi.fn();
+  client.on("remoteOp", listener);
+  return listener;
+}
+
+describe("ShareDBClient errors name what went wrong", () => {
+  it.each([
+    [
+      "the handshake never finishes",
+      async () => vi.advanceTimersByTimeAsync(10_000),
+      "ShareDB handshake timeout",
+    ],
+    [
+      "the socket closes first",
+      async () => latestSocket().terminate(),
+      "WebSocket closed before ShareDB handshake completed",
+    ],
+  ])("when %s", async (_case, happen, message) => {
+    const client = new ShareDBClient(config, "tripA");
+    const failed = expect(client.connect()).rejects.toThrow(message);
+    await happen();
+    await failed;
+    client.close();
+  });
+
+  it("when an established socket closes under a pending op", async () => {
+    const client = await subscribedClient();
+    const failed = expect(client.submit(change)).rejects.toMatchObject({
+      code: "ws_closed",
+      message: "WebSocket closed",
+    });
+    latestSocket().terminate();
+    await failed;
+    expect(client.isSubscribed).toBe(false);
+    client.close();
+  });
+
+  it("when an op cannot be sent", async () => {
+    const client = await subscribedClient();
+    latestSocket().readyState = 3;
+    await expect(client.submit(change)).rejects.toThrow(
+      "WebSocket is not open — cannot send frame",
+    );
+    expect(vi.getTimerCount()).toBe(0);
+    client.close();
+  });
+
+  it("when a submit is not possible", async () => {
+    await expect(new ShareDBClient(config, "tripA").submit(change)).rejects.toThrow(
+      "Cannot submit op before subscribing to the trip",
+    );
+    const client = await subscribedClient();
+    await expect(client.submit([])).rejects.toThrow("Cannot submit an empty op array");
+    client.close();
+  });
+
+  it("when the subscribe is not answered properly", async () => {
+    const client = new ShareDBClient(config, "tripA");
+    const unanswered = expect(client.subscribe()).rejects.toThrow("Subscribe timeout");
+    completeHandshake(latestSocket());
+    await flush();
+    expect(latestSocket().sent.at(-1)).toEqual({ a: "s", c: "TripPlans", d: "tripA" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await unanswered;
+
+    const empty = expect(client.subscribe()).rejects.toThrow("Subscribe ack missing snapshot");
+    await flush();
+    latestSocket().receive({ a: "s", c: "TripPlans", d: "tripA" });
+    await empty;
+    client.close();
+  });
+});
+
+describe("ShareDBClient socket and timer hygiene", () => {
+  it("leaves no timer once connected, subscribed and acknowledged", async () => {
+    const client = await subscribedClient();
+    const submitted = client.submit(change);
+    latestSocket().receive(opFrame(1));
+    await submitted;
+
+    expect(vi.getTimerCount()).toBe(0);
+    client.close();
+  });
+
+  it("terminates a socket that fails to connect, and drops its timer", async () => {
+    const failed = expect(new ShareDBClient(config, "tripA").connect()).rejects.toThrow("refused");
+    latestSocket().emit("error", new Error("refused"));
+    await failed;
+
+    expect(latestSocket().readyState).toBe(3);
+    // Only a socket that had connected is retried
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("leaves closing an established socket that errors to the socket itself", async () => {
+    const client = await subscribedClient();
+
+    latestSocket().emit("error", new Error("late"));
+
+    expect(latestSocket().readyState).toBe(1);
+    client.close();
+  });
+
+  it("stops listening to a socket it replaces, but still absorbs its errors", async () => {
+    const client = new ShareDBClient(config, "tripA");
+    const failed = expect(client.connect()).rejects.toThrow("refused");
+    const old = latestSocket() as FakeSocket & { listenerCount(event: string): number };
+    old.emit("error", new Error("refused"));
+    await failed;
+
+    const second = client.connect();
+    completeHandshake(latestSocket());
+    await second;
+
+    expect(["message", "close", "unexpected-response"].map((e) => old.listenerCount(e))).toEqual([
+      0, 0, 0,
+    ]);
+    expect(() => old.emit("error", new Error("very late"))).not.toThrow();
+    client.close();
+  });
+
+  it("forgets every timer and pending request on close()", async () => {
+    const client = await subscribedClient();
+    const failed = expect(client.submit(change)).rejects.toThrow("Client closed");
+    // The real socket reports "close" later, so nothing else may rely on it
+    Object.assign(latestSocket(), { close: () => {} });
+
+    client.close();
+
+    await failed;
+    expect(client.isSubscribed).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("cancels a scheduled reconnect on close()", async () => {
+    const client = await subscribedClient();
+    latestSocket().terminate();
+    expect(vi.getTimerCount()).toBe(1);
+
+    client.close();
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("drops the timers of requests that a rejection fails", async () => {
+    const client = new ShareDBClient(config, "tripA");
+    const failed = expect(client.subscribe()).rejects.toMatchObject({ code: "rate_limited" });
+    completeHandshake(latestSocket());
+    await flush();
+    latestSocket().receive({ code: 4001 });
+    await failed;
+
+    expect(vi.getTimerCount()).toBe(0);
+    client.close();
+  });
+
+  it("does not reconnect after a normal close", async () => {
+    const client = await subscribedClient();
+
+    latestSocket().emit("close", 1000);
+
+    expect(vi.getTimerCount()).toBe(0);
+    expect(client.isSubscribed).toBe(false);
+    client.close();
+  });
+});
+
+describe("ShareDBClient incoming frames", () => {
+  it("keeps the session id from init over the one in the handshake", async () => {
+    const client = new ShareDBClient(config, "tripA");
+    const subscribed = client.subscribe();
+    const socket = latestSocket();
+    socket.open();
+    socket.receive(INIT);
+    socket.receive({ ...HS, id: "other" });
+    await flush();
+    socket.receive(SUBSCRIBE_ACK);
+    await subscribed;
+
+    const submitted = client.submit(change);
+    socket.receive(opFrame(1));
+    await expect(submitted).resolves.toBeUndefined();
+    client.close();
+  });
+
+  it("only treats a frame without an action as a bare rejection", async () => {
+    const client = await subscribedClient();
+    const submitted = client.submit(change);
+
+    latestSocket().receive(opFrame(1, { code: 1 }));
+
+    await expect(submitted).resolves.toBeUndefined();
+    client.close();
+  });
+
+  it("does not apply operations carried by another kind of frame", async () => {
+    const client = await subscribedClient();
+    const listener = remoteListener(client);
+
+    latestSocket().receive({ ...opFrame(9, { op: change }), a: "p" });
+
+    expect(listener).not.toHaveBeenCalled();
+    client.close();
+  });
+
+  it("does not take a repeated ack as a new version", async () => {
+    const client = await subscribedClient();
+    const submitted = client.submit(change);
+    latestSocket().receive(opFrame(1, { v: 7 }));
+    await submitted;
+
+    latestSocket().receive(opFrame(1, { v: 3 }));
+
+    expect(client.version).toBe(8);
+    client.close();
+  });
+
+  // The server sometimes applies an op it reported as failed, or acks it too late
+  it.each([
+    ["rejected by seq", async () => latestSocket().receive({ error: { message: "no" }, seq: 1 })],
+    [
+      "failed with everything else",
+      async () => latestSocket().receive({ error: { message: "no" } }),
+    ],
+    ["timed out", () => vi.advanceTimersByTimeAsync(10_000)],
+  ])("applies our own op when it arrives after being %s", async (_case, fail) => {
+    const client = await subscribedClient();
+    const listener = remoteListener(client);
+    const failed = expect(client.submit(change)).rejects.toBeInstanceOf(Error);
+    await fail();
+    await failed;
+
+    latestSocket().receive(opFrame(1, { op: change }));
+
+    expect(listener).toHaveBeenCalledExactlyOnceWith(change, 21);
+    client.close();
+  });
+});
+
+describe("ShareDBClient reconnect schedule", () => {
+  /** Drops the socket, then fails each attempt, returning the wait before each one. */
+  async function failedAttempts(count: number): Promise<number[]> {
+    const waits: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const before = FakeWebSocket.instances.length;
+      let waited = 0;
+      while (FakeWebSocket.instances.length === before && waited < 60_000) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        waited += 1_000;
+      }
+      waits.push(waited);
+      latestSocket().emit("error", new Error("refused"));
+      await flush();
+    }
+    return waits;
+  }
+
+  it("backs off exponentially to 30s, warning from the sixth failure", async () => {
+    const client = await subscribedClient();
+    latestSocket().terminate();
+
+    await expect(failedAttempts(6)).resolves.toEqual([1000, 2000, 4000, 8000, 16000, 30000]);
+
+    // Each warning is logged when the attempt after that many failures is scheduled
+    expect(vi.mocked(console.warn).mock.calls).toEqual([
+      ["[wanderdog] Reconnection has failed 6 times consecutively. Delaying next attempt by 30s."],
+      ["[wanderdog] Reconnection has failed 7 times consecutively. Delaying next attempt by 30s."],
+    ]);
+    client.close();
+  });
+
+  it("resubscribes, announces it, and starts the backoff again", async () => {
+    const client = await subscribedClient();
+    const reconnected = vi.fn();
+    client.on("reconnected", reconnected);
+    latestSocket().terminate();
+    await failedAttempts(2);
+
+    await vi.advanceTimersByTimeAsync(4_000);
+    completeHandshake(latestSocket());
+    await flush();
+    latestSocket().receive(SUBSCRIBE_ACK);
+    await flush();
+    expect(reconnected).toHaveBeenCalledOnce();
+
+    latestSocket().terminate();
+    await expect(failedAttempts(1)).resolves.toEqual([1000]);
+    client.close();
+  });
+
+  it("gives up, saying why, when the cookie is refused", async () => {
+    const client = await subscribedClient();
+    latestSocket().terminate();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    latestSocket().emit("unexpected-response", {}, { statusCode: 401 });
+    await flush();
+
+    expect(vi.getTimerCount()).toBe(0);
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      "[wanderdog] Permanent reconnection failure: Auth expired. Stopping reconnection.",
+    );
+    client.close();
+  });
+});
+
+describe("ShareDBPool.closeAll", () => {
+  it("forgets the clients it closes", () => {
+    const pool = new ShareDBPool(config);
+    const client = pool.get("tripA");
+
+    pool.closeAll();
+
+    expect(pool.has("tripA")).toBe(false);
+    expect(pool.get("tripA")).not.toBe(client);
+    pool.closeAll();
   });
 });

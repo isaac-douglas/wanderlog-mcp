@@ -26,14 +26,15 @@ export default async function setup(project: TestProject): Promise<() => Promise
   project.provide("liveEnv", liveEnv);
 
   assertCookieShape(process.env.WANDERLOG_COOKIE);
-  const rest = new RestClient(loadConfig());
+  const config = loadConfig();
+  const rest = new RestClient(config);
   const user = await assertTestAccount(rest, process.env.WANDERLOG_TEST_USERNAME);
   const removed = await removeStaleTrips(rest, user.id);
   if (removed > 0) console.log(`Removed ${removed} leftover test trip(s)`);
 
   return async () => {
     try {
-      await removeRunTrips(rest, user.id, runId);
+      await removeRunTrips({ rest, config }, user, runId);
     } catch (err) {
       // Vitest only logs a teardown error; the run must fail
       process.exitCode = 1;

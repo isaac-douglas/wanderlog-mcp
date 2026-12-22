@@ -18,8 +18,10 @@ import {
   withBackoff,
 } from "../support/live.ts";
 import { startSeededFake } from "../support/seeded-fake.ts";
+import { shapeOf } from "../support/shape.ts";
 
 const ME = 4242;
+const USER = { id: ME, username: "traveller" };
 const NOW = Date.parse("2026-06-10T12:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -125,10 +127,10 @@ describe("leftover cleanup", () => {
 
   it("fails when a delete is answered but the trip stays", async () => {
     fake.addTrip(trip("ours", `${TITLE_PREFIX}100.1 rest`));
-    const rest = createContext().rest;
-    rest.deleteTrip = async () => {};
+    const ctx = createContext();
+    ctx.rest.deleteTrip = async () => {};
 
-    await expect(removeRunTrips(rest, ME, "100.1")).rejects.toThrow("still listed");
+    await expect(removeRunTrips(ctx, USER, "100.1")).rejects.toThrow("still listed");
   });
 
   it("is not stopped by a trip with no title", async () => {
@@ -143,7 +145,7 @@ describe("leftover cleanup", () => {
     fake.addTrip(trip("ours", `${TITLE_PREFIX}100.1 rest`, { createdAt: ago(0) }));
     fake.addTrip(trip("other", `${TITLE_PREFIX}100.10 rest`, { createdAt: ago(0) }));
 
-    await expect(removeRunTrips(createContext().rest, ME, "100.1")).resolves.toBe(1);
+    await expect(removeRunTrips(createContext(), USER, "100.1")).resolves.toBe(1);
     expect(fake.deletedTrips).toEqual(["ours"]);
   });
 });
@@ -219,6 +221,22 @@ describe("trip ownership", () => {
     await expect(session.close()).rejects.toThrow("still listed");
   });
 
+  it("fails on close when the session died and refusals look like success", async () => {
+    const session = await openLiveSession();
+    const key = await session.createTrip(newTrip);
+    session.ctx.config.cookieHeader = "connect.sid=s%3Adead";
+
+    await expect(session.close()).rejects.toThrow("no trip list");
+    expect(fake.trip(key)).toBeDefined();
+  });
+
+  it("fails on close when the signed-in account changed, however empty the list", async () => {
+    const session = await openLiveSession();
+    session.ctx.rest.getUser = async () => ({ id: 7, username: "someone-else" });
+
+    await expect(session.close()).rejects.toThrow("does not belong");
+  });
+
   it("deletes the other trips and reports the failure when one cannot be deleted", async () => {
     const session = await openLiveSession();
     const stuck = await session.createTrip(newTrip);
@@ -258,4 +276,18 @@ it("names a CI run after its GitHub run, and local runs uniquely", () => {
   expect(newRunId({ GITHUB_RUN_ID: "55", GITHUB_RUN_ATTEMPT: "2" })).toBe("55.2");
   expect(newRunId({})).toMatch(/^local-/);
   expect(newRunId({})).not.toBe(newRunId({}));
+});
+
+describe("logged response shapes", () => {
+  it("never repeats a value, or a key it does not know", () => {
+    const body = {
+      success: false,
+      user: { id: 7, email: "jane@example.com", "jane@example.com": 1 },
+      data: { jane_doe: "secret", "4242": [{ "s%3Acookie": null }] },
+    };
+    expect(shapeOf(body)).toBe(
+      "{success: false, user: {id: number, email: string, <other>: number}, " +
+        "data: {<other>: [object, ...], <other>: string}}",
+    );
+  });
 });

@@ -61,18 +61,22 @@ Tool descriptions, parameter docs and error messages are prompts for other agent
 
 **Observed live** (throwaway trips; causes of failures are inferred):
 
-- Handshake is `init` → `hs`; an `hs` sent before `init` is dropped. Subscribe returns `s {v, data}`. An ack is `{a:"op", v, seq, src}` with no `op`.
+- Handshake is `init` → `hs`; an `hs` sent on open, without waiting for `init`, is answered. Subscribe returns `s {v, data}`. An ack is `{a:"op", v, seq, src}` with no `op`.
 - A stale op is transformed by the server, and the ops it missed are resent to the submitter even if already broadcast. Dedupe by version matters.
 - On simultaneous commits the loser gets its op back with an error and no `src`, sometimes having applied it anyway. Acked writes have been lost or stored twice. **An ack or an error does not prove the outcome:** verify against a fresh read after a conflict, and never auto-revert content we did not write.
 - A wrong `od` is accepted silently. A bad `lm` gives `ERR_OT_OP_NOT_APPLIED`. At one index, the later insert lands first.
 - Autocomplete mixes in entries with no `place_id`; `RestClient` filters them out.
 - A version from the future is refused with `ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT`.
 
+- `GET /api/user` with a made-up cookie got HTTP **200**, not 401; how the trip list, deletes and expired cookies are answered is unknown. An unknown trip also gets **200**, with no `tripPlan`, so `RestClient`'s status checks see neither. `RestClient` never checks `success`.
+- A new trip has two default lists, the second headed `""`. The server updates `placeCount` itself; whether subscribers are told is unknown.
+- A transformed rich-text op arrives as `{o: {ops: [...]}}`, not a bare array. `ot/apply.ts` ignores that form.
+
 **Reported or assumed, not confirmed by us:**
 
-- `401` for a bad cookie (REST and WebSocket upgrade), `404` for an unknown trip.
+- `401` for a bad cookie on the WebSocket upgrade.
 - Rate limiting is a bare `{code: 4001, message: "Too many requests"}` frame with no `a` or `seq` (a comment in `sharedb.ts` says observed).
-- New trips have an empty budget and journal; ops do not update `placeCount`.
+- New trips have an empty budget and journal.
 - Website UI edits and a socket drop mid-write have not been tested.
 
 `tests/support/fake-wanderlog.ts` models the above and is deliberately **stricter** than live: it rejects a wrong `od`/`ld`, an `oi` over an existing key without `od`, and a text delta past the end. Update its header comment when you learn something new.

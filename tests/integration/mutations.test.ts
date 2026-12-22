@@ -209,9 +209,13 @@ describe("Mutation tools (live round-trip)", () => {
     });
     if (added.isError) throw new Error(`add_place failed: ${added.content[0]!.text}`);
 
+    // Search may name the place differently from what was asked for, so refer to it by that name
+    const name = /^Added (.+?) to section "Sights"/.exec(added.content[0]!.text)![1]!;
+    console.log(`Search for "Time Out Market Lisboa" added "${name}"`);
+
     const moved = await movePlace(ctx, {
       trip_key: tripKey!,
-      place_ref: "Time Out Market Lisboa",
+      place_ref: name,
       target_day: "day 2",
     });
     if (moved.isError) throw new Error(`move_place failed: ${moved.content[0]!.text}`);
@@ -220,9 +224,7 @@ describe("Mutation tools (live round-trip)", () => {
     const day2 = trip.itinerary.sections.find(
       (section) => section.mode === "dayPlan" && section.date === "2099-01-02",
     );
-    const market = day2?.blocks.find(
-      (block) => isPlaceBlock(block) && /time out market/i.test(block.place.name),
-    );
+    const market = day2?.blocks.find((block) => isPlaceBlock(block) && block.place.name === name);
     expect(market).toBeDefined();
     if (market && isPlaceBlock(market)) {
       expect(market.startTime).toBe("11:00");

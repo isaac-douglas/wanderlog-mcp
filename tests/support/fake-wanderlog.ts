@@ -5,12 +5,17 @@
 // acked writes have been lost or stored twice; bad lm gives ERR_OT_OP_NOT_APPLIED; autocomplete
 // mixes in entries with no place_id; a version from the future is refused with
 // ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT; at one index the later insert lands first; `hs`
-// sent before `init` is dropped.
+// sent on open, without waiting for `init`, is answered; a transformed rich-text payload reaches
+// other clients as {ops:[...]}, not a bare array; a new trip has two default lists, the second
+// headed ""; the server updates placeCount; an unknown trip gets HTTP 200, as does GET /api/user with
+// a made-up cookie.
 // STRICTER than live, on purpose, to catch client bugs: a wrong od/ld, `oi` over an existing key
 // without `od`, and a delta past the end of a text are rejected (live accepts a wrong od silently).
-// Still assumed: 401 for a bad cookie on HTTP and WS upgrade, 404 for unknown trips, rate limiting
-// as a bare {code:4001}, new trips having empty budget and journal, and placeCount not being
-// updated by ops.
+// Unknown: the bodies of those two 200s (answered here with none of the expected keys), how the
+// trip list, deletes and other calls answer a bad or expired cookie (given the same 200 here), whether a
+// placeCount change is pushed to subscribers (here it is not), and the first default heading.
+// Still assumed: 401 on a WS upgrade with a bad cookie, rate limiting as a bare {code:4001}, and
+// new trips having empty budget and journal.
 // tests/integration/protocol.test.ts checks these against the real service, except rate limiting
 // and simultaneous commits (rejected, lost or stored twice), which are not checked live.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -251,7 +256,9 @@ export class FakeWanderlog {
 
   private commit(tripKey: string, commit: Commit): number {
     const trip = this.stored(tripKey);
+    const before = countPlaces(trip.doc);
     trip.doc = applyStrict(trip.doc, commit.ops);
+    trip.doc.placeCount += countPlaces(trip.doc) - before;
     trip.history.set(trip.version, commit);
     return trip.version++;
   }
@@ -274,14 +281,11 @@ export class FakeWanderlog {
 
     ws.on("error", () => {});
     ws.on("close", () => this.sockets.delete(ws));
-    let initialised = false;
     ws.on("message", (raw) => {
       const frame = JSON.parse(raw.toString()) as Frame;
-      const arrivedAfterInit = initialised;
       queue = queue.then(async () => {
         if (frame.a === "hs") {
-          // As live does, a handshake sent before `init` is silently dropped.
-          if (arrivedAfterInit) send({ a: "hs", ...hello });
+          send({ a: "hs", ...hello });
         } else if (frame.a === "s") {
           const trip = this.trips.get(frame.d!);
           if (!trip) {
@@ -295,12 +299,7 @@ export class FakeWanderlog {
         else this.problems.push(`unknown frame ${raw.toString()}`);
       });
     });
-    // A ping first: a client that sends `hs` on open, without waiting, gets it in before the pong.
-    ws.once("pong", () => {
-      initialised = true;
-      send({ a: "init", ...hello });
-    });
-    ws.ping();
+    send({ a: "init", ...hello });
   }
 
   private async handleOp(
@@ -402,8 +401,11 @@ export class FakeWanderlog {
     };
 
     if (!this.isAuthorized(req)) {
-      if (this.authValid) this.problems.push(`401 ${request.method} ${request.path}`);
-      return respond(401, { success: false });
+      // GET /api/user with a made-up cookie was seen to get 200; other calls are assumed to. expireAuth() stands for a refusal that
+      // the client handles, which has not been seen live.
+      if (!this.authValid) return respond(401, { success: false });
+      this.problems.push(`bad cookie ${request.method} ${request.path}`);
+      return respond(200, {});
     }
     const fault = this.requestFaults.findIndex((f) => url.pathname.startsWith(f.path));
     if (fault >= 0) {
@@ -411,8 +413,12 @@ export class FakeWanderlog {
       return respond(status, { success: false });
     }
     const body = this.route(request);
+    const unknownTrip = /^\/api\/tripPlans\/[^/]+$/.test(url.pathname) && request.method === "GET";
     if (body) respond(200, { success: true, ...body });
-    else {
+    else if (unknownTrip) {
+      this.problems.push(`unknown trip ${request.method} ${request.path}`);
+      respond(200, {});
+    } else {
       this.problems.push(`404 ${request.method} ${request.path}`);
       respond(404, { success: false });
     }
@@ -538,7 +544,8 @@ export class FakeWanderlog {
         sections: [
           section(1, { type: "textOnly", heading: "Notes" }),
           section(2, { heading: "Places to visit" }),
-          ...days.map((date, i) => section(3 + i, { mode: "dayPlan", date })),
+          section(3, {}),
+          ...days.map((date, i) => section(4 + i, { mode: "dayPlan", date })),
         ],
         budget: { expenses: [] },
         journal: { stops: [] },
@@ -556,6 +563,9 @@ type CreateTripBody = {
   title: string | null;
   privacy: string;
 };
+
+const countPlaces = (trip: TripPlan) =>
+  trip.itinerary.sections.flatMap((s) => s.blocks).filter((b) => b.type === "place").length;
 
 const containsText = (haystack: string, needle: string) =>
   haystack.toLowerCase().includes(needle.toLowerCase());

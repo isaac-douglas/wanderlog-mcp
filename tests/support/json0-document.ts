@@ -36,13 +36,16 @@ function parentOf(doc: unknown, component: Component): unknown {
 
 function checkRichText(component: Component, target: unknown): void {
   if (component.t !== "rich-text") fail(component, `unknown subtype ${String(component.t)}`);
-  if (!Array.isArray(component.o)) fail(component, "rich-text payload must be an array of ops");
+  const delta = Array.isArray(component.o)
+    ? component.o
+    : (component.o as { ops?: unknown } | undefined)?.ops;
+  if (!Array.isArray(delta)) fail(component, "rich-text payload must be a delta");
   const existing = (target as { ops?: { insert?: unknown }[] } | undefined)?.ops ?? [];
   let available = existing.reduce(
     (n, op) => n + (typeof op.insert === "string" ? op.insert.length : 1),
     0,
   );
-  for (const op of component.o as Record<string, unknown>[]) {
+  for (const op of delta as Record<string, unknown>[]) {
     const kinds = ["insert", "retain", "delete"].filter((kind) => kind in op);
     if (kinds.length !== 1) fail(component, `bad delta op ${JSON.stringify(op)}`);
     if (kinds[0] !== "insert") available -= op[kinds[0]!] as number;
@@ -98,9 +101,6 @@ export function applyStrict<T>(doc: T, ops: Component[]): T {
 
 /** Rebases a client op over one that reached the server first, as ShareDB does. */
 export function rebase(ops: Component[], applied: Component[]): Component[] {
-  const result = json0.type.transform(clone(ops), clone(applied), "left") as Component[];
-  return clone(result).map((component) => {
-    const delta = component.o as { ops?: unknown } | undefined;
-    return component.t && delta?.ops ? { ...component, o: delta.ops } : component;
-  });
+  // A transformed rich-text payload comes out as a Delta, sent as {ops:[...]} just as live does
+  return clone(json0.type.transform(clone(ops), clone(applied), "left") as Component[]);
 }
