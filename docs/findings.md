@@ -103,7 +103,11 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 - CONFIRMED: a refused session or unknown trip is HTTP 200 {success:false, error}. GET /api/user with a bad cookie is 200 {success:true, user:null}. So a login that expires after startup reads as "No trips found"; a refused delete probably reads as success (not observed). HIGH PRIORITY: check `success` centrally in RestClient.
 - CONFIRMED: placeCount goes stale in our cache after add_place (server 1, cache 0).
-- The WebSocket ACCEPTS a made-up cookie at upgrade (no 401). What a subscribe then returns is unknown.
+- The WebSocket ACCEPTS a made-up cookie at upgrade (no 401). A subscribe to our own throwaway trip then returned the whole document, so for that trip the key alone was enough to read it. Treat trip keys as secrets.
 - `hs` sent before `init`: answered in run 1, no answer in 10 s in run 2. Racy: treat as undefined, don't assert.
 - move_place failure was test data ("Time Out Market"). New trip sections: Notes (textOnly), "Places to visit", "" (second default list), then days.
 - Notes for the fixes: the wording of Wanderlog's refusal messages is unknown (masked in logs), so never match on it; recheck /api/user to tell an expired login from an unknown trip. A refused DELETE is assumed, not observed. Fixing placeCount means updating four e2e replies in tools.test.ts and editing.test.ts.
+
+## Third live run, 2026-12-22 (run 51198557546): 69 passed, 1 failed, 1 expected failure
+
+- "remove_journal deletes the stop" failed: the stop was still there when read back. It passed in the first two runs. Cause unknown; a lost write by the service or a stale read are candidates. Investigate with the write-verification work.
