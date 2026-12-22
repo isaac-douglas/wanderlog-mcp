@@ -465,7 +465,7 @@ describe("dates", () => {
     vi.useRealTimers();
 
     w.expectTrip(w.before, (t) =>
-      t.itinerary.budget.expenses.push({
+      t.itinerary.budget!.expenses!.push({
         id: anyId,
         amount: { amount: 4, currencyCode: "USD" },
         category: "other",

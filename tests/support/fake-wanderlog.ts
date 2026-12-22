@@ -405,7 +405,7 @@ export class FakeWanderlog {
     }
     const fault = this.requestFaults.findIndex((f) => url.pathname.startsWith(f.path));
     if (fault >= 0) {
-      const [{ status }] = this.requestFaults.splice(fault, 1) as [{ status: number }];
+      const { status } = this.requestFaults.splice(fault, 1)[0]!;
       return respond(status, { success: false });
     }
     const body = this.route(request);
