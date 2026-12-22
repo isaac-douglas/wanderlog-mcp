@@ -1,5 +1,9 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- raw protocol frames */
 import { describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
+import { FakeWanderlog, SESSION_SECRET } from "../../support/fake-wanderlog.ts";
 import { applyStrict, rebase, type Component } from "../../support/json0-document.ts";
+import { KEY, lisbonTrip } from "../../support/trips.ts";
 
 // The fake is the oracle for every other e2e test, so its strictness is tested too.
 const doc = {
@@ -44,5 +48,71 @@ describe("fake server's op validation", () => {
     ]);
     const edit = [{ p: ["text"], t: "rich-text", o: [{ retain: 5 }, { insert: "!" }] }];
     expect(applyStrict(doc, edit).text).toEqual({ ops: [{ insert: "hello!\n" }] });
+  });
+});
+
+it("puts the later of two inserts at one index first, as live does", () => {
+  const first = [{ p: ["list", 0], li: "first" }];
+  const later = [{ p: ["list", 0], li: "later" }];
+  const merged = applyStrict(applyStrict(doc, first), rebase(later, first));
+  expect(merged.list).toEqual(["later", "first", "a", "b"]);
+});
+
+/** A bare protocol client: collects frames and lets the test await a given count. */
+async function connect(fake: FakeWanderlog, onOpen?: (send: (frame: object) => void) => void) {
+  const socket = new WebSocket(
+    `${fake.wsBaseUrl}/api/tripPlans/wsOverall/${KEY}?clientSchemaVersion=2`,
+    {
+      headers: { cookie: `connect.sid=${SESSION_SECRET}` },
+    },
+  );
+  const frames: any[] = [];
+  let wake = () => {};
+  socket.on("message", (raw) => {
+    frames.push(JSON.parse(raw.toString()));
+    wake();
+  });
+  const received = async (count: number) => {
+    while (frames.length < count) await new Promise<void>((resolve) => (wake = resolve));
+    return frames;
+  };
+  const send = (frame: object) => socket.send(JSON.stringify(frame));
+  await new Promise<void>((resolve) =>
+    socket.once("open", () => {
+      onOpen?.(send);
+      resolve();
+    }),
+  );
+  return { socket, frames, received, send };
+}
+
+describe("fake server's protocol", () => {
+  async function started() {
+    const fake = await FakeWanderlog.start();
+    fake.addTrip(lisbonTrip());
+    return fake;
+  }
+
+  it("ignores a handshake sent before init", async () => {
+    const fake = await started();
+    const client = await connect(fake, (send) => send({ a: "hs" }));
+    await client.received(1);
+    client.send({ a: "s", c: "TripPlans", d: KEY });
+
+    expect((await client.received(2)).map((frame) => frame.a)).toEqual(["init", "s"]);
+    await fake.close();
+  });
+
+  it("refuses a version from the future with the live error code", async () => {
+    const fake = await started();
+    const client = await connect(fake);
+    await client.received(1);
+    client.send({ a: "op", d: KEY, v: 99, seq: 1, op: [{ p: ["title"], od: "x", oi: "y" }] });
+
+    expect((await client.received(2))[1].error).toEqual({
+      code: "ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT",
+      message: "Invalid op submitted. Op version newer than current snapshot",
+    });
+    await fake.close();
   });
 });

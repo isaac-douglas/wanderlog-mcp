@@ -2,7 +2,19 @@
 import { expect } from "vitest";
 import type { World } from "../../support/harness.ts";
 import type { Block, TripPlan } from "../../../src/types.ts";
-import { CATALOG, KEY, LISBON, lisbonTrip, place, S, text } from "../../support/trips.js";
+import {
+  addedBy,
+  anyId,
+  CATALOG,
+  KEY,
+  LISBON,
+  lisbonTrip,
+  newPlaceBlock,
+  newSection,
+  place,
+  S,
+  text,
+} from "../../support/trips.js";
 
 /**
  * One row per registered tool: a success with the exact reply and resulting
@@ -77,40 +89,12 @@ const MARKET =
   "  • 12:00–13:30 Time Out Market · ★4.5 (0 reviews) · Time Out Market Street, Lisbon";
 
 const trip_key = KEY;
-const id = expect.any(Number) as unknown as number;
-const addedBy = { type: "user", userId: 4242 };
+const id = anyId;
+const found = (name: string) => CATALOG.find((p) => p.name === name)!;
 const blank = text("\n");
 const blocks = (trip: TripPlan, section: number) => trip.itinerary.sections[section]!.blocks;
 const block = (trip: TripPlan, section: number, index: number) =>
   blocks(trip, section)[index] as Block & Record<string, any>;
-const found = (name: string) => CATALOG.find((p) => p.name === name)!;
-
-const newPlaceBlock = (name: string, extra: object = {}): Block =>
-  ({
-    id,
-    type: "place",
-    place: found(name),
-    text: blank,
-    addedBy,
-    imageSize: "small",
-    upvotedBy: [],
-    travelMode: null,
-    attachments: [],
-    imageKeys: [`photo-${found(name).place_id}`],
-    ...extra,
-  }) as Block;
-
-const newSection = (type: string, heading: string, icon: string, color: string, list: Block[]) => ({
-  id,
-  type,
-  mode: "placeList",
-  heading,
-  date: null,
-  blocks: list,
-  placeMarkerColor: color,
-  placeMarkerIcon: icon,
-  text: blank,
-});
 
 const missingTrip = {
   args: { trip_key: "nope" },
@@ -205,11 +189,11 @@ export const TOOL_CASES: Record<string, ToolCase> = {
   },
 
   wanderlog_search_hotels: {
-    args: { destination: "Lisbon", ...stay, currency: "EUR" },
+    args: { destination: "Lisbon", ...stay, currency: "GBP" },
     reply: {
       geo: { geo_id: 55, name: "Lisbon", country: "Portugal", bounds: LISBON.bounds },
       alternative_geos: [],
-      currency: "EUR",
+      currency: "GBP",
       complete: true,
       total_results: 1,
       returned: 1,
@@ -251,7 +235,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     },
     check: (w) => {
       expect(w.fake.requestsTo("/api/sessionStore").map((r) => r.body)).toEqual([
-        { key: "currencyPreference", value: "EUR" },
+        { key: "currencyPreference", value: "GBP" },
       ]);
       expect(w.fake.requestsTo("/api/lodging/searchLodgings")[0]!.body).toMatchObject({
         geoId: 55,

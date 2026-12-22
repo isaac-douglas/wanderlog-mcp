@@ -7,8 +7,7 @@ import {
   KEY,
   lisbonTrip,
   noteBlock,
-  noteOps,
-  placeBlock,
+  newPlaceBlock,
   S,
 } from "../../support/trips.ts";
 import type { TripPlan } from "../../../src/types.ts";
@@ -71,6 +70,19 @@ describe("reads see other people's edits", () => {
     await w.expectInSync(KEY);
   });
 
+  it("keeps a field that a remote edit set to null", async () => {
+    const w = await world();
+    await readTrip(w);
+
+    await w.remoteEdit(KEY, [{ p: [...notePath(S.day1, 0), "startTime"], od: "14:00", oi: null }]);
+
+    expect(w.fake.trip(KEY).itinerary.sections[S.day1]!.blocks[0]).toHaveProperty(
+      "startTime",
+      null,
+    );
+    await w.expectInSync(KEY);
+  });
+
   it("returns edits made while the connection was down", async () => {
     const w = await world();
     await readTrip(w);
@@ -113,7 +125,6 @@ describe("reads see other people's edits", () => {
   // BUG: same cause; every later append is then computed past the end and rejected for good.
   it.fails("can still write after a remote op was delivered twice", async () => {
     const w = await world();
-    w.expectProblem(/^rejected op: Invalid op .* index 2 out of bounds$/);
     await readTrip(w);
     await w.remoteEdit(KEY, insertNote(S.day2, "Once"), 2);
 
@@ -167,24 +178,6 @@ describe("dropped connections", () => {
     w.expectTrip(untouched, day2Notes(...stored));
     expect((await readTrip(w)).includes("📝 Maybe")).toBe(applied);
     await w.expectInSync(KEY);
-  });
-
-  // BUG: add-place.ts submits insert, note and times separately; a failure after the first
-  // leaves a bare place behind while telling the model that the whole call failed.
-  it.fails("add_place cut between its ops does not leave a half-written place", async () => {
-    const w = await world();
-    w.fake.beforeNextOp(() => {});
-    w.fake.dropOnNextOp({ applied: false });
-
-    const result = await w.call("wanderlog_add_place", {
-      trip_key,
-      place: "market",
-      day: "day 2",
-      note: "Go hungry",
-    });
-
-    const blocks = list(w.fake.trip(KEY), S.day2);
-    expect(blocks).toHaveLength(result.isError ? 0 : 1);
   });
 });
 
@@ -320,6 +313,31 @@ describe("rejected writes", () => {
     expect(await readTrip(w)).toContain("📝 Landed");
   });
 
+  const theirs = insertNote(S.food, "Theirs");
+  const withTheirs = (t: TripPlan) => void list(t, S.food).push(noteBlock(900, "Theirs\n"));
+
+  it("keeps the winner's edit after losing a simultaneous commit", async () => {
+    const w = await world();
+    w.fake.conflictNextOp({ applied: false, winner: theirs });
+
+    expect(await addNote(w, "Lost")).toEqual(conflict);
+
+    w.expectTrip(untouched, withTheirs);
+    await w.expectInSync(KEY);
+  });
+
+  // BUG: the same missing invalidation, with another editor's write arriving on the same op.
+  it.fails("reads both edits after a conflict that applied during a race", async () => {
+    const w = await world();
+    w.fake.conflictNextOp({ applied: true, winner: theirs });
+    await addNote(w, "Landed");
+
+    const read = await readTrip(w);
+
+    expect(read).toContain("📝 Theirs");
+    expect(read).toContain("📝 Landed");
+  });
+
   // Neither is detectable from the ack; what must hold is that a fresh subscribe recovers.
   it.each<[string, (w: W) => void, string[]]>([
     ["lost", (w) => w.fake.loseNextOp(), []],
@@ -329,7 +347,8 @@ describe("rejected writes", () => {
     const w = await world();
     arrange(w);
     expect(await addNote(w, "Acked")).toEqual(added("Acked"));
-    w.expectTrip(untouched, (t) => void list(t, S.day2).push(...stored.map(addedNote)));
+    // Not expectTrip: the server storing a write twice duplicates its id.
+    expect(list(w.fake.trip(KEY), S.day2)).toEqual(stored.map(addedNote));
 
     await w.dropConnections();
 
@@ -337,12 +356,15 @@ describe("rejected writes", () => {
     await w.expectInSync(KEY);
   });
 
-  // BUG: add-place.ts, the three-op sequence again: a rejected note op keeps the inserted
-  // place, so a model retrying the "failed" call adds it twice.
-  it.fails("add_place with a rejected note op does not keep the place", async () => {
+  // BUG: add-place.ts submits insert, note and times separately; a failure after the first
+  // leaves a bare place behind while telling the model that the whole call failed.
+  it.fails.each<[string, (w: W) => void]>([
+    ["cut off", (w) => w.fake.dropOnNextOp({ applied: false })],
+    ["rejected", (w) => w.fake.rejectNextOp()],
+  ])("add_place with its second op %s writes all of the place or none", async (_how, fault) => {
     const w = await world();
     w.fake.beforeNextOp(() => {});
-    w.fake.rejectNextOp();
+    fault(w);
 
     const result = await w.call("wanderlog_add_place", {
       trip_key,
@@ -350,9 +372,15 @@ describe("rejected writes", () => {
       day: "day 2",
       note: "Go hungry",
     });
+    // A client that writes the place in one op never sends the op the fault waits for.
+    w.fake.clearFaults();
 
-    expect(result.isError).toBe(true);
-    w.expectTrip(untouched);
+    // Tolerates the separate trailing-newline bug, so only atomicity is judged here.
+    const note = { insert: expect.stringMatching(/^Go hungry\n+$/) };
+    w.expectTrip(untouched, (t) => {
+      if (result.isError) return;
+      list(t, S.day2).push(newPlaceBlock("Time Out Market", { text: { ops: [note] } }));
+    });
   });
 
   it("retries a rate-limited op with backoff and applies it once", async () => {
@@ -409,18 +437,7 @@ describe("rejected writes", () => {
 
     expect(result.isError, result.text).toBe(false);
     w.expectTrip(untouched, (t) => {
-      list(t, S.day2).push({
-        ...placeBlock(expect.any(Number) as unknown as number, "Time Out Market"),
-        place: CATALOG[0],
-        addedBy: { type: "user", userId: 4242 },
-        imageSize: "small",
-        upvotedBy: [],
-        travelMode: null,
-        attachments: [],
-        imageKeys: ["photo-pid-time-out-market"],
-        startTime: "10:00",
-        text: { ops: noteOps("") },
-      } as never);
+      list(t, S.day2).push(newPlaceBlock("Time Out Market", { startTime: "10:00" }));
     });
   });
 });

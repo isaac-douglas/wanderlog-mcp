@@ -1,7 +1,7 @@
 import { setImmediate as tick } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterEach, expect, vi } from "vitest";
+import { afterAll, afterEach, expect, vi } from "vitest";
 import { createContext, type AppContext } from "../../src/context.ts";
 import { buildServer } from "../../src/server.ts";
 import type { Geo, TripPlan } from "../../src/types.ts";
@@ -28,14 +28,44 @@ export type World = {
    * undeclared one, on a declared one that never happened, and on unused injected faults.
    */
   expectProblem(pattern: RegExp): void;
+  /** For deliberately broken calls whose refusals are not what is under test. */
+  expectAnyProblem(): void;
 };
 
-const open: (() => Promise<void>)[] = [];
+const open: ((knownBug: boolean) => Promise<void>)[] = [];
+/** Failures that must not be mistaken for the failure an `it.fails` test expects. */
+const leaks: string[] = [];
 
-afterEach(async () => {
-  await Promise.all(open.splice(0).map((close) => close()));
+// `it.fails` swallows anything thrown by the test or its afterEach, so for those tests the
+// refusal and fault bookkeeping is skipped (it would only echo the bug, and would keep the
+// test "failing" after a fix); only the test body decides. Cookie leaks surface in afterAll.
+afterEach(async ({ task }) => {
+  await Promise.all(open.splice(0).map((close) => close(task.fails === true)));
   vi.restoreAllMocks();
 });
+
+afterAll(() => {
+  expect(leaks.splice(0), "leaked the session cookie").toEqual([]);
+});
+
+const SECRET = "fake-session-secret";
+
+/** Ids that appear twice among sections, blocks, checklist items, expenses or journal stops. */
+function duplicateIds(trip: TripPlan): string[] {
+  const { sections, budget, journal } = trip.itinerary;
+  const blocks = sections.flatMap((section) => section.blocks);
+  const groups: Record<string, unknown[]> = {
+    section: sections,
+    block: blocks,
+    item: blocks.flatMap((block) => ("items" in block ? (block.items as unknown[]) : [])),
+    expense: budget?.expenses ?? [],
+    stop: journal?.stops ?? [],
+  };
+  return Object.entries(groups).flatMap(([kind, entries]) => {
+    const ids = entries.map((entry) => (entry as { id: number }).id);
+    return ids.filter((id, i) => ids.indexOf(id) !== i).map((id) => `${kind} ${id}`);
+  });
+}
 
 /** Spins the event loop (no timers) until `done`, so socket traffic can arrive. */
 export async function until(done: () => boolean): Promise<void> {
@@ -87,13 +117,15 @@ export async function startWorld(
   await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
 
   const declared: RegExp[] = [];
-  open.push(async () => {
+  let anything = false;
+  open.push(async (knownBug) => {
     ctx.tripCache.clear();
     ctx.pool.closeAll();
     await client.close();
     await server.close();
     await fake.close();
-    expect(logged.join("\n")).not.toContain("fake-session-secret");
+    if (logged.some((line) => line.includes(SECRET))) leaks.push(...logged);
+    if (knownBug || anything) return;
     const problems = [...fake.problems, ...logged.map((line) => `logged: ${line}`)];
     expect({
       undeclared: problems.filter((p) => !declared.some((pattern) => pattern.test(p))),
@@ -110,9 +142,7 @@ export async function startWorld(
       const result = await client.callTool({ name: tool, arguments: args });
       const content = result.content as { type: string; text: string }[];
       const text = content.map((part) => part.text).join("\n");
-      expect(text, "the session cookie must never reach the model").not.toContain(
-        "fake-session-secret",
-      );
+      if (text.includes(SECRET)) leaks.push(text);
       return { text, isError: result.isError === true };
     },
     async remoteEdit(tripKey, ops, deliveries) {
@@ -132,6 +162,10 @@ export async function startWorld(
       const expected = structuredClone(before);
       change?.(expected);
       expect(fake.trip(before.key)).toEqual(expected);
+      expect(duplicateIds(fake.trip(before.key)), "ids must be unique").toEqual([]);
+    },
+    expectAnyProblem() {
+      anything = true;
     },
     expectProblem(pattern) {
       declared.push(pattern);

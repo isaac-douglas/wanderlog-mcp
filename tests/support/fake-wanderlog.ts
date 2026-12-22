@@ -3,12 +3,14 @@
 // transformed and the ops it missed are resent to the submitter even if already broadcast; a
 // simultaneous commit returns the loser's op with an error and no src, sometimes having applied it;
 // acked writes have been lost or stored twice; bad lm gives ERR_OT_OP_NOT_APPLIED; autocomplete
-// mixes in entries with no place_id.
+// mixes in entries with no place_id; a version from the future is refused with
+// ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT; at one index the later insert lands first; `hs`
+// sent before `init` is dropped.
 // STRICTER than live, on purpose, to catch client bugs: a wrong od/ld, `oi` over an existing key
 // without `od`, and a delta past the end of a text are rejected (live accepts a wrong od silently).
 // Still assumed: 401 for a bad cookie on HTTP and WS upgrade, 404 for unknown trips, rate limiting
-// as a bare {code:4001}, future versions rejected, new trips having empty budget and journal, and
-// placeCount not being updated by ops.
+// as a bare {code:4001}, new trips having empty budget and journal, and placeCount not being
+// updated by ops.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
@@ -55,7 +57,7 @@ type OpFault =
   | { kind: "reject"; message: string }
   | { kind: "rate_limit" }
   | { kind: "drop"; applied: boolean }
-  | { kind: "conflict"; applied: boolean }
+  | { kind: "conflict"; applied: boolean; winner?: Component[] }
   | { kind: "lose" }
   | { kind: "silent"; applied: boolean }
   | { kind: "store_twice" };
@@ -191,8 +193,11 @@ export class FakeWanderlog {
     this.opFaults.push({ kind: "drop", ...options });
   }
 
-  /** Answers "Conflict from simultaneous commit"; `applied` says whether it landed anyway. */
-  conflictNextOp(options: { applied: boolean }): void {
+  /**
+   * Answers "Conflict from simultaneous commit"; `applied` says whether it landed anyway.
+   * `winner` is the other client's edit that commits first and reaches the loser.
+   */
+  conflictNextOp(options: { applied: boolean; winner?: Component[] }): void {
     this.opFaults.push({ kind: "conflict", ...options });
   }
 
@@ -209,6 +214,11 @@ export class FakeWanderlog {
   /** Acks the next op once but stores it twice. */
   storeNextOpTwice(): void {
     this.opFaults.push({ kind: "store_twice" });
+  }
+
+  /** For tests where a correct client may never send the op a fault is waiting for. */
+  clearFaults(): void {
+    this.opFaults.length = 0;
   }
 
   failNextRequest(path: string, status: number): void {
@@ -262,11 +272,15 @@ export class FakeWanderlog {
 
     ws.on("error", () => {});
     ws.on("close", () => this.sockets.delete(ws));
+    let initialised = false;
     ws.on("message", (raw) => {
       const frame = JSON.parse(raw.toString()) as Frame;
+      const arrivedAfterInit = initialised;
       queue = queue.then(async () => {
-        if (frame.a === "hs") send({ a: "hs", ...hello });
-        else if (frame.a === "s") {
+        if (frame.a === "hs") {
+          // As live does, a handshake sent before `init` is silently dropped.
+          if (arrivedAfterInit) send({ a: "hs", ...hello });
+        } else if (frame.a === "s") {
           const trip = this.trips.get(frame.d!);
           if (!trip) {
             this.problems.push(`subscribe to unknown trip ${frame.d}`);
@@ -279,7 +293,12 @@ export class FakeWanderlog {
         else this.problems.push(`unknown frame ${raw.toString()}`);
       });
     });
-    send({ a: "init", ...hello });
+    // A ping first: a client that sends `hs` on open, without waiting, gets it in before the pong.
+    ws.once("pong", () => {
+      initialised = true;
+      send({ a: "init", ...hello });
+    });
+    ws.ping();
   }
 
   private async handleOp(
@@ -308,11 +327,16 @@ export class FakeWanderlog {
     if (fault?.kind === "drop" && !fault.applied) return ws.terminate();
     if (fault?.kind === "silent" && !fault.applied) return;
     if (fault?.kind === "reject") return refuse("ERR_OT_OP_NOT_APPLIED", fault.message);
+    if (fault?.kind === "conflict" && fault.winner) this.editAsOtherClient(tripKey, fault.winner);
 
     try {
       const trip = this.stored(tripKey);
       let ops = frame.op!;
-      if (frame.v! > trip.version) throw new Error("Op version newer than current snapshot");
+      if (frame.v! > trip.version) {
+        const message = "Invalid op submitted. Op version newer than current snapshot";
+        this.problems.push(`rejected op: ${message}`);
+        return refuse("ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT", message);
+      }
       const missed: [number, Commit][] = [];
       for (let v = frame.v!; v < trip.version; v++) {
         const commit = trip.history.get(v);

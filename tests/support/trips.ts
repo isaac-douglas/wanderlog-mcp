@@ -37,15 +37,48 @@ export const text = (value: string): QuillDelta => ({ ops: [{ insert: value }] }
 
 export const noteOps = (value: string) => [{ insert: `${value}\n` }];
 
-/** The block add_note writes, with its random id left open. */
+// What the write tools create. Random ids are left open; expectTrip checks they are unique.
+export const anyId = expect.any(Number) as unknown as number;
+export const addedBy = { type: "user", userId: 4242 };
+
 export const addedNote = (value: string): Block =>
-  ({
-    id: expect.any(Number) as unknown as number,
-    type: "note",
-    text: { ops: noteOps(value) },
-    addedBy: { type: "user", userId: 4242 },
+  ({ id: anyId, type: "note", text: { ops: noteOps(value) }, addedBy, attachments: [] }) as Block;
+
+/** The block add_place and add_hotel write. */
+export const newPlaceBlock = (name: string, extra: object = {}): Block => {
+  const found = CATALOG.find((p) => p.name === name)!;
+  return {
+    id: anyId,
+    type: "place",
+    place: found,
+    text: text("\n"),
+    addedBy,
+    imageSize: "small",
+    upvotedBy: [],
+    travelMode: null,
     attachments: [],
-  }) as Block;
+    imageKeys: [`photo-${found.place_id}`],
+    ...extra,
+  } as Block;
+};
+
+export const newSection = (
+  type: string,
+  heading: string,
+  icon: string,
+  color: string,
+  blocks: Block[],
+) => ({
+  id: anyId,
+  type,
+  mode: "placeList",
+  heading,
+  date: null,
+  blocks,
+  placeMarkerColor: color,
+  placeMarkerIcon: icon,
+  text: text("\n"),
+});
 
 export const placeBlock = (id: number, name: string, extra: object = {}): Block =>
   ({ id, type: "place", place: place(name), text: text("\n"), ...extra }) as Block;

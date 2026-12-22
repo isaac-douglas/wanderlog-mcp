@@ -2,12 +2,17 @@
 import { describe, expect, it, vi } from "vitest";
 import { startWorld, type World } from "../../support/harness.ts";
 import {
+  addedBy,
+  anyId,
   CATALOG,
   KEY,
   LISBON,
   lisbonTrip,
   noteBlock,
+  newPlaceBlock,
+  newSection,
   noteOps,
+  placeBlock,
   place,
   S,
   text,
@@ -27,9 +32,6 @@ async function world(trip: TripPlan = lisbonTrip()) {
 
 const blocks = (trip: TripPlan, section: number) =>
   trip.itinerary.sections[section]!.blocks as any[];
-const anyId = expect.any(Number) as unknown as number;
-const addedBy = { type: "user", userId: 4242 };
-
 /** A successful write whose cached snapshot still matches the server. */
 async function ok(w: World, tool: string, args: Record<string, unknown> = {}): Promise<string> {
   const result = await w.call(tool, { trip_key, ...args });
@@ -157,21 +159,6 @@ describe("repeated edits never duplicate text", () => {
   });
 });
 
-/** The block add_place and add_hotel write. */
-const addedPlace = (name: string, note: object[], extra: object = {}) => ({
-  id: anyId,
-  type: "place",
-  place: CATALOG.find((p) => p.name === name),
-  text: { ops: note },
-  addedBy,
-  imageSize: "small",
-  upvotedBy: [],
-  travelMode: null,
-  attachments: [],
-  imageKeys: [`photo-${place(name).place_id}`],
-  ...extra,
-});
-
 describe("add_place", () => {
   it("adds the place_id it was given, to Places to visit, with a note on it", async () => {
     const w = await world();
@@ -187,12 +174,16 @@ describe("add_place", () => {
     expect(w.fake.requestsTo("/api/placesAPI/autocomplete")).toEqual([]);
     w.expectTrip(w.before, (t) =>
       blocks(t, S.places).push(
-        addedPlace("Time Out Market", [
-          { insert: "Try the " },
-          { insert: "pastel", attributes: { italic: true } },
-          // The second newline is the bug pinned below.
-          { insert: "\n\n" },
-        ]),
+        newPlaceBlock("Time Out Market", {
+          text: {
+            ops: [
+              { insert: "Try the " },
+              { insert: "pastel", attributes: { italic: true } },
+              // The second newline is the bug pinned below.
+              { insert: "\n\n" },
+            ],
+          },
+        }),
       ),
     );
   });
@@ -205,7 +196,9 @@ describe("add_place", () => {
     await ok(w, "wanderlog_add_place", { place: "market", note: "Go hungry" });
 
     w.expectTrip(w.before, (t) =>
-      blocks(t, S.places).push(addedPlace("Time Out Market", noteOps("Go hungry"))),
+      blocks(t, S.places).push(
+        newPlaceBlock("Time Out Market", { text: { ops: noteOps("Go hungry") } }),
+      ),
     );
   });
 
@@ -224,18 +217,6 @@ describe("add_place", () => {
     w.expectTrip(w.before);
     expect(w.fake.ops).toEqual([]);
   });
-});
-
-const section = (type: string, heading: string, icon: string, color: string, list: object[]) => ({
-  id: anyId,
-  type,
-  mode: "placeList",
-  heading,
-  date: null,
-  blocks: list,
-  placeMarkerColor: color,
-  placeMarkerIcon: icon,
-  text: text("\n"),
 });
 
 describe("sections that do not exist yet", () => {
@@ -266,8 +247,8 @@ describe("sections that do not exist yet", () => {
       t.itinerary.sections.splice(
         1,
         0,
-        section("hotels", "Hotels and lodging", "bed", "#7045af", [
-          addedPlace("Hotel Avenida", noteOps(""), { hotel }),
+        newSection("hotels", "Hotels and lodging", "bed", "#7045af", [
+          newPlaceBlock("Hotel Avenida", { hotel }),
         ]) as never,
       ),
     );
@@ -291,7 +272,7 @@ describe("sections that do not exist yet", () => {
       t.itinerary.sections.splice(
         1,
         0,
-        section("flights", "Flights", "plane", "#3498db", [
+        newSection("flights", "Flights", "plane", "#3498db", [
           {
             id: anyId,
             type: "flight",
@@ -360,11 +341,11 @@ describe("sections that do not exist yet", () => {
     };
     w.expectTrip(w.before, (t) =>
       t.itinerary.sections.push(
-        section("transit", "Transit", "subway", "#17b978", [
+        newSection("transit", "Transit", "subway", "#17b978", [
           transit("bus"),
           transit("ferry"),
         ]) as never,
-        section("rentalCars", "Rental cars", "car", "#38a4a6", [rental, rental]) as never,
+        newSection("rentalCars", "Rental cars", "car", "#38a4a6", [rental, rental]) as never,
       ),
     );
   });
@@ -392,12 +373,11 @@ describe("trips that have never had a budget or journal", () => {
   // BUG (if live trips can lack these containers, as src/types.ts allows): add-expense.ts,
   // add-journal.ts and edit-journal.ts write into a parent that does not exist.
   it.fails.each([
-    ["wanderlog_add_expense", { amount: 5, description: "Coffee" }, /no node at "budget"/],
-    ["wanderlog_add_journal", { place: "Castle" }, /no node at "journal"/],
-    ["wanderlog_edit_journal", { new_summary: "Good" }, /no node at "journal"/],
-  ])("%s creates the missing container", async (tool, args, refusal) => {
+    ["wanderlog_add_expense", { amount: 5, description: "Coffee" }],
+    ["wanderlog_add_journal", { place: "Castle" }],
+    ["wanderlog_edit_journal", { new_summary: "Good" }],
+  ])("%s creates the missing container", async (tool, args) => {
     const w = await world(without());
-    w.expectProblem(refusal);
 
     await ok(w, tool, args);
   });
@@ -414,7 +394,7 @@ describe("dates", () => {
     });
 
     const day = (date: string) => ({
-      ...section("normal", "", "map-marker", "#3498db", []),
+      ...newSection("normal", "", "map-marker", "#3498db", []),
       mode: "dayPlan",
       date,
     });
@@ -780,4 +760,109 @@ describe("account-wide behaviour", () => {
     expect(w.fake.requestsTo("/api/lodging/searchLodgings")).toHaveLength(2);
     expect(w.fake.requestsTo("/api/sessionStore")).toEqual([]);
   });
+});
+
+describe("what get_trip shows", () => {
+  it("cuts long notes and checklists at the documented lengths in concise output", async () => {
+    const trip = lisbonTrip();
+    trip.itinerary.sections[S.day2]!.blocks = [
+      noteBlock(900, `${"n".repeat(250)}\n`),
+      placeBlock(901, "Cathedral", { text: text(`${"p".repeat(150)}\n`) }),
+      {
+        id: 902,
+        type: "checklist",
+        title: "Bag",
+        items: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ id: 90 + n, text: text(`item ${n}\n`) })),
+      } as any,
+    ];
+    const w = await world(trip);
+
+    expect(await ok(w, "wanderlog_get_trip", { day: "day 2" })).toBe(
+      `Lisbon Getaway — Mon May 4\n• 📝 ${"n".repeat(197)}…\n• Cathedral\n    📝 ${"p".repeat(117)}…\n• ☑ Bag: [ ] item 1, [ ] item 2, [ ] item 3, [ ] item 4, [ ] item 5 (+2 more) [0/7]`,
+    );
+  });
+
+  it("includes a section's own text and a hotel confirmation number", async () => {
+    const trip = lisbonTrip();
+    Object.assign(trip.itinerary.sections[S.food]!, { text: text("Book ahead\n") });
+    (trip.itinerary.sections[S.hotels]!.blocks[0] as any).hotel.confirmationNumber = "HTL-9";
+    const w = await world(trip);
+
+    const read = await ok(w, "wanderlog_get_trip", { response_format: "detailed" });
+
+    expect(read).toContain("\n\n📌 Food\nBook ahead\n\n");
+    expect(read).toContain("check-in 2026-05-03 → check-out 2026-05-05 · conf. HTL-9\n");
+  });
+});
+
+it("add_note stores strikethrough and links", async () => {
+  const w = await world();
+
+  await ok(w, "wanderlog_add_note", {
+    text: "~~closed~~ see [menu](https://example.com/menu)",
+    day: "day 2",
+  });
+
+  w.expectTrip(w.before, (t) =>
+    blocks(t, S.day2).push({
+      id: anyId,
+      type: "note",
+      text: {
+        ops: [
+          { insert: "closed", attributes: { strike: true } },
+          { insert: " see " },
+          { insert: "menu", attributes: { link: "https://example.com/menu" } },
+          { insert: "\n" },
+        ],
+      },
+      addedBy,
+      attachments: [],
+    }),
+  );
+});
+
+describe("headings that cannot be targeted", () => {
+  const confusing = () => {
+    const trip = lisbonTrip();
+    trip.itinerary.sections[S.day2]!.heading = "Sintra";
+    trip.itinerary.sections[S.sights]!.heading = "Food";
+    return trip;
+  };
+  const duplicated =
+    'Section reference "Food" is ambiguous: 2 sections have that heading. Rename the duplicate lists before retrying.';
+
+  it.each<[string, Record<string, unknown>, string | RegExp]>([
+    ["wanderlog_move_place", { place_ref: "Castle", target_section: "Food" }, duplicated],
+    [
+      "wanderlog_move_place",
+      { place_ref: "Castle", target_section: "Sintra" },
+      'Section "Sintra" is a dated section. Use the day parameter instead.',
+    ],
+    ["wanderlog_delete_section", { section: "Food" }, /2 sections/],
+    ["wanderlog_delete_section", { section: "Sintra" }, /^Day sections cannot be deleted here/],
+    ["wanderlog_update_section", { section: "Food", heading: "Eat" }, /2 sections/],
+    ["wanderlog_update_section", { section: "Sintra", heading: "Eat" }, /wanderlog_rename_day/],
+  ])("%s %j is refused", async (tool, args, message) => {
+    const w = await world(confusing());
+
+    const result = await w.call(tool, { trip_key, ...args });
+
+    expect(result.isError).toBe(true);
+    if (typeof message === "string") expect(result.text).toBe(message);
+    else expect(result.text).toMatch(message);
+    w.expectTrip(w.before);
+    expect(w.fake.ops).toEqual([]);
+  });
+});
+
+it.each<[string, number, number]>([
+  ["last Castle", S.day2, 0],
+  ["Castle on day 2", S.day2, 0],
+  ["1st Castle", S.places, 0],
+])("remove_place %s removes that one", async (place_ref, section, index) => {
+  const w = await world(twoCastles());
+
+  await ok(w, "wanderlog_remove_place", { place_ref });
+
+  w.expectTrip(w.before, (t) => blocks(t, section).splice(index, 1));
 });
