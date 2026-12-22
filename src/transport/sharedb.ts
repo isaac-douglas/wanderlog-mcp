@@ -5,8 +5,6 @@ import { WanderlogAuthError, WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { TripPlan } from "../types.js";
 
-export type { Json0Op };
-
 type InitFrame = {
   a: "init";
   id: string;

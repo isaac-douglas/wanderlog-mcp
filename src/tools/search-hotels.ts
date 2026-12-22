@@ -156,7 +156,7 @@ export type SearchHotelsArgs = {
   response_format?: "concise" | "detailed";
 };
 
-export function validateArgs(
+function validateArgs(
   args: SearchHotelsArgs,
 ): Required<
   Pick<

@@ -13,12 +13,12 @@ export type StopFilters = {
 };
 
 /** Flattens a QuillDelta to plain text. */
-export function extractStopText(text: QuillDelta | undefined): string {
+function extractStopText(text: QuillDelta | undefined): string {
   return (text?.ops ?? []).map((op) => (typeof op.insert === "string" ? op.insert : "")).join("");
 }
 
 /** The YYYY-MM-DD part of a stop's `dateTime`, or "" if absent. */
-export function stopDate(stop: JournalStop): string {
+function stopDate(stop: JournalStop): string {
   return typeof stop.dateTime === "string" ? stop.dateTime.slice(0, 10) : "";
 }
 

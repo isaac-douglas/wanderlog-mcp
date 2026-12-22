@@ -400,23 +400,6 @@ export type GuideSummary = {
   header_image_url?: string | null;
 };
 
-export type GuideSearchSuccess = {
-  kind: "guides";
-  geo: GuideGeoRef;
-  alternative_geos: GuideGeoRef[];
-  returned: number;
-  total: number;
-  guides: GuideSummary[];
-};
-
-export type GuideSearchNoGuides = {
-  kind: "no_guides";
-  resolved_geo: GuideGeoRef;
-  alternative_geos_with_guides: GuideGeoRef[];
-};
-
-export type GuideSearchResult = GuideSearchSuccess | GuideSearchNoGuides;
-
 export type LodgingId = {
   type: string;
   lodgingId: string;

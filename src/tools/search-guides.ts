@@ -50,7 +50,7 @@ export type SearchGuidesArgs = {
   response_format?: "concise" | "detailed";
 };
 
-export function validateArgs(args: SearchGuidesArgs): SearchGuidesArgs & {
+function validateArgs(args: SearchGuidesArgs): SearchGuidesArgs & {
   response_format: "concise" | "detailed";
 } {
   const modesSet = [args.destination !== undefined, args.geo_id !== undefined].filter(
@@ -156,7 +156,7 @@ export function projectGuide(g: WanderlogGuide, format: "concise" | "detailed"):
   };
 }
 
-export function geoRef(g: GeoWithGoodGuides): GuideGeoRef {
+function geoRef(g: GeoWithGoodGuides): GuideGeoRef {
   return {
     geo_id: g.id,
     name: g.name,
