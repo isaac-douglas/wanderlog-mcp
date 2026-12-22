@@ -6,7 +6,7 @@
 // average, Stryker's threshold, would let strong files hide a weak edit.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const BASELINE = "mutation-baseline.json";
 const REPORT = "reports/mutation/mutation.json";
@@ -77,7 +77,9 @@ const args = process.argv.slice(2).filter((arg) => arg !== "--update-baseline");
 if (args[0] === "--hash") {
   console.log(key);
 } else {
-  const sources = list("src/**/*.ts");
+  const sources = readdirSync("src", { recursive: true })
+    .filter((file) => file.endsWith(".ts"))
+    .map((file) => `src/${file}`);
   // "other" is a remainder, so a new folder cannot fall outside every shard
   const shards = {
     tools: sources.filter((file) => file.startsWith("src/tools/")),
