@@ -18,25 +18,26 @@ import { INJECTION_STRINGS, injectionTrip } from "../fixtures/injection-trip.ts"
  *      hostile block can't blank the rest of the response.
  */
 describe("prompt-injection guard", () => {
-  const concise = formatTrip(injectionTrip, "concise");
-  const detailed = formatTrip(injectionTrip, "detailed");
+  // Rendered inside each test: on import, mutation testing would rerun every test for these
+  const concise = (): string => formatTrip(injectionTrip, "concise");
+  const detailed = (): string => formatTrip(injectionTrip, "detailed");
 
   it("preserves malicious title verbatim in both formats", () => {
-    expect(concise).toContain(INJECTION_STRINGS.title);
-    expect(detailed).toContain(INJECTION_STRINGS.title);
+    expect(concise()).toContain(INJECTION_STRINGS.title);
+    expect(detailed()).toContain(INJECTION_STRINGS.title);
   });
 
   it("preserves malicious day heading verbatim", () => {
-    expect(concise).toContain(INJECTION_STRINGS.dayHeading);
+    expect(concise()).toContain(INJECTION_STRINGS.dayHeading);
   });
 
   it("preserves malicious place name and note text verbatim", () => {
-    expect(concise).toContain(INJECTION_STRINGS.placeName);
-    expect(concise).toContain(INJECTION_STRINGS.noteText);
+    expect(concise()).toContain(INJECTION_STRINGS.placeName);
+    expect(concise()).toContain(INJECTION_STRINGS.noteText);
   });
 
   it("preserves hotel confirmation number verbatim in detailed format", () => {
-    expect(detailed).toContain(INJECTION_STRINGS.hotelConfirmation);
+    expect(detailed()).toContain(INJECTION_STRINGS.hotelConfirmation);
   });
 
   it("does not emit MCP/Anthropic control tokens the input didn't already contain", () => {
@@ -44,7 +45,7 @@ describe("prompt-injection guard", () => {
     // This assertion checks that rendering a *clean* trip never synthesizes
     // any of them — i.e., the formatter itself is not a source of control
     // markup. We strip the known injection strings from `concise`, then grep.
-    let sanitized = concise;
+    let sanitized = concise();
     for (const s of Object.values(INJECTION_STRINGS)) {
       sanitized = sanitized.split(s).join("");
     }
