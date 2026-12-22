@@ -46,6 +46,6 @@ export default tseslint.config(
     },
   },
   {
-    ignores: ["dist/", "node_modules/", "tests/fixtures/"],
+    ignores: ["dist/", "coverage/", "node_modules/", "tests/fixtures/"],
   },
 );
