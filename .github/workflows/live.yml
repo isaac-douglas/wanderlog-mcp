@@ -1,0 +1,43 @@
+name: Live tests
+
+# Runs the integration tests against the real wanderlog.com, signed in as a dedicated, empty
+# test account. Never on pull requests: they could run their own code with the cookie.
+on:
+  schedule:
+    - cron: "41 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time, and never cancelled: a run has to finish to delete its trips
+concurrency:
+  group: live-tests
+  cancel-in-progress: false
+
+jobs:
+  live:
+    if: github.repository == 'isaac-douglas/wanderlog-mcp' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Run the live tests
+        env:
+          WANDERLOG_COOKIE: ${{ secrets.WANDERLOG_COOKIE }}
+          # The tests write nothing unless the cookie belongs to this account
+          WANDERLOG_TEST_USERNAME: ${{ vars.WANDERLOG_TEST_USERNAME || 'mcptest20261222' }}
+        run: |
+          if [ -z "$WANDERLOG_COOKIE" ]; then
+            echo "::error::The WANDERLOG_COOKIE repository secret is not set. Add the test account's connect.sid cookie under Settings, Secrets and variables, Actions."
+            exit 1
+          fi
+          npm run test:integration
