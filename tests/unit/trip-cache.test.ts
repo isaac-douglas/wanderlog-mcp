@@ -385,3 +385,52 @@ describe("TripCache.applyLocalOp", () => {
     expect(() => cache.applyLocalOp("tripA", [{ p: ["title"], oi: "x" }], 1)).not.toThrow();
   });
 });
+
+describe("TripCache work that arrives late", () => {
+  it("ignores events still in flight from a client it has dropped", async () => {
+    const { cache, pool } = makeCache();
+    const first = await cache.getEntry("tripA");
+    cache.invalidate("tripA");
+    // Nothing is cached now, so neither handler has anything to act on
+    expect(() => first.closedListener(1000)).not.toThrow();
+    const second = await cache.getEntry("tripA");
+
+    first.remoteOpListener([{ p: ["title"], od: "tripA snapshot 2", oi: "Stale" }], 99);
+    first.closedListener(1000);
+
+    expect(await cache.getEntry("tripA")).toBe(second);
+    expect([second.snapshot.title, second.version]).toEqual(["tripA snapshot 2", 20]);
+    expect(pool.created.get("tripA")![1]!.closeCalled).toBe(0);
+  });
+
+  it("forgets an invalidated trip, so a late acknowledgement changes nothing", async () => {
+    const { cache } = makeCache();
+    const entry = await cache.getEntry("tripA");
+    cache.invalidate("tripA");
+
+    cache.applyLocalOp("tripA", [{ p: ["title"], od: "tripA snapshot 1", oi: "Late" }], 17);
+
+    expect([entry.snapshot.title, entry.version]).toEqual(["tripA snapshot 1", 10]);
+  });
+
+  it("names the trip when its subscription closes before it can be cached", async () => {
+    const { cache, pool } = makeCache();
+    pool.get("tripA").closeDuringSubscribe = true;
+
+    await expect(cache.get("tripA")).rejects.toThrow(
+      "Trip tripA subscription closed before it could be cached",
+    );
+  });
+
+  it("returns the live snapshot, leaving no timer, when a cold subscribe is quick", async () => {
+    vi.useFakeTimers();
+    try {
+      const { cache } = makeCache();
+
+      await expect(cache.read("tripA")).resolves.toMatchObject({ title: "tripA snapshot 1" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
