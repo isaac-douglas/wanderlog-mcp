@@ -4,20 +4,23 @@
 // simultaneous commit returns the loser's op with an error and no src, sometimes having applied it;
 // acked writes have been lost or stored twice; bad lm gives ERR_OT_OP_NOT_APPLIED; autocomplete
 // mixes in entries with no place_id; a version from the future is refused with
-// ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT; at one index the later insert lands first; `hs`
-// sent on open, without waiting for `init`, is answered; a transformed rich-text payload reaches
-// other clients as {ops:[...]}, not a bare array; a new trip has two default lists, the second
-// headed ""; the server updates placeCount; an unknown trip gets HTTP 200, as does GET /api/user with
-// a made-up cookie.
+// ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT; at one index the later insert lands first; a
+// transformed rich-text payload reaches other clients as {ops:[...]}, not a bare array; a new trip
+// has two default lists, the second headed ""; the server updates placeCount; a refused session or
+// unknown trip gets HTTP 200 {success:false, error}, except GET /api/user, which answers a bad
+// cookie with 200 {success:true, user:null}; a bad cookie is accepted at the WebSocket upgrade.
 // STRICTER than live, on purpose, to catch client bugs: a wrong od/ld, `oi` over an existing key
-// without `od`, and a delta past the end of a text are rejected (live accepts a wrong od silently).
-// Unknown: the bodies of those two 200s (answered here with none of the expected keys), how the
-// trip list, deletes and other calls answer a bad or expired cookie (given the same 200 here), whether a
-// placeCount change is pushed to subscribers (here it is not), and the first default heading.
-// Still assumed: 401 on a WS upgrade with a bad cookie, rate limiting as a bare {code:4001}, and
-// new trips having empty budget and journal.
+// without `od`, and a delta past the end of a text are rejected (live accepts a wrong od silently);
+// a frame sent before `init` is ignored and reported (live answered an early `hs` in one run and
+// not in another, so it is undefined).
+// Unknown: the wording of any refusal (random here, so nothing can match on it), what a subscribe returns on a socket with a bad cookie or for an unknown trip (answered
+// here with an error), how a delete answers a refused session or unknown trip (given the same 200
+// here), whether a placeCount change is pushed to subscribers (here it is not), and the first
+// default heading.
+// Still assumed: rate limiting as a bare {code:4001}, and new trips having empty budget and journal.
 // tests/integration/protocol.test.ts checks these against the real service, except rate limiting
 // and simultaneous commits (rejected, lost or stored twice), which are not checked live.
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
@@ -101,13 +104,14 @@ export class FakeWanderlog {
     this.http = createServer((req, res) => void this.handleHttp(req, res));
     this.http.on("upgrade", (req, socket, head) => {
       const match = /^\/api\/tripPlans\/wsOverall\/([^?]+)\?clientSchemaVersion=2$/.exec(req.url!);
-      if (!this.isAuthorized(req) || !match) {
-        if (this.authValid) this.problems.push(`refused upgrade ${req.url}`);
-        socket.end(`HTTP/1.1 ${match ? "401 Unauthorized" : "404 Not Found"}\r\n\r\n`);
+      if (!match) {
+        this.problems.push(`refused upgrade ${req.url}`);
+        socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
         return;
       }
+      const authorized = this.isAuthorized(req);
       this.wss.handleUpgrade(req, socket, head, (ws) =>
-        this.accept(ws, decodeURIComponent(match[1]!)),
+        this.accept(ws, decodeURIComponent(match[1]!), authorized),
       );
     });
   }
@@ -265,7 +269,7 @@ export class FakeWanderlog {
 
   // ---- ShareDB ------------------------------------------------------------
 
-  private accept(ws: WebSocket, tripKey: string): void {
+  private accept(ws: WebSocket, tripKey: string, authorized: boolean): void {
     const session = `session-${++this.sessions}`;
     const state = { tripKey, subscribed: false };
     this.sockets.set(ws, state);
@@ -278,19 +282,25 @@ export class FakeWanderlog {
     const send = (frame: object) =>
       ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(frame));
     let queue = Promise.resolve();
+    let greeted = false;
 
     ws.on("error", () => {});
     ws.on("close", () => this.sockets.delete(ws));
     ws.on("message", (raw) => {
       const frame = JSON.parse(raw.toString()) as Frame;
+      if (!greeted) return void this.problems.push(`frame before init ${raw.toString()}`);
       queue = queue.then(async () => {
         if (frame.a === "hs") {
           send({ a: "hs", ...hello });
         } else if (frame.a === "s") {
           const trip = this.trips.get(frame.d!);
+          if (!authorized || !this.authValid) {
+            if (this.authValid) this.problems.push(`bad cookie subscribe ${frame.d}`);
+            return void send({ ...frame, error: { message: unknownWording() } });
+          }
           if (!trip) {
             this.problems.push(`subscribe to unknown trip ${frame.d}`);
-            return void send({ ...frame, error: { message: "Document not found" } });
+            return void send({ ...frame, error: { message: unknownWording() } });
           }
           state.subscribed = true;
           this.subscribeCount++;
@@ -299,7 +309,12 @@ export class FakeWanderlog {
         else this.problems.push(`unknown frame ${raw.toString()}`);
       });
     });
-    send({ a: "init", ...hello });
+    // `init` waits for a round trip, so that a client which sends on open is always caught
+    ws.once("pong", () => {
+      greeted = true;
+      send({ a: "init", ...hello });
+    });
+    ws.ping();
   }
 
   private async handleOp(
@@ -400,12 +415,14 @@ export class FakeWanderlog {
       res.end(JSON.stringify(body));
     };
 
+    const refused = (error: string) => respond(200, { success: false, error });
     if (!this.isAuthorized(req)) {
-      // GET /api/user with a made-up cookie was seen to get 200; other calls are assumed to. expireAuth() stands for a refusal that
-      // the client handles, which has not been seen live.
-      if (!this.authValid) return respond(401, { success: false });
-      this.problems.push(`bad cookie ${request.method} ${request.path}`);
-      return respond(200, {});
+      // expireAuth() is a login that lapses mid-test; any other bad cookie is a test's mistake
+      if (this.authValid) this.problems.push(`bad cookie ${request.method} ${request.path}`);
+      if (request.method === "GET" && request.path === "/api/user") {
+        return respond(200, { success: true, user: null });
+      }
+      return refused(unknownWording());
     }
     const fault = this.requestFaults.findIndex((f) => url.pathname.startsWith(f.path));
     if (fault >= 0) {
@@ -413,11 +430,13 @@ export class FakeWanderlog {
       return respond(status, { success: false });
     }
     const body = this.route(request);
-    const unknownTrip = /^\/api\/tripPlans\/[^/]+$/.test(url.pathname) && request.method === "GET";
+    const unknownTrip =
+      /^\/api\/tripPlans\/[^/]+$/.test(url.pathname) &&
+      (request.method === "GET" || request.method === "DELETE");
     if (body) respond(200, { success: true, ...body });
     else if (unknownTrip) {
       this.problems.push(`unknown trip ${request.method} ${request.path}`);
-      respond(200, {});
+      refused(unknownWording());
     } else {
       this.problems.push(`404 ${request.method} ${request.path}`);
       respond(404, { success: false });
@@ -563,6 +582,9 @@ type CreateTripBody = {
   title: string | null;
   privacy: string;
 };
+
+// The real error texts are unknown (logs mask them), so no client may match on the fake's
+const unknownWording = () => `made-up error ${randomUUID()}`;
 
 const countPlaces = (trip: TripPlan) =>
   trip.itinerary.sections.flatMap((s) => s.blocks).filter((b) => b.type === "place").length;

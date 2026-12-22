@@ -93,8 +93,6 @@ async function call(name: string, args: Record<string, unknown> = {}) {
   return (result.content as { text: string }[])[0]!.text;
 }
 
-const AUTH_EXPIRED = "[wanderdog] auth probe failed: Wanderlog session invalid or expired\n\n";
-
 describe("stdio entry point", () => {
   it("probes the session, then serves MCP over the transport", async () => {
     await start();
@@ -147,7 +145,9 @@ describe("stdio entry point", () => {
     fake.expireAuth();
     await start();
 
-    expect(stderr[0]!.startsWith(AUTH_EXPIRED)).toBe(true);
+    expect(stderr[0]).toMatch(
+      /^\[wanderdog\] auth probe failed: No user returned for current session — cookie may be invalid\n/,
+    );
     expect(stderr[0]).toMatch(
       /Next steps:\n• Ask the user .*\n\[wanderdog\] server will start but all tools will require valid credentials\n$/,
     );

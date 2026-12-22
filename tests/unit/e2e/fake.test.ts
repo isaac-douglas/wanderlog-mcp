@@ -101,11 +101,15 @@ describe("fake server's protocol", () => {
     return fake;
   }
 
-  it("answers a handshake sent without waiting for init, as live does", async () => {
+  // Live is inconsistent here, so a client must not rely on it
+  it("ignores and reports a handshake sent without waiting for init", async () => {
     const fake = await started();
     const client = await connect(fake, (send) => send({ a: "hs" }));
+    await client.received(1);
+    client.send({ a: "s", c: "TripPlans", d: KEY });
 
-    expect((await client.received(2)).map((frame) => frame.a)).toEqual(["init", "hs"]);
+    expect((await client.received(2)).map((frame) => frame.a)).toEqual(["init", "s"]);
+    expect(fake.problems).toEqual(['frame before init {"a":"hs"}']);
     await fake.close();
   });
 

@@ -1,6 +1,11 @@
 // Describes a response body for a public log: types only, and no key we don't already know,
 // since a map may be keyed by an email address, username or id.
 const KNOWN_KEYS = new Set([
+  // ShareDB frames
+  "a",
+  "c",
+  "d",
+  "v",
   "success",
   "error",
   "errors",
