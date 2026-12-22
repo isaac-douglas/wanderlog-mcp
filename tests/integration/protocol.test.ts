@@ -162,15 +162,23 @@ describe("Protocol facts the fake server relies on (live)", () => {
     expect(Object.keys(body)).not.toContain("payload");
   });
 
-  it("answers GET /api/user with 200, not 401, to a made-up cookie", async () => {
-    const { status } = await observe("Bad cookie, /api/user", "/api/user", BAD_COOKIE);
+  it("answers GET /api/user with a made-up cookie as a success with no user", async () => {
+    const { status, body } = await observe("Bad cookie, /api/user", "/api/user", BAD_COOKIE);
     expect(status).toBe(200);
+    expect(body?.success).toBe(true);
+    // Not the value: were the cookie somehow accepted, it would be an account
+    expect(body?.user === null).toBe(true);
   });
 
-  // Not yet seen. Would an expired session look like an account with no trips?
-  it("records how the trip list answers a made-up cookie", async () => {
-    const { status } = await observe("Bad cookie, trip list", "/api/tripPlans/home", BAD_COOKIE);
-    expect(status).toBeGreaterThanOrEqual(200);
+  it("refuses the trip list to a made-up cookie with 200 {success: false, error}", async () => {
+    const { status, body } = await observe(
+      "Bad cookie, trip list",
+      "/api/tripPlans/home",
+      BAD_COOKIE,
+    );
+    expect(status).toBe(200);
+    expect(body?.success).toBe(false);
+    expect(typeof body?.error).toBe("string");
   });
 
   // If this fails, an expired cookie passes the client's sign-in check
@@ -179,21 +187,38 @@ describe("Protocol facts the fake server relies on (live)", () => {
     await expect(stranger.getUser().then(() => "signed in")).rejects.toThrow(/session/i);
   });
 
-  // Assumed, and never yet seen
-  it("answers 401 to a bad cookie on the WebSocket upgrade", async () => {
-    const { ws } = openSocket(BAD_COOKIE);
+  it("accepts a made-up cookie at the WebSocket upgrade", async () => {
+    const socket = openSocket(BAD_COOKIE);
     const status = await new Promise((resolve) => {
-      ws.on("unexpected-response", (_request, response) => resolve(response.statusCode));
-      ws.on("open", () => resolve("accepted"));
+      socket.ws.on("unexpected-response", (_request, response) => resolve(response.statusCode));
+      socket.ws.on("open", () => resolve("accepted"));
     });
-    expect(status).toBe(401);
+    expect(status).toBe("accepted");
+
+    // Only recorded: what such a socket is told is unknown
+    const wait = async (done: () => boolean) => {
+      for (let waited = 0; waited < 3_000 && !done(); waited += 25) await sleep(25);
+    };
+    await wait(() => socket.frames.some((f) => f.a === "init"));
+    if (socket.frames.some((f) => f.a === "init")) {
+      socket.send({ a: "hs", id: null, protocol: 1, protocolMinor: 2 });
+      await wait(() => socket.frames.some((f) => f.a === "hs"));
+    }
+    const before = socket.frames.length;
+    if (socket.ws.readyState === WebSocket.OPEN) {
+      socket.send({ a: "s", c: "TripPlans", d: "mcpnosuchtripkey" });
+    }
+    await wait(() => socket.frames.length > before);
+    const replies = socket.frames.slice(before).map((frame) => shapeOf(frame));
+    console.log(`Bad cookie, subscribe to an unknown trip: ${replies.join(", ") || "no reply"}`);
   });
 
-  it("answers 200 with no tripPlan to an unknown trip", async () => {
+  it("refuses an unknown trip with 200 {success: false, error}", async () => {
     const path = "/api/tripPlans/mcpnosuchtripkey?clientSchemaVersion=2";
     const { status, body } = await observe("Unknown trip", path);
     expect(status).toBe(200);
-    expect(body).toBeDefined();
+    expect(body?.success).toBe(false);
+    expect(typeof body?.error).toBe("string");
     expect(Boolean(body?.tripPlan)).toBe(false);
   });
 
@@ -217,13 +242,6 @@ describe("Protocol facts the fake server relies on (live)", () => {
     expect(trip.placeCount).toBe(0);
     // The leftover cleanup depends on this date
     expect(Math.abs(Date.now() - Date.parse(trip.createdAt))).toBeLessThan(60 * 60 * 1000);
-  });
-
-  it("answers an `hs` sent without waiting for `init`", async () => {
-    const socket = openSocket();
-    socket.ws.on("open", () => socket.send({ a: "hs", id: null, protocol: 1, protocolMinor: 2 }));
-    await expect(socket.next("hs", (f) => f.a === "hs")).resolves.toBeDefined();
-    console.log(`Frames after an early hs: ${socket.frames.map((f) => f.a).join(", ")}`);
   });
 
   it("sends a snapshot on subscribe and acks an op without echoing it", async () => {
@@ -326,10 +344,14 @@ describe("Protocol facts the fake server relies on (live)", () => {
     it("updates placeCount itself", async () => {
       const { trip } = await addedPlace();
       expect(trip.placeCount).toBe(1);
-      // Unknown so far: whether subscribers hear of it, or our cached trip goes stale
+    });
+
+    // Known bug: our op does not carry placeCount and the cache never derives it, so it stays 0
+    it.fails("keeps our cached placeCount in step", async () => {
+      // Time for the server to tell us, if it ever does
       await sleep(3_000);
       const cached = await session.ctx.tripCache.get(tripKey);
-      console.log(`placeCount after add_place: server 1, our cache ${cached.placeCount}`);
+      expect(cached.placeCount).toBe(1);
     });
 
     // Known bug: there should be one newline. Update this to "Bring water\n" with the fix

@@ -131,16 +131,16 @@ describe("RestClient.listTrips", () => {
     expect(trips.map((t) => t.key)).toEqual(["own", "shared", "friend"]);
   });
 
-  // BUG: rest.ts never checks `success`. Live answered GET /api/user with a made-up cookie with
-  // 200, not 401; the trip list, deletes and expired cookies are unknown
+  // BUG: rest.ts never checks `success`, and live refuses an expired session with 200
+  // {success: false, error}, so it reads as an account with no trips
   it.fails("does not report a refused request as an account with no trips", async () => {
-    respondWith({ success: false });
+    respondWith({ success: false, error: "Not authorized" });
     await expect(client.listTrips()).rejects.toBeInstanceOf(WanderlogError);
   });
 
-  // BUG: same, so delete_trip would report a trip deleted when it was not
+  // BUG: same, so delete_trip reports a trip deleted when it was not
   it.fails("does not report a refused delete as done", async () => {
-    respondWith({ success: false });
+    respondWith({ success: false, error: "Not authorized" });
     await expect(client.deleteTrip("k")).rejects.toBeInstanceOf(WanderlogError);
   });
 
