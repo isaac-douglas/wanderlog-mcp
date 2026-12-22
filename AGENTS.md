@@ -6,6 +6,11 @@ Setup, commands, commits, releases and upstream sync are in [CONTRIBUTING.md](CO
 
 **Update this file in the same change that makes it wrong.**
 
+Work spans many sessions, so nothing worth keeping may live only in a conversation. Read these before starting, and update them in the same change:
+
+- [docs/findings.md](docs/findings.md): known bugs, gaps, observed Wanderlog behaviour and the order of work. Before fixing anything.
+- [docs/experiments.md](docs/experiments.md): speed-ups tried, with results, including failures. Before trying one.
+
 ## Workflow
 
 - Changes land on the fork's `main` without human PR review. Sonnet agents implement; an Opus agent reviews every change before it merges.

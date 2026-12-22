@@ -1,0 +1,111 @@
+# Findings
+
+Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug or closing a gap; add what you learn in the same change, and delete an entry once its fix has landed. Later sections correct earlier ones. `#n` numbers refer to the maintainer's private gaps log, not GitHub issues. Line numbers date from 2026-12-22 and drift.
+
+## Order of work
+
+1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks over all of `src` and `tests`, no blanket disables.
+2. `src/tools` to 100% coverage, lowering the mutation baseline.
+3. Fixes, in this order: cookie leak; `{ops}` rich text ignored; `success: false` and expired logins; duplicate and conflicting ops; write verification; the rest.
+4. Remaining gaps (#2-#5, #8, #9, #11-#15).
+5. MCP: annotations on every tool, failed auth probe not cached, exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
+
+## Live diagnosis, 2026-12-22, baseline 2e7fb99
+
+Observed on a throwaway trip; causes are inferred. Paths are under src/.
+
+Fixed on baseline: #6 (add/edit flight; shows "? (KBV)"), #7, #16, #19, #20. Not reproduced: #10 (10/10 cold reads, 1.0-1.9 s; one cold annotate took 10 s), #18.
+
+Still open:
+
+- #2 exact renamed heading works; hyphen for en dash "not found"; default/"Places to visit" adds silently go to the other, untitled list (tools/shared.ts:176,306)
+- #3 notes and checklists can't move: "No itinerary block matching" (resolvers/place-ref.ts:202)
+- #4 no position parameter on add_note/add_place
+- #5 edit across link/bold refused; edit inside a run strips its formatting/link (tools/edit-note.ts:230,248)
+- #8 no custom places
+- #9 lists OK; no way to write a section's own note
+- #11 concise cuts notes and shows 5 checklist items (formatters/trip-summary.ts:199,223,250); detailed is complete
+- #12 tick/edit OK; no add/remove item
+- #13 previews cut at 57 chars; no-op edit says "Updated" (tools/edit-note.ts:79,268)
+- #14 phantom duplicates after concurrent writes (transport/sharedb.ts:305-319); add_place notes stored "n\n\n" (tools/add-place.ts:217)
+- #15 URLs ending in ")" lose it (rich-text.ts:21,23)
+
+Serious:
+
+1. After near-simultaneous writes from two processes, one client saw a note twice, then 7 add_notes failed "Referenced element is out of bounds" and it never recovered. Suspects: no version dedupe of remote ops; ws_op_rejected doesn't invalidate the cache (tools/shared.ts:91).
+2. The live service itself can lose acked writes, or store a rejected one, on simultaneous commits. Verify after conflicts.
+
+Minor: renaming "Places to visit" fails as a "system section" (update-section.ts:67); "Notes" counts as a custom list when reordering.
+Not tested: website UI edits, rate limiting, socket drop mid-write.
+
+## Decided 2026-12-22: guard against Wanderlog's own flakiness (build in the fix phase)
+
+- After each write, check it against a fresh read from Wanderlog, not our cache.
+- After a conflict or rejection, drop the cache and refetch BEFORE deciding to retry: a rejected op may have been applied.
+- Retry only if the edit is confirmed missing; match inserts by block id so a retry can't duplicate. Bounded attempts.
+- If it can't be confirmed, say so plainly in the tool result; never report success.
+- Never auto-revert or "repair" content we didn't write (could be another editor's change).
+- Measure added latency before deciding whether to check every write or only after signs of concurrency.
+- Test with the fake server's opt-in lost-ack / applied-but-rejected / stored-twice controls, then live.
+
+## Bugs exposed by the offline e2e tests (marked `it.fails`)
+
+1. transport/sharedb.ts:305-320 redelivered remote op applied twice; later appends rejected (matches live bug 1)
+2. same + tools/shared.ts:76 racing writes leave cache wrong (own op applied unrebased)
+3. tools/shared.ts:91 conflict that did apply isn't invalidated; stale read
+4. tools/add-place.ts:199-241 failure between ops leaves a half-written place
+5. tools/add-place.ts:206 extra newline in note
+6. tools/annotate-place.ts:177 note ending in a list saved but reported failed
+7. tools/edit-note.ts:82 edit after an embed corrupts text
+8. add-expense.ts:140, add-journal.ts:168, edit-journal.ts:90,175 fail if budget/journal absent (may not occur live)
+9. add-hotel.ts:51 accepts 2026-02-30
+10. add-expense.ts:99, annotate-place.ts:100 ambiguous reply lacks isError
+11. transport/rest.ts:62 unknown trip gives no recovery hint
+    Check live: 401/404 behaviour, rate-limit frame, future-version rejection, whether new trips have budget/journal, placeCount.
+
+## Where the code breaks its own invariants (found while writing AGENTS.md)
+
+- FIX FIRST: cookie can leak. transport/rest.ts:51-54 echoes fetch errors; a newline inside the cookie puts its value in the message (reproduced with a dummy).
+- tools/shared.ts:69,87 skips cache invalidation for "confirmed" rejections (same as e2e bug 3).
+- index.ts:15 exits on a missing/malformed cookie instead of staying up with a clear error.
+- ot/apply.ts:28 errors expose internal ShareDB paths.
+- rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
+- Cosmetic: "1 items", "1 days".
+- Raw IDs/paths reach the LLM: `block #<id>` (annotate-place.ts:91,110; add-expense.ts:88), ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
+- RestClient never checks `success`: a 200 with success:false passes for delete and currency calls.
+- Bare `{code}` frames fail all pending ops without checking seq (invariant 10).
+- probe.mjs sends WANDERLOG_COOKIE unnormalized (no connect.sid= prefix for the .env.example form).
+
+## Bugs found while covering core logic (marked `it.fails`)
+
+- ot/apply.ts:77 rich-text {ops} payload silently ignored (live wire form unconfirmed)
+- resolvers/day.ts:85 "Jan 1" on a Dec-Jan trip -> out of range
+- resolvers/flight-ref.ts:83 undated flights sort first; :109 "0042" misses stored "0042"
+- resolvers/place-ref.ts:256 "cafe on 2026-05-03" -> none; :112 "Stratford on Avon" -> none; :56 "Second Cup" -> none; :144 "last hotel" -> returns the first
+- formatters/trip-summary.ts:196 "out null"; :145 blank-notes day shows bare header
+- rich-text.ts:158 struck "~" becomes literal; :130 bold + bold-italic loses formatting; :138 italic "*" before "a" reads "***a"
+- PRIORITISE the rich-text {ops} payload bug: the reference transform emits that shape, and rebase() in tests/support/json0-document.ts unwraps it, hiding it from e2e. Confirm live (two clients editing the same note text at once) whether Wanderlog sends it; if so, fix apply.ts and stop unwrapping in the fake.
+- rich-text: `***a** b*` should be italic containing bold "a". Debatable: flight-ref "0042" (our tools store integers). Truncation may split an emoji.
+
+## Bugs found while covering entry points (marked `it.fails`)
+
+- server.ts:156 a failed auth retry is cached for the life of the process (matters on desktop: one network blip at startup means restarting)
+- http.ts:169 port in use logs "listening" instead of failing; http.ts:151 dropped GET stream never closes its server/transport; rest.ts:54 cookie leak also reachable via ?token= with a newline (HTTP mode only)
+- stored note containing `retain` renders {insert: undefined}
+
+## First live run on GitHub, 2026-12-22 (run 51191414822): 62 passed, 6 failed. Cookie and account guard work.
+
+- CONFIRMED LIVE: a transformed rich-text op reaches the other client as {ops:[...]}, which src/ot/apply.ts silently ignores. TOP-PRIORITY FIX: concurrent edits to one note leave our copy stale.
+- Live differs from the fake: bad cookie -> 200 (not 401); unknown trip -> 200 (not 404); new trip has TWO default lists (second heading ""); `hs` before `init` is answered; placeCount changes after add_place (server-side).
+- move_place failed live: "Place 'Time Out Market Lisboa' not found" (test data or a real resolver bug: investigate).
+- transport/rest.ts:96 listTrips and :374 deleteTrip ignore success:false (pinned). Suspected: the second default list is treated as a deletable custom list. Next live run must confirm: bad-cookie/unknown-trip body shapes, whether getUser rejects, WebSocket 401, market name, stale placeCount in our cache.
+- Login expiring after startup is never rechecked. If live refusals are 200s, list_trips would say "No trips found", get_trip "not found", and deletes would falsely report success. Fix with the success:false bugs: check `success` in one place in RestClient, and treat a refused session as an auth error everywhere.
+
+## Second live run, 2026-12-22 (run 51193804494): 69 passed, 2 failed.
+
+- CONFIRMED: a refused session or unknown trip is HTTP 200 {success:false, error}. GET /api/user with a bad cookie is 200 {success:true, user:null}. So a login that expires after startup reads as "No trips found", and failed deletes read as success. HIGH PRIORITY: check `success` centrally in RestClient.
+- CONFIRMED: placeCount goes stale in our cache after add_place (server 1, cache 0).
+- The WebSocket ACCEPTS a made-up cookie at upgrade (no 401). What a subscribe then returns is unknown.
+- `hs` sent before `init`: answered in run 1, no answer in 10 s in run 2. Racy: treat as undefined, don't assert.
+- move_place failure was test data ("Time Out Market"). New trip sections: Notes (textOnly), "Places to visit", "" (second default list), then days.
+- Notes for the fixes: the wording of Wanderlog's refusal messages is unknown (masked in logs), so never match on it; recheck /api/user to tell an expired login from an unknown trip. A refused DELETE is assumed, not observed. Fixing placeCount means updating four e2e replies in tools.test.ts and editing.test.ts.
