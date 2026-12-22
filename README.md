@@ -1,10 +1,9 @@
 # wanderlog-mcp
 
-[![npm](https://img.shields.io/npm/v/wanderlog-mcp)](https://www.npmjs.com/package/wanderlog-mcp)
-[![npm downloads](https://img.shields.io/npm/dm/wanderlog-mcp)](https://www.npmjs.com/package/wanderlog-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org/)
-[![Coverage Status](https://coveralls.io/repos/github/shaikhspeare/wanderlog-mcp/badge.svg?branch=main)](https://coveralls.io/github/shaikhspeare/wanderlog-mcp?branch=main)
+
+> This is a fork of [shaikhspeare/wanderlog-mcp](https://github.com/shaikhspeare/wanderlog-mcp). It is not published to npm: `npx wanderlog-mcp` in the instructions below installs the upstream package. To run the fork, use `npx https://github.com/isaac-douglas/wanderlog-mcp/releases/latest/download/wanderlog-mcp.tgz` (available once the fork has its first release).
 
 An MCP server that lets Claude (or any MCP-compatible agent) view and build [Wanderlog](https://wanderlog.com) trip itineraries through conversation.
 
@@ -328,13 +327,14 @@ The server injects instructions into the MCP `initialize` response that tell the
 
 ## Contributing
 
-Pull requests are welcome. Before submitting:
+Before submitting:
 
 ```bash
-npm run build && npm run test
+npm run verify   # format, lint, types, unused code, build, unit tests with coverage
+npm run smoke    # packs the tarball and checks the installed server answers MCP
 ```
 
-For changes to transport or tool code, also run:
+For changes to transport or tool code, also run (needs a live account in `.env`):
 
 ```bash
 npm run test:integration
