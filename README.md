@@ -334,6 +334,15 @@ npm run verify   # format, lint, types, unused code, build, unit tests with cove
 npm run smoke    # packs the tarball and checks the installed server answers MCP
 ```
 
+To check that the tests would notice the code breaking:
+
+```bash
+npm run test:mutation -- --since main   # or name source files; no arguments runs all of src
+```
+
+It fails when a file gains undetected mutants over `mutation-baseline.json`. After killing some,
+add `--update-baseline` to lock the gain in. Never raise a number to make a change pass.
+
 For changes to transport or tool code, also run (needs a live account in `.env`):
 
 ```bash
