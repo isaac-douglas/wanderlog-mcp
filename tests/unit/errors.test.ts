@@ -145,3 +145,101 @@ describe("loginFailureStatus", () => {
     ).toBe(403);
   });
 });
+
+/** Everything a caller or agent can observe about each error. These are prompts: pin them. */
+describe("error types", () => {
+  const cases: [string, WanderlogError, object][] = [
+    [
+      "a bare error",
+      new WanderlogError("boom", "c"),
+      { name: "WanderlogError", code: "c", toUserMessage: "boom" },
+    ],
+    [
+      "empty follow-ups",
+      new WanderlogError("boom", "c", { followUps: [] }),
+      { name: "WanderlogError", code: "c", toUserMessage: "boom" },
+    ],
+    [
+      "hint and follow-ups",
+      new WanderlogError("boom", "c", { hint: "h", followUps: ["a", "b"] }),
+      { name: "WanderlogError", code: "c", toUserMessage: "boom\n\nh\n\nNext steps:\n• a\n• b" },
+    ],
+    [
+      "auth",
+      new WanderlogAuthError(),
+      {
+        name: "WanderlogAuthError",
+        code: "auth_expired",
+        toUserMessage:
+          "Wanderlog session invalid or expired\n\n" +
+          "Capture a fresh connect.sid cookie from wanderlog.com DevTools (Application → Cookies) and update WANDERLOG_COOKIE in your MCP config.\n\n" +
+          "Next steps:\n• Ask the user to refresh WANDERLOG_COOKIE in the MCP config, then restart the server.",
+      },
+    ],
+    [
+      "a missing trip",
+      new WanderlogNotFoundError("Trip", "k"),
+      {
+        name: "WanderlogNotFoundError",
+        code: "not_found",
+        toUserMessage:
+          "Trip 'k' not found\n\nUse wanderlog_list_trips to see available trips.\n\n" +
+          "Next steps:\n• Call wanderlog_list_trips to find the correct trip_key, then retry this tool with that key.",
+      },
+    ],
+    [
+      "a missing place",
+      new WanderlogNotFoundError("Place", "p"),
+      {
+        name: "WanderlogNotFoundError",
+        code: "not_found",
+        toUserMessage:
+          "Place 'p' not found\n\nTry a more specific name or use wanderlog_search_places to find the exact place.\n\n" +
+          "Next steps:\n• Call wanderlog_search_places with a broader query to see candidates.\n" +
+          "• Retry this tool with a more specific place name (include the city or neighborhood).",
+      },
+    ],
+    [
+      "a missing guide",
+      new WanderlogNotFoundError("Guide", "g"),
+      {
+        name: "WanderlogNotFoundError",
+        code: "not_found",
+        toUserMessage:
+          "Guide 'g' not found\n\nUse wanderlog_search_guides to find a valid guide_key for a destination.\n\n" +
+          "Next steps:\n• Call wanderlog_search_guides with a destination to discover available guides.",
+      },
+    ],
+    [
+      "another missing resource without an identifier",
+      new WanderlogNotFoundError("Geo"),
+      { name: "WanderlogNotFoundError", code: "not_found", toUserMessage: "Geo not found" },
+    ],
+    [
+      "validation",
+      new WanderlogValidationError("bad", "h"),
+      { name: "WanderlogValidationError", code: "validation", toUserMessage: "bad\n\nh" },
+    ],
+    [
+      "network",
+      new WanderlogNetworkError("down"),
+      {
+        name: "WanderlogNetworkError",
+        code: "network",
+        toUserMessage:
+          "down\n\nCheck your internet connection and that wanderlog.com is reachable.\n\n" +
+          "Next steps:\n• Retry the same tool call in a moment.",
+      },
+    ],
+  ];
+
+  it.each(cases)("renders %s", (_case, error, expected) => {
+    expect({ name: error.name, code: error.code, toUserMessage: error.toUserMessage() }).toEqual(
+      expected,
+    );
+  });
+
+  it("is not a login outage for a value that isn't a Wanderlog error", () => {
+    expect(loginFailureStatus({ code: "upstream_error" })).toBe(403);
+  });
+});
