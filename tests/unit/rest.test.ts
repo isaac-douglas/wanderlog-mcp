@@ -446,3 +446,68 @@ describe("RestClient.deleteTrip", () => {
     expect(lastRequest()).toMatchObject({ method: "DELETE", path: "/api/tripPlans/a%2Fb" });
   });
 });
+
+describe("RestClient failure details", () => {
+  it.each([
+    ["a missing resource", () => respondWith({}, 404), "Resource '/api/tripPlans/home' not found"],
+    [
+      "an unreadable body",
+      () => fetchSpy.mockResolvedValueOnce(new Response("<html>")),
+      /^Failed to parse JSON from \/api\/tripPlans\/home: .*JSON/,
+    ],
+  ])("says where %s was", async (_case, arrange, message) => {
+    arrange();
+    await expect(client.listTrips()).rejects.toThrow(message);
+  });
+
+  it("explains a session without a user", async () => {
+    respondWith({ success: true });
+    await expect(client.getUser()).rejects.toThrow(
+      "No user returned for current session — cookie may be invalid",
+    );
+  });
+
+  it("explains a trip that was not created", async () => {
+    respondWith({ success: true });
+    await expect(
+      client.createTrip({ geoIds: [9], startDate: "2027-01-06", endDate: "2027-01-08" }),
+    ).rejects.toThrow("Trip creation returned no data");
+  });
+
+  it("reads guides with a GET and treats a missing payload as not found", async () => {
+    respondWith({ success: true });
+    await expect(client.getGuidesForGeo(9)).rejects.toThrow("Guides '9' not found");
+    expect(lastRequest().method).toBe("GET");
+  });
+
+  it("skips a null autocomplete entry", async () => {
+    respondWith({ success: true, data: [null, { place_id: "ok" }] });
+    await expect(
+      client.searchPlacesAutocomplete({
+        input: "x",
+        sessionToken: "s",
+        location: { latitude: 0, longitude: 0 },
+        radius: 1,
+      }),
+    ).resolves.toEqual([{ place_id: "ok" }]);
+  });
+
+  it("defaults the nested filters when only some are given", async () => {
+    respondWith({ success: true });
+    await client.searchLodgings({
+      geoId: 9,
+      bounds: [1, 2, 3, 4],
+      startDate: "2027-01-06",
+      endDate: "2027-01-08",
+      adultCount: 2,
+      roomCount: 1,
+      childrenAges: [],
+      sortBy: "ratings",
+      filters: {},
+    });
+    expect(lastRequest().body.filters).toMatchObject({
+      propertyTypes: { lodgingTypes: null, accommodationTypes: null },
+      vacationRentalFilters: { amenities: [] },
+    });
+  });
+});
