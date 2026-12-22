@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { VERSION } from "../../src/version.js";
 
 /**
@@ -27,5 +27,33 @@ describe("VERSION", () => {
     // passed to the McpServer constructor, which then silently goes stale.
     const source = readFileSync(new URL("../../src/server.ts", import.meta.url), "utf8");
     expect(source).not.toMatch(/name:\s*"wanderlog-mcp",\s*version:\s*"/);
+  });
+});
+
+describe("VERSION from an unreadable package.json", () => {
+  afterEach(() => {
+    vi.doUnmock("node:fs");
+    vi.resetModules();
+  });
+
+  const load = (contents: object) => {
+    vi.resetModules();
+    vi.doMock("node:fs", () => ({ readFileSync: () => JSON.stringify(contents) }));
+    return import("../../src/version.js");
+  };
+
+  it.each([
+    ["no version", {}],
+    ["an empty version", { version: "" }],
+    ["a numeric version", { version: 3 }],
+    ["a version list", { version: ["1.0.0"] }],
+  ])("refuses to start with %s", async (_case, contents) => {
+    await expect(load(contents)).rejects.toThrow(
+      "Could not read a version string from package.json",
+    );
+  });
+
+  it("takes whatever non-empty string is there", async () => {
+    await expect(load({ version: "9" })).resolves.toMatchObject({ VERSION: "9" });
   });
 });
