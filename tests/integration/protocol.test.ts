@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { findPlacesToVisitSection } from "../../src/tools/shared.ts";
 import { addPlace } from "../../src/tools/add-place.ts";
+import { RestClient } from "../../src/transport/rest.ts";
 import { isPlaceBlock, type NoteBlock, type TripPlan } from "../../src/types.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
 
@@ -100,6 +101,33 @@ async function subscribe() {
   };
 }
 
+/** Keys and types, for a body we have not seen. Booleans are shown, as they hold no data. */
+function shapeOf(value: unknown, depth = 3): string {
+  if (value === null || typeof value === "boolean") return String(value);
+  if (typeof value !== "object") return typeof value;
+  if (depth === 0) return Array.isArray(value) ? "array" : "object";
+  if (Array.isArray(value)) {
+    return value.length === 0 ? "[]" : `[${shapeOf(value[0], depth - 1)}, ...]`;
+  }
+  const fields = Object.entries(value).map(([key, v]) => `${key}: ${shapeOf(v, depth - 1)}`);
+  return `{${fields.join(", ")}}`;
+}
+
+/** Fetches, prints the status and shape of the answer, and returns both. */
+async function observe(what: string, path: string, cookie?: string) {
+  const response = await request(path, cookie);
+  const text = await response.text();
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = undefined;
+  }
+  const shape = body === undefined ? "not JSON" : shapeOf(body);
+  console.log(`${what}: HTTP ${response.status} ${shape}`);
+  return { status: response.status, body: body as Record<string, unknown> | undefined };
+}
+
 const defaultList = (trip: TripPlan) => findPlacesToVisitSection(trip)!.index;
 
 const noteBlock = (id: number, value: string): NoteBlock => ({
@@ -145,9 +173,20 @@ describe("Protocol facts the fake server relies on (live)", () => {
     expect(Object.keys(body)).not.toContain("payload");
   });
 
-  it("answers 401 to a bad cookie, over REST and on the WebSocket upgrade", async () => {
-    expect((await request("/api/user", BAD_COOKIE)).status).toBe(401);
+  it("answers 200, not 401, to a bad cookie", async () => {
+    const user = await observe("Bad cookie, /api/user", "/api/user", BAD_COOKIE);
+    await observe("Bad cookie, trip list", "/api/tripPlans/home", BAD_COOKIE);
+    expect(user.status).toBe(200);
+  });
 
+  // If this fails, an expired cookie passes the client's sign-in check
+  it("does not count a bad cookie as signed in", async () => {
+    const stranger = new RestClient({ ...session.ctx.config, cookieHeader: BAD_COOKIE });
+    await expect(stranger.getUser().then(() => "signed in")).rejects.toThrow(/session/i);
+  });
+
+  // Assumed, and never yet seen
+  it("answers 401 to a bad cookie on the WebSocket upgrade", async () => {
     const { ws } = openSocket(BAD_COOKIE);
     const status = await new Promise((resolve) => {
       ws.on("unexpected-response", (_request, response) => resolve(response.statusCode));
@@ -156,20 +195,27 @@ describe("Protocol facts the fake server relies on (live)", () => {
     expect(status).toBe(401);
   });
 
-  it("answers 404 to an unknown trip", async () => {
-    const response = await request("/api/tripPlans/mcpnosuchtripkey?clientSchemaVersion=2");
-    expect(response.status).toBe(404);
+  it("answers 200 with no tripPlan to an unknown trip", async () => {
+    const path = "/api/tripPlans/mcpnosuchtripkey?clientSchemaVersion=2";
+    const { status, body } = await observe("Unknown trip", path);
+    expect(status).toBe(200);
+    expect(body).toBeDefined();
+    expect(Boolean(body?.tripPlan)).toBe(false);
   });
 
-  it("creates a trip with one default list, a section per day, an empty budget and journal", async () => {
+  it("creates a trip with two default lists, a section per day, an empty budget and journal", async () => {
     const trip = await session.ctx.rest.getTrip(tripKey);
+    // Headings of a new trip are Wanderlog's own, so safe to log
+    const layout = trip.itinerary.sections.map((s) => `${s.type}/${s.mode}/"${s.heading}"`);
+    console.log(`New trip sections: ${layout.join(", ")}`);
     const defaultLists = trip.itinerary.sections.filter(
       (s) =>
         s.type === "normal" &&
         s.mode === "placeList" &&
         (s.heading === "" || s.heading === "Places to visit"),
     );
-    expect(defaultLists).toHaveLength(1);
+    expect(defaultLists).toHaveLength(2);
+    expect(defaultLists[1]!.heading).toBe("");
     const days = trip.itinerary.sections.filter((s) => s.mode === "dayPlan").map((s) => s.date);
     expect(days).toEqual(["2099-08-01", "2099-08-02"]);
     expect(trip.itinerary.budget?.expenses).toEqual([]);
@@ -179,16 +225,11 @@ describe("Protocol facts the fake server relies on (live)", () => {
     expect(Math.abs(Date.now() - Date.parse(trip.createdAt))).toBeLessThan(60 * 60 * 1000);
   });
 
-  it("drops an `hs` sent before `init`", async () => {
+  it("answers an `hs` sent without waiting for `init`", async () => {
     const socket = openSocket();
-    const hs = { a: "hs", id: null, protocol: 1, protocolMinor: 2 };
-    socket.ws.on("open", () => socket.send(hs));
-    await socket.next("init", (f) => f.a === "init");
-    await sleep(3_000);
-    expect(socket.frames.filter((f) => f.a === "hs")).toEqual([]);
-
-    socket.send(hs);
+    socket.ws.on("open", () => socket.send({ a: "hs", id: null, protocol: 1, protocolMinor: 2 }));
     await expect(socket.next("hs", (f) => f.a === "hs")).resolves.toBeDefined();
+    console.log(`Frames after an early hs: ${socket.frames.map((f) => f.a).join(", ")}`);
   });
 
   it("sends a snapshot on subscribe and acks an op without echoing it", async () => {
@@ -252,8 +293,8 @@ describe("Protocol facts the fake server relies on (live)", () => {
     expect((note as NoteBlock).text).toEqual({ ops: [{ insert: "x\n" }] });
   });
 
-  // The client only applies the bare-array form (src/ot/apply.ts), so which one arrives matters
-  it("reports the shape of a transformed rich-text op sent to the other client", async () => {
+  // The client ignores this form (src/ot/apply.ts:77)
+  it("sends a transformed rich-text op to the other client as {ops}", async () => {
     const setup = await subscribe();
     await setup.submit(setup.version, insertNote(setup.trip, 501));
     const first = await subscribe();
@@ -268,13 +309,7 @@ describe("Protocol facts the fake server relies on (live)", () => {
     const received = await first.next("broadcast", (f) => f.a === "op" && f.src === second.id);
 
     const { o } = received.op![0] as { o: unknown };
-    const shape = Array.isArray(o)
-      ? "bare delta array"
-      : Array.isArray((o as { ops?: unknown } | undefined)?.ops)
-        ? "{ops: [...]}"
-        : "something else";
-    console.log(`Transformed rich-text op reaches the other client as: ${shape}`);
-    expect(["bare delta array", "{ops: [...]}"]).toContain(shape);
+    expect(Array.isArray((o as { ops?: unknown } | undefined)?.ops)).toBe(true);
   });
 
   describe("after add_place", () => {
@@ -294,8 +329,13 @@ describe("Protocol facts the fake server relies on (live)", () => {
       return { trip, block };
     };
 
-    it("leaves placeCount alone", async () => {
-      expect((await addedPlace()).trip.placeCount).toBe(0);
+    it("updates placeCount itself", async () => {
+      const { trip } = await addedPlace();
+      expect(trip.placeCount).toBe(1);
+      // Unknown so far: whether subscribers hear of it, or our cached trip goes stale
+      await sleep(3_000);
+      const cached = await session.ctx.tripCache.get(tripKey);
+      console.log(`placeCount after add_place: server 1, our cache ${cached.placeCount}`);
     });
 
     // Known bug: there should be one newline. Update this to "Bring water\n" with the fix

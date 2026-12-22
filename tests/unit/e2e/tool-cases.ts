@@ -98,9 +98,9 @@ const block = (trip: TripPlan, section: number, index: number) =>
 
 const missingTrip = {
   args: { trip_key: "nope" },
-  // The wording is a known bug (see editing.test.ts), so only the essentials are pinned.
+  // Only the essentials; editing.test.ts pins the recovery hint
   reply: /not found/,
-  problem: /^404 GET \/api\/tripPlans\/nope$/,
+  problem: /^unknown trip GET \/api\/tripPlans\/nope$/,
 };
 
 const stay = { check_in: "2026-05-03", check_out: "2026-05-05" };
@@ -182,7 +182,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     reply: "Three days in Lisbon — Mon May 4\n(no plans for this day yet)",
     fails: {
       args: { guide_key: "gone" },
-      problem: /^404 GET \/api\/tripPlans\/gone$/,
+      problem: /^unknown trip GET \/api\/tripPlans\/gone$/,
       reply:
         "Guide 'gone' not found\n\nUse wanderlog_search_guides to find a valid guide_key for a destination.\n\nNext steps:\n• Call wanderlog_search_guides with a destination to discover available guides.",
     },
@@ -284,7 +284,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { trip_key, confirm_title: "Lisbon Getaway" },
     reply: 'Deleted trip "Lisbon Getaway" (key lisbontripkey). This cannot be undone.',
     check: async (w) => {
-      w.expectProblem(/^404 GET \/api\/tripPlans\/lisbontripkey$/);
+      w.expectProblem(/^unknown trip GET \/api\/tripPlans\/lisbontripkey$/);
       expect(w.fake.deletedTrips).toEqual([KEY]);
       expect(w.ctx.pool.has(KEY)).toBe(false);
       expect((await w.call("wanderlog_get_trip", { trip_key })).isError).toBe(true);

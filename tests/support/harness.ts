@@ -50,6 +50,9 @@ afterAll(() => {
 
 const SECRET = "fake-session-secret";
 
+const places = (trip: TripPlan) =>
+  trip.itinerary.sections.flatMap((s) => s.blocks).filter((b) => b.type === "place").length;
+
 /** Ids that appear twice among sections, blocks, checklist items, expenses or journal stops. */
 function duplicateIds(trip: TripPlan): string[] {
   const { sections, budget, journal } = trip.itinerary;
@@ -155,12 +158,16 @@ export async function startWorld(
     },
     async expectInSync(tripKey) {
       expect(ctx.pool.has(tripKey), "the cached snapshot was thrown away").toBe(true);
+      // The server moves placeCount by itself; whether live tells subscribers is unknown
       const trip = fake.trip(tripKey);
-      expect(await ctx.tripCache.get(tripKey)).toEqual(trip);
+      const cached = await ctx.tripCache.get(tripKey);
+      expect({ ...cached, placeCount: trip.placeCount }).toEqual(trip);
     },
     expectTrip(before, change) {
       const expected = structuredClone(before);
       change?.(expected);
+      // As the server does, so each test need only describe the blocks
+      expected.placeCount += places(expected) - places(before);
       expect(fake.trip(before.key)).toEqual(expected);
       expect(duplicateIds(fake.trip(before.key)), "ids must be unique").toEqual([]);
     },

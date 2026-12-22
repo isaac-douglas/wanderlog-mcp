@@ -684,11 +684,9 @@ describe("account-wide behaviour", () => {
     });
   });
 
-  // BUG: rest.ts turns any 404 into "Resource '/api/...' not found", so the model never gets
-  // the errors.ts trip hint telling it to call wanderlog_list_trips.
-  it.fails("tells the model how to recover from an unknown trip key", async () => {
+  it("tells the model how to recover from an unknown trip key", async () => {
     const w = await world();
-    w.expectProblem(/^404 GET \/api\/tripPlans\/nope$/);
+    w.expectProblem(/^unknown trip GET \/api\/tripPlans\/nope$/);
 
     const result = await w.call("wanderlog_get_trip", { trip_key: "nope" });
 
@@ -738,6 +736,7 @@ describe("account-wide behaviour", () => {
       expect(result.isError, result.text).toBe(false);
     }
 
+    // The server counts 2 places. The cache is stale if, as here, no change is pushed to it
     expect(await w.call("wanderlog_get_trip", fresh)).toEqual({
       isError: false,
       text: "Summer · 2026-07-01 → 2026-07-02 · 2 days · 0 places\n\n🏨 Hotels and lodging\n  • Hotel Avenida (check-in 2026-07-01, out 2026-07-02)\n\n📅 Wed Jul 1\n  (no plans)\n\n📅 Thu Jul 2\n  • Time Out Market ★4.5",

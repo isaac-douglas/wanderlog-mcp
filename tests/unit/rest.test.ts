@@ -131,6 +131,18 @@ describe("RestClient.listTrips", () => {
     expect(trips.map((t) => t.key)).toEqual(["own", "shared", "friend"]);
   });
 
+  // BUG: rest.ts never checks `success`. Live answers a bad cookie with 200, not 401
+  it.fails("does not report a refused request as an account with no trips", async () => {
+    respondWith({ success: false });
+    await expect(client.listTrips()).rejects.toBeInstanceOf(WanderlogError);
+  });
+
+  // BUG: same, so delete_trip would report a trip deleted when it was not
+  it.fails("does not report a refused delete as done", async () => {
+    respondWith({ success: false });
+    await expect(client.deleteTrip("k")).rejects.toBeInstanceOf(WanderlogError);
+  });
+
   it("returns an empty list when the account has no trips", async () => {
     respondWith({ success: true });
     await expect(client.listTrips()).resolves.toEqual([]);

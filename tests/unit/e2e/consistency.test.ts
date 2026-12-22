@@ -89,6 +89,19 @@ describe("reads see other people's edits", () => {
     await w.expectInSync(KEY);
   });
 
+  // BUG: apply.ts:77 ignores a rich-text payload that isn't a bare array, but the server sends
+  // {ops:[...]} for one it had to transform, so that edit never reaches the cached trip
+  it.fails("applies a transformed rich-text edit, which arrives as {ops}", async () => {
+    const w = await world();
+    await readTrip(w);
+
+    await w.remoteEdit(KEY, [
+      { p: [...notePath(S.day1, 0), "text"], t: "rich-text", o: { ops: [{ insert: "Sam: " }] } },
+    ]);
+
+    await w.expectInSync(KEY);
+  });
+
   it("returns edits made while the connection was down", async () => {
     const w = await world();
     await readTrip(w);
