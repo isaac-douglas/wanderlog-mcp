@@ -131,7 +131,8 @@ describe("RestClient.listTrips", () => {
     expect(trips.map((t) => t.key)).toEqual(["own", "shared", "friend"]);
   });
 
-  // BUG: rest.ts never checks `success`. Live answers a bad cookie with 200, not 401
+  // BUG: rest.ts never checks `success`. Live answered GET /api/user with a made-up cookie with
+  // 200, not 401; the trip list, deletes and expired cookies are unknown
   it.fails("does not report a refused request as an account with no trips", async () => {
     respondWith({ success: false });
     await expect(client.listTrips()).rejects.toBeInstanceOf(WanderlogError);

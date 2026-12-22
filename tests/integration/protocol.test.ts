@@ -6,6 +6,7 @@ import { addPlace } from "../../src/tools/add-place.ts";
 import { RestClient } from "../../src/transport/rest.ts";
 import { isPlaceBlock, type NoteBlock, type TripPlan } from "../../src/types.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
+import { shapeOf } from "../support/shape.ts";
 
 /**
  * The facts about wanderlog.com that tests/support/fake-wanderlog.ts is built on. A failure
@@ -101,18 +102,6 @@ async function subscribe() {
   };
 }
 
-/** Keys and types, for a body we have not seen. Booleans are shown, as they hold no data. */
-function shapeOf(value: unknown, depth = 3): string {
-  if (value === null || typeof value === "boolean") return String(value);
-  if (typeof value !== "object") return typeof value;
-  if (depth === 0) return Array.isArray(value) ? "array" : "object";
-  if (Array.isArray(value)) {
-    return value.length === 0 ? "[]" : `[${shapeOf(value[0], depth - 1)}, ...]`;
-  }
-  const fields = Object.entries(value).map(([key, v]) => `${key}: ${shapeOf(v, depth - 1)}`);
-  return `{${fields.join(", ")}}`;
-}
-
 /** Fetches, prints the status and shape of the answer, and returns both. */
 async function observe(what: string, path: string, cookie?: string) {
   const response = await request(path, cookie);
@@ -173,10 +162,15 @@ describe("Protocol facts the fake server relies on (live)", () => {
     expect(Object.keys(body)).not.toContain("payload");
   });
 
-  it("answers 200, not 401, to a bad cookie", async () => {
-    const user = await observe("Bad cookie, /api/user", "/api/user", BAD_COOKIE);
-    await observe("Bad cookie, trip list", "/api/tripPlans/home", BAD_COOKIE);
-    expect(user.status).toBe(200);
+  it("answers GET /api/user with 200, not 401, to a made-up cookie", async () => {
+    const { status } = await observe("Bad cookie, /api/user", "/api/user", BAD_COOKIE);
+    expect(status).toBe(200);
+  });
+
+  // Not yet seen. Would an expired session look like an account with no trips?
+  it("records how the trip list answers a made-up cookie", async () => {
+    const { status } = await observe("Bad cookie, trip list", "/api/tripPlans/home", BAD_COOKIE);
+    expect(status).toBeGreaterThanOrEqual(200);
   });
 
   // If this fails, an expired cookie passes the client's sign-in check

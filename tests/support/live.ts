@@ -1,6 +1,7 @@
 // The only way live tests may write to Wanderlog. It proves the account is the dedicated test
 // account, and refuses to change or delete a trip this run did not create.
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Config } from "../../src/config.ts";
 import { createContext, type AppContext } from "../../src/context.ts";
 import { WanderlogError, WanderlogNotFoundError } from "../../src/errors.ts";
 import { createTrip } from "../../src/tools/create-trip.ts";
@@ -107,24 +108,41 @@ export function removeStaleTrips(
   return deleteMatching(rest, TITLE_PREFIX, (trip) => isStaleTestTrip(trip, userId, now));
 }
 
+type Account = { rest: Pick<RestClient, "getUser">; config: Config };
+
+/** Our own trips. `listTrips` turns a missing list into an empty one, which proves nothing. */
+async function requireOwnTrips(config: Config): Promise<TripPlanSummary[]> {
+  const response = await fetch(`${config.baseUrl}/api/tripPlans/home`, {
+    headers: { Cookie: config.cookieHeader, "User-Agent": config.userAgent },
+  });
+  const body = response.ok ? ((await response.json()) as { ownTripPlans?: unknown }) : {};
+  if (!Array.isArray(body.ownTripPlans)) {
+    throw new Error(`Could not check for leftover trips: no trip list (HTTP ${response.status})`);
+  }
+  return body.ownTripPlans as TripPlanSummary[];
+}
+
 /** A delete can answer 200 and do nothing, so only the list says whether a trip is gone. */
 async function assertGone(
-  rest: Pick<RestClient, "listTrips">,
+  { rest, config }: Account,
+  user: User,
   remains: (trip: TripPlanSummary) => boolean,
 ): Promise<void> {
-  const left = (await withBackoff(() => rest.listTrips())).filter(remains).length;
+  const left = (await withBackoff(() => requireOwnTrips(config))).filter(remains).length;
+  // A session that died mid-run would be shown someone else's list, or nobody's
+  await assertTestAccount(rest, user.username);
   if (left > 0) throw new Error(`Could not delete ${left} throwaway trip(s): still listed`);
 }
 
 /** Catches a trip this run created whose key never reached the suite that made it. */
 export async function removeRunTrips(
-  rest: CleanupRest,
-  userId: number,
+  account: { rest: CleanupRest & Account["rest"]; config: Config },
+  user: User,
   runId: string,
 ): Promise<number> {
   const prefix = `${TITLE_PREFIX}${runId} `;
-  const deleted = await deleteMatching(rest, prefix, (trip) => trip.userId === userId);
-  await assertGone(rest, (trip) => !!trip.title?.startsWith(prefix));
+  const deleted = await deleteMatching(account.rest, prefix, (trip) => trip.userId === user.id);
+  await assertGone(account, user, (trip) => !!trip.title?.startsWith(prefix));
   return deleted;
 }
 
@@ -236,7 +254,7 @@ export async function openLiveSession(): Promise<LiveSession> {
       if (failures.length > 0) {
         throw new AggregateError(failures, "Could not delete throwaway trips");
       }
-      await assertGone(ctx.rest, (trip) => created.has(trip.key));
+      await assertGone(ctx, user, (trip) => created.has(trip.key));
     },
   };
 }

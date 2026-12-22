@@ -68,7 +68,7 @@ Tool descriptions, parameter docs and error messages are prompts for other agent
 - Autocomplete mixes in entries with no `place_id`; `RestClient` filters them out.
 - A version from the future is refused with `ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT`.
 
-- A bad cookie and an unknown trip get HTTP **200**, not 401/404, so `RestClient`'s status checks don't see them. An unknown trip's body has no `tripPlan`; the other bodies are not known yet. `RestClient` never checks `success`.
+- `GET /api/user` with a made-up cookie got HTTP **200**, not 401; how the trip list, deletes and expired cookies are answered is unknown. An unknown trip also gets **200**, with no `tripPlan`, so `RestClient`'s status checks see neither. `RestClient` never checks `success`.
 - A new trip has two default lists, the second headed `""`. The server updates `placeCount` itself; whether subscribers are told is unknown.
 - A transformed rich-text op arrives as `{o: {ops: [...]}}`, not a bare array. `ot/apply.ts` ignores that form.
 

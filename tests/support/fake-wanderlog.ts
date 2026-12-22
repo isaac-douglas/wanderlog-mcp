@@ -7,10 +7,12 @@
 // ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT; at one index the later insert lands first; `hs`
 // sent on open, without waiting for `init`, is answered; a transformed rich-text payload reaches
 // other clients as {ops:[...]}, not a bare array; a new trip has two default lists, the second
-// headed ""; the server updates placeCount; a bad cookie and an unknown trip get HTTP 200.
+// headed ""; the server updates placeCount; an unknown trip gets HTTP 200, as does GET /api/user with
+// a made-up cookie.
 // STRICTER than live, on purpose, to catch client bugs: a wrong od/ld, `oi` over an existing key
 // without `od`, and a delta past the end of a text are rejected (live accepts a wrong od silently).
-// Unknown: the bodies of those two 200s (answered here with none of the expected keys), whether a
+// Unknown: the bodies of those two 200s (answered here with none of the expected keys), how the
+// trip list, deletes and other calls answer a bad or expired cookie (given the same 200 here), whether a
 // placeCount change is pushed to subscribers (here it is not), and the first default heading.
 // Still assumed: 401 on a WS upgrade with a bad cookie, rate limiting as a bare {code:4001}, and
 // new trips having empty budget and journal.
@@ -399,7 +401,7 @@ export class FakeWanderlog {
     };
 
     if (!this.isAuthorized(req)) {
-      // A wrong cookie was seen to get 200, body unknown. expireAuth() stands for a refusal that
+      // GET /api/user with a made-up cookie was seen to get 200; other calls are assumed to. expireAuth() stands for a refusal that
       // the client handles, which has not been seen live.
       if (!this.authValid) return respond(401, { success: false });
       this.problems.push(`bad cookie ${request.method} ${request.path}`);
