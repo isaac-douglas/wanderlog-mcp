@@ -11,3 +11,5 @@ evals/
 CLAUDE.md
 coverage/
 release/
+reports/
+.stryker-tmp/

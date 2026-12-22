@@ -46,6 +46,13 @@ export default tseslint.config(
     },
   },
   {
-    ignores: ["dist/", "coverage/", "node_modules/", "tests/fixtures/"],
+    ignores: [
+      "dist/",
+      "coverage/",
+      "reports/",
+      ".stryker-tmp/",
+      "node_modules/",
+      "tests/fixtures/",
+    ],
   },
 );

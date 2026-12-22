@@ -11,3 +11,7 @@
 **/evals
 **/CLAUDE.md
 fly.toml
+reports
+.stryker-tmp
+coverage
+release

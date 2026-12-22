@@ -2,7 +2,7 @@
   "name": "wanderlog-mcp",
   "version": "0.3.2",
   "private": true,
-  "description": "MCP server for Wanderlog \u2014 let Claude build and edit your trip itineraries through conversation",
+  "description": "MCP server for Wanderlog — let Claude build and edit your trip itineraries through conversation",
   "type": "module",
   "bin": {
     "wanderlog-mcp": "dist/index.js"
@@ -47,7 +47,8 @@
     "knip": "knip",
     "test:coverage": "npm run test -- --coverage",
     "verify": "node scripts/verify.mjs",
-    "smoke": "node scripts/smoke-pack.mjs"
+    "smoke": "node scripts/smoke-pack.mjs",
+    "test:mutation": "node scripts/mutation.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
@@ -56,6 +57,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/vitest-runner": "^10.2.0",
     "@types/express": "^5.0.6",
     "@types/node": "^22.10.2",
     "@types/ws": "^8.5.13",

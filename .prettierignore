@@ -3,3 +3,5 @@ node_modules
 coverage
 CHANGELOG.md
 release/
+reports/
+.stryker-tmp/
