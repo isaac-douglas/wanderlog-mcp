@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolvePlaceRef } from "../../src/resolvers/place-ref.ts";
+import { parseOrdinal, resolvePlaceRef } from "../../src/resolvers/place-ref.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { isFlightBlock, isPlaceBlock, isTransitBlock } from "../../src/types.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
@@ -218,5 +218,205 @@ describe("resolvePlaceRef role keywords for transit/rental", () => {
       const r = resolvePlaceRef(trip, ref);
       expect(r.kind === "unique" && r.match.block.id).toBe(20);
     }
+  });
+});
+
+describe("resolvePlaceRef – matching", () => {
+  const place = (id: number, name?: string) => ({
+    id,
+    type: "place",
+    place: { name, place_id: `p${id}` },
+  });
+  const section = (type: string, blocks: object[], date: string | null = null) => ({
+    id: 0,
+    type,
+    mode: date ? "dayPlan" : "placeList",
+    heading: "",
+    date,
+    blocks,
+  });
+  const tripOf = (...sections: object[]) =>
+    ({ ...queenstownTrip, itinerary: { sections } }) as unknown as TripPlan;
+
+  const trip = tripOf(
+    section("hotels", [place(1, "Grand Hotel"), place(2, "Hotel Two")]),
+    section("flights", [{ id: 3, type: "flight" }]),
+    section("transit", []),
+    section("transit", [
+      { id: 4, type: "bus" },
+      { id: 5, type: "train" },
+      { id: 6, type: "ferry" },
+    ]),
+    section("rentalCars", [{ id: 7, type: "rentalCar" }]),
+    section("normal", [
+      place(8, "Roppongi Hills - Tokyo  City View"),
+      place(9, "Cafe"),
+      place(10, "Cafe Nero"),
+      place(11),
+      place(12, "  "),
+      { id: 13, type: "note" },
+      { id: 14, type: "place" },
+    ]),
+    section("normal", [place(15, "Cafe")], "2026-05-03"),
+    section("normal", [], "2026-05-04"),
+  );
+
+  /** The ids a ref resolves to, in order. */
+  function ids(ref: string, from = trip): number[] {
+    const result = resolvePlaceRef(from, ref);
+    if (result.kind === "none") return [];
+    if (result.kind === "unique") return [result.match.block.id];
+    return result.candidates.map((c) => c.block.id);
+  }
+
+  it.each<[string, number[]]>([
+    ["hotel", [1]],
+    ["the hotel", [1]],
+    ["my hotel", [1]],
+    ["flight", [3]],
+    ["the flight", [3]],
+    ["my flight", [3]],
+    ["train", [5]],
+    ["the train", [5]],
+    ["my train", [5]],
+    ["ferry", [6]],
+    ["the ferry", [6]],
+    ["my ferry", [6]],
+    ["bus", [4]],
+    ["the bus", [4]],
+    ["my bus", [4]],
+    ["rental car", [7]],
+    ["the rental car", [7]],
+    ["the car", [7]],
+    ["my car", [7]],
+    ["my rental car", [7]],
+    ["roppongi hills tokyo city view", [8]],
+    ["  Roppongi—Hills–Tokyo\tCity-View ", [8]],
+    ["cafe", [9, 15]],
+    ["Cafe Nero", [10]],
+    ["caf", [9, 10, 15]],
+    ["1st caf", [9]],
+    ["last caf", [15]],
+    ["cafe on day 1", [15]],
+    ["cafe on day 2", []],
+    ["cafe on nowhere", []],
+    ["zzz on day 1", []],
+    ["1st zzz", []],
+    ["last zzz", []],
+    ["4th caf", []],
+    ["", []],
+    ["-", []],
+  ])("%j finds %j", (ref, expected) => {
+    expect(ids(ref)).toEqual(expected);
+  });
+
+  it("finds nothing when the role has no block or the trip no sections", () => {
+    expect(ids("hotel", tripOf(section("normal", [place(1, "Inn")])))).toEqual([]);
+    expect(ids("train", tripOf(section("transit", [{ id: 1, type: "bus" }])))).toEqual([]);
+    expect(ids("anything", tripOf())).toEqual([]);
+  });
+
+  it("only takes transit roles from transit sections", () => {
+    const stray = tripOf(
+      section("normal", [
+        { id: 1, type: "train" },
+        { id: 2, type: "ferry" },
+        { id: 3, type: "bus" },
+      ]),
+    );
+    expect(["train", "ferry", "bus"].map((ref) => ids(ref, stray))).toEqual([[], [], []]);
+  });
+
+  it("falls back to place names when no role section exists", () => {
+    expect(ids("bus", tripOf(section("normal", [place(1, "Bus Museum")])))).toEqual([1]);
+  });
+
+  it("reports the coordinates of a match", () => {
+    expect(resolvePlaceRef(trip, "Cafe Nero")).toEqual({
+      kind: "unique",
+      match: {
+        sectionIndex: 5,
+        blockIndex: 2,
+        section: trip.itinerary.sections[5],
+        block: trip.itinerary.sections[5]!.blocks[2],
+      },
+    });
+  });
+
+  it("caps ambiguous candidates at ten", () => {
+    const many = tripOf(
+      section(
+        "normal",
+        Array.from({ length: 11 }, (_, i) => place(i, `Bar ${i}`)),
+      ),
+    );
+    expect(ids("bar", many)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it.fails("understands an ISO date after 'on'", () => {
+    // BUG: normalize() turns the date's hyphens into spaces before resolveDay sees it.
+    expect(ids("cafe on 2026-05-03")).toEqual([15]);
+  });
+
+  it.fails("finds a place whose name contains ' on '", () => {
+    // BUG: the name is always split into "<place> on <day>".
+    const avon = tripOf(section("normal", [place(1, "Stratford on Avon")]));
+    expect(ids("Stratford on Avon", avon)).toEqual([1]);
+  });
+
+  it.fails("finds a place whose name starts with an ordinal word", () => {
+    // BUG: "Second Cup" is read as the second match for "cup".
+    const cup = tripOf(section("normal", [place(1, "Second Cup")]));
+    expect(ids("Second Cup", cup)).toEqual([1]);
+  });
+
+  it.fails("picks the last of several hotels for 'last hotel'", () => {
+    // BUG: role keywords only ever return the first block, so ordinals cannot reach the rest.
+    expect(ids("last hotel")).toEqual([2]);
+  });
+});
+
+describe("parseOrdinal – every form", () => {
+  it.each([
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
+  ])("reads %s", (word) => {
+    const position = [
+      "first",
+      "second",
+      "third",
+      "fourth",
+      "fifth",
+      "sixth",
+      "seventh",
+      "eighth",
+      "ninth",
+      "tenth",
+    ].indexOf(word);
+    expect(parseOrdinal(`${word}   x y`)).toEqual({ position: position + 1, rest: "x y" });
+  });
+
+  it.each<[string, object | null]>([
+    ["1st  x", { position: 1, rest: "x" }],
+    ["last   x ", { position: "last", rest: "x" }],
+    ["1st x ", { position: 1, rest: "x" }],
+    ["first x ", { position: 1, rest: "x" }],
+    ["0th x", null],
+    ["1x y", null],
+    ["a 1st x", null],
+    ["1stx", null],
+    ["9 first x", null],
+    ["eleventh x", null],
+    ["blast x", null],
+  ])("reads %j", (ref, expected) => {
+    expect(parseOrdinal(ref)).toEqual(expected);
   });
 });
