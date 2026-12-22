@@ -22,6 +22,7 @@ let signals: Map<string, () => void>;
 let exits: unknown[];
 let listenArgs: unknown[];
 let unrefs: number;
+let intervals: unknown[];
 /** A port to bind instead of an ephemeral one. */
 let forcedPort: number;
 
@@ -44,6 +45,7 @@ beforeEach(async () => {
   exits = [];
   listenArgs = [];
   unrefs = 0;
+  intervals = [];
   forcedPort = 0;
   const on = process.on.bind(process);
   vi.spyOn(process, "on").mockImplementation((event, listener) => {
@@ -60,6 +62,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
   const interval = globalThis.setInterval;
   vi.spyOn(globalThis, "setInterval").mockImplementation((...args) => {
+    intervals.push(args[1]);
     const timer = interval(...args);
     const unref = timer.unref.bind(timer);
     timer.unref = () => (unrefs++, unref());
@@ -153,6 +156,7 @@ describe("HTTP server startup", () => {
     expect([...signals.keys()]).toEqual(["SIGINT", "SIGTERM"]);
     // The eviction timer must not keep the process alive
     expect(unrefs).toBe(1);
+    expect(intervals).toEqual([2 * 60 * 1000]);
     // The SDK must be told of the public bind, so that it warns of the missing Host check
     expect(logs.warn).toEqual([expect.stringContaining("0.0.0.0")]);
   });
