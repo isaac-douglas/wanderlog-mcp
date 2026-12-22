@@ -11,6 +11,7 @@
 // Still assumed: 401 for a bad cookie on HTTP and WS upgrade, 404 for unknown trips, rate limiting
 // as a bare {code:4001}, new trips having empty budget and journal, and placeCount not being
 // updated by ops.
+// tests/integration/protocol.test.ts checks these against the real service.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
@@ -530,7 +531,7 @@ export class FakeWanderlog {
       days: days.length,
       placeCount: 0,
       schemaVersion: 2,
-      createdAt: "2026-01-01T00:00:00Z",
+      createdAt: new Date().toISOString(),
       updatedAt: "2026-01-01T00:00:00Z",
       itinerary: {
         sections: [
