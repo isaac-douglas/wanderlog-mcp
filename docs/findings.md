@@ -1,6 +1,6 @@
 # Findings
 
-Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug or closing a gap; add what you learn in the same change, and delete an entry once its fix has landed. Later sections correct earlier ones. `#n` numbers refer to the maintainer's private gaps log, not GitHub issues. Line numbers date from 2026-12-22 and drift.
+Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug or closing a gap; add what you learn in the same change, and delete an entry once its fix has landed. Correct an entry in place when you learn better. `#n` numbers refer to the maintainer's private gaps log, not GitHub issues. Line numbers date from 2026-12-22 and drift.
 
 ## Order of work
 
@@ -61,7 +61,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 9. add-hotel.ts:51 accepts 2026-02-30
 10. add-expense.ts:99, annotate-place.ts:100 ambiguous reply lacks isError
 11. transport/rest.ts:62 unknown trip gives no recovery hint
-    Check live: 401/404 behaviour, rate-limit frame, future-version rejection, whether new trips have budget/journal, placeCount.
+    Still unknown live: the rate-limit frame.
 
 ## Where the code breaks its own invariants (found while writing AGENTS.md)
 
@@ -78,32 +78,30 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 ## Bugs found while covering core logic (marked `it.fails`)
 
-- ot/apply.ts:77 rich-text {ops} payload silently ignored (live wire form unconfirmed)
+- ot/apply.ts:77 rich-text {ops} payload silently ignored (Wanderlog really sends this shape: see the first live run)
 - resolvers/day.ts:85 "Jan 1" on a Dec-Jan trip -> out of range
 - resolvers/flight-ref.ts:83 undated flights sort first; :109 "0042" misses stored "0042"
 - resolvers/place-ref.ts:256 "cafe on 2026-05-03" -> none; :112 "Stratford on Avon" -> none; :56 "Second Cup" -> none; :144 "last hotel" -> returns the first
 - formatters/trip-summary.ts:196 "out null"; :145 blank-notes day shows bare header
 - rich-text.ts:158 struck "~" becomes literal; :130 bold + bold-italic loses formatting; :138 italic "*" before "a" reads "***a"
-- PRIORITISE the rich-text {ops} payload bug: the reference transform emits that shape, and rebase() in tests/support/json0-document.ts unwraps it, hiding it from e2e. Confirm live (two clients editing the same note text at once) whether Wanderlog sends it; if so, fix apply.ts and stop unwrapping in the fake.
 - rich-text: `***a** b*` should be italic containing bold "a". Debatable: flight-ref "0042" (our tools store integers). Truncation may split an emoji.
 
 ## Bugs found while covering entry points (marked `it.fails`)
 
 - server.ts:156 a failed auth retry is cached for the life of the process (matters on desktop: one network blip at startup means restarting)
-- http.ts:169 port in use logs "listening" instead of failing; http.ts:151 dropped GET stream never closes its server/transport; rest.ts:54 cookie leak also reachable via ?token= with a newline (HTTP mode only)
+- http.ts:169 port in use logs "listening" instead of failing; http.ts:151 dropped GET stream never closes its server/transport
 - stored note containing `retain` renders {insert: undefined}
 
 ## First live run on GitHub, 2026-12-22 (run 51191414822): 62 passed, 6 failed. Cookie and account guard work.
 
 - CONFIRMED LIVE: a transformed rich-text op reaches the other client as {ops:[...]}, which src/ot/apply.ts silently ignores. TOP-PRIORITY FIX: concurrent edits to one note leave our copy stale.
-- Live differs from the fake: bad cookie -> 200 (not 401); unknown trip -> 200 (not 404); new trip has TWO default lists (second heading ""); `hs` before `init` is answered; placeCount changes after add_place (server-side).
-- move_place failed live: "Place 'Time Out Market Lisboa' not found" (test data or a real resolver bug: investigate).
-- transport/rest.ts:96 listTrips and :374 deleteTrip ignore success:false (pinned). Suspected: the second default list is treated as a deletable custom list. Next live run must confirm: bad-cookie/unknown-trip body shapes, whether getUser rejects, WebSocket 401, market name, stale placeCount in our cache.
-- Login expiring after startup is never rechecked. If live refusals are 200s, list_trips would say "No trips found", get_trip "not found", and deletes would falsely report success. Fix with the success:false bugs: check `success` in one place in RestClient, and treat a refused session as an auth error everywhere.
+- Live differs from the fake: bad cookie -> 200 (not 401); unknown trip -> 200 (not 404); new trip has TWO default lists (second heading ""); placeCount changes after add_place (server-side).
+- transport/rest.ts:96 listTrips and :374 deleteTrip ignore success:false (pinned). Suspected: the second default list is treated as a deletable custom list.
+- Login expiring after startup is never rechecked. Refusals are 200s, so list_trips says "No trips found", get_trip "not found", and deletes probably report success. Fix with the success:false bugs: check `success` in one place in RestClient, and treat a refused session as an auth error everywhere.
 
 ## Second live run, 2026-12-22 (run 51193804494): 69 passed, 2 failed.
 
-- CONFIRMED: a refused session or unknown trip is HTTP 200 {success:false, error}. GET /api/user with a bad cookie is 200 {success:true, user:null}. So a login that expires after startup reads as "No trips found", and failed deletes read as success. HIGH PRIORITY: check `success` centrally in RestClient.
+- CONFIRMED: a refused session or unknown trip is HTTP 200 {success:false, error}. GET /api/user with a bad cookie is 200 {success:true, user:null}. So a login that expires after startup reads as "No trips found"; a refused delete probably reads as success (not observed). HIGH PRIORITY: check `success` centrally in RestClient.
 - CONFIRMED: placeCount goes stale in our cache after add_place (server 1, cache 0).
 - The WebSocket ACCEPTS a made-up cookie at upgrade (no 401). What a subscribe then returns is unknown.
 - `hs` sent before `init`: answered in run 1, no answer in 10 s in run 2. Racy: treat as undefined, don't assert.

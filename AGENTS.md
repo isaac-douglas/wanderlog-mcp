@@ -13,7 +13,7 @@ Work spans many sessions, so nothing worth keeping may live only in a conversati
 
 ## Workflow
 
-- Changes land on the fork's `main` without human PR review. Sonnet agents implement; an Opus agent reviews every change before it merges.
+- Changes land on the fork's `main` without human PR review. Sonnet agents implement; an Opus agent reviews every change before it merges, including whether `docs/findings.md` and `docs/experiments.md` were updated.
 - The safety net is `npm run verify`, CI and the mutation ratchet. Run `npm run verify` before claiming work is done.
 
 ## Invariants (do not violate)
