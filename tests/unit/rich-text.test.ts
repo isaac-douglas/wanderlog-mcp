@@ -284,7 +284,6 @@ describe("markdownToDelta – exact parses", () => {
     ["**a\\**b**", [t("a**b", "bold")]],
     ["_a\\_ b_", [t("a_ b", "italic")]],
     ["**a***", [t("a", "bold"), t("*")]],
-    ["***a** b*", [t("*a", "bold"), t(" b*")]],
     ["*a **b** c*", [t("a ", "italic"), t("b", "italic", "bold"), t(" c", "italic")]],
     ["*a***", [t("a", "italic"), t("**")]],
     ["(_(x)_)", [t("("), t("(x)", "italic"), t(")")]],
@@ -298,6 +297,11 @@ describe("markdownToDelta – exact parses", () => {
     ["(https://a.io).", [t("("), linked("https://a.io", "https://a.io"), t(").")]],
   ])("parses %j", (markdown, ops) => {
     expect(markdownToDelta(markdown)).toEqual(ops);
+  });
+
+  it.fails("reads bold opening an italic run", () => {
+    // BUG: "***a** b*" comes out as bold "*a" followed by a literal " b*".
+    expect(markdownToDelta("***a** b*")).toEqual([t("a", "italic", "bold"), t(" b", "italic")]);
   });
 
   it.each<[string, object[]]>([
@@ -359,6 +363,12 @@ describe("deltaPlainText", () => {
 });
 
 describe("composeDelta – degenerate ops", () => {
+  it.fails("emits no empty op for a retain left in a stored document", () => {
+    // BUG: the retain comes out as { insert: undefined }.
+    const result = composeDelta([{ insert: "a" }, { retain: 2 }], []);
+    expect(result.every((op) => op.insert !== undefined || op.retain !== undefined)).toBe(true);
+  });
+
   it("drops empty ops from the document and the change", () => {
     expect(composeDelta([{ insert: "a" }, {}, { insert: { image: "x" } }], [])).toStrictEqual([
       { insert: "a" },

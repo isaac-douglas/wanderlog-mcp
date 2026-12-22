@@ -475,6 +475,30 @@ describe("transit lines with a placeless departure", () => {
   ]);
 });
 
+describe("a flight with a blank airline name", () => {
+  renders([
+    [
+      "is labelled Flight",
+      { type: "flight", flightInfo: { airline: { name: " " } } },
+      "✈ Flight · ? → ?",
+      "✈ Flight · ? → ? ·  → ",
+    ],
+  ]);
+});
+
+describe("truncated notes", () => {
+  it.fails.each([
+    ["place", 116, { type: "place", place: { name: "Pier" } }],
+    ["note", 196, { type: "note" }],
+    ["flight", 116, { type: "flight" }],
+    ["train", 116, { type: "train" }],
+  ])("keeps an emoji whole on a %s line", (_name, before, block) => {
+    // BUG: slice() cuts between the emoji's two UTF-16 halves.
+    const text = rich(`${x(before)}😀${x(10)}`);
+    expect(formatBlockLine(asBlock({ ...block, text }), "concise")!.isWellFormed()).toBe(true);
+  });
+});
+
 describe("rental car lines", () => {
   const at = (name: string, date?: string, time?: string) => ({ place: { name }, date, time });
 
@@ -678,6 +702,12 @@ describe("formatTrip – whole output", () => {
     ["an undated section", day(null), "T — Day\n(no plans for this day yet)"],
   ])("renders a single day with %s", (_name, filtered, expected) => {
     expect(formatTrip(tripOf([]), "concise", filtered as Section)).toBe(expected);
+  });
+
+  it.fails("says so in the whole-trip view too", () => {
+    // BUG: as below, the day is left as a bare header.
+    const trip = tripOf([day("2026-05-03", { blocks: [blankNote] })]);
+    expect(formatTrip(trip, "concise")).toBe(`${header}\n\n📅 Sun May 3\n  (no plans)`);
   });
 
   it.fails("says a day holding only blank notes has no plans", () => {

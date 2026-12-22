@@ -603,9 +603,9 @@ describe("applyOp – matches the reference OT types", () => {
 
   const KEYS = ["a", "b", "c", "d"];
   const text = (random: Random) =>
-    Array.from({ length: 1 + random(4) }, () => pick(random, ["x", "y", " ", "\n", "é", "1"])).join(
-      "",
-    );
+    Array.from({ length: 1 + random(4) }, () =>
+      pick(random, ["x", "y", " ", "\n", "é", "1", "😀"]),
+    ).join("");
   const attributes = (random: Random, values: unknown[]) => {
     const entries = ["bold", "italic", "list"]
       .filter(() => random(4) === 0)
