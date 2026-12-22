@@ -19,15 +19,18 @@ const list = (...paths) =>
     .split("\n")
     .filter((file) => file && existsSync(file));
 
-// Stryker only notices edits to the mutated file and added or removed tests, not
-// a weakened helper or assertion, so anything else that can sway a result has to
-// discard the earlier ones
-const hash = createHash("sha256").update(process.versions.node.split(".")[0]);
-const configs = ["package-lock.json", "stryker.config.json", "vitest*.config.ts", "tsconfig*.json"];
-for (const file of list("tests", ":!tests/integration", ...configs)) {
-  hash.update(`\0${file}\0`).update(readFileSync(file));
+// Stryker's incremental mode compares only the mutated file and the tests, so it
+// reuses results after an edit to a module that file imports, or to a test
+// helper. Any edit that can sway a result must discard them all
+function inputsKey() {
+  const hash = createHash("sha256").update(process.versions.node.split(".")[0]);
+  const configs = ["package*.json", "stryker.config.json", "vitest*.config.ts", "tsconfig*.json"];
+  for (const file of list("src", "tests", ":!tests/integration", ...configs)) {
+    hash.update(`\0${file}\0`).update(readFileSync(file));
+  }
+  return hash.digest("hex").slice(0, 16);
 }
-const key = hash.digest("hex").slice(0, 16);
+const key = inputsKey();
 
 function warnOfRaises(baseline) {
   let before;
@@ -45,14 +48,31 @@ function warnOfRaises(baseline) {
   }
 }
 
-/** Returns whether every file is within its allowance. */
-function ratchet(files, update) {
+async function mutantsIn(files) {
+  const logger = { isDebugEnabled: () => false, debug() {}, info() {} };
+  const { mutants } = await new Instrumenter(logger).instrument(
+    files.map((name) => ({ name, mutate: true, content: readFileSync(name, "utf8") })),
+    { plugins: null, excludedMutations: [], ignorers: [] },
+  );
+  return mutants;
+}
+
+/** Returns whether every file is fully reported and within its allowance. */
+async function ratchet(files, update) {
   const baseline = JSON.parse(readFileSync(BASELINE, "utf8"));
   const report = JSON.parse(readFileSync(REPORT, "utf8"));
   warnOfRaises(baseline);
+  const expected = await mutantsIn(files);
   let ok = true;
   for (const file of files) {
+    // A file with no mutants is left out of the report; any other gap is not a pass
     const mutants = report.files[file]?.mutants ?? [];
+    const count = expected.filter((m) => m.fileName === file).length;
+    if (mutants.length !== count) {
+      console.error(`${file}: the report has ${mutants.length} of its ${count} mutants`);
+      ok = false;
+      continue;
+    }
     const undetected = mutants.filter((m) => ["Survived", "NoCoverage"].includes(m.status));
     const allowed = baseline[file] ?? Math.floor(mutants.length / 10);
     console.log(
@@ -77,11 +97,7 @@ function ratchet(files, update) {
 
 /** Each file's expected run time: its mutants, counting those outside every function 5 times. */
 async function weigh(files) {
-  const logger = { isDebugEnabled: () => false, debug() {}, info() {} };
-  const { mutants } = await new Instrumenter(logger).instrument(
-    files.map((name) => ({ name, mutate: true, content: readFileSync(name, "utf8") })),
-    { plugins: null, excludedMutations: [], ignorers: [] },
-  );
+  const mutants = await mutantsIn(files);
   return new Map(
     files.map((file) => {
       const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
@@ -166,7 +182,8 @@ if (args[0] === "--hash") {
     ],
     { stdio: "inherit" },
   );
-  if (status !== 0) rmSync(incremental, { force: true });
-  const passed = status === 0 && ratchet(files, process.argv.includes("--update-baseline"));
+  // Results from a run that was edited under it belong to neither version
+  if (status !== 0 || inputsKey() !== key) rmSync(incremental, { force: true });
+  const passed = status === 0 && (await ratchet(files, process.argv.includes("--update-baseline")));
   process.exitCode = passed ? 0 : 1;
 }

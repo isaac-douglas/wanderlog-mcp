@@ -91,6 +91,18 @@ Also:
 - The default list is headed `""` or `"Places to visit"`; use `findPlacesToVisitSection`.
 - Rich-text lengths are in Quill units, where an embed counts as 1 (`quillLength`), not string length.
 
+## While editing
+
+Check one source or test file before running all of `npm run verify`:
+
+```bash
+f=src/resolvers/day.ts
+npx vitest related --run --exclude 'tests/integration/**' $f && npx eslint --max-warnings 0 $f && npm run typecheck
+npm run test:mutation -- $f   # optional, source files only; minutes for a large one
+```
+
+A new worktree needs only `npm ci`. Don't copy `reports/` into it: any edit to `src` or `tests` starts mutation testing cold anyway.
+
 ## Testing
 
 - Keep unit coverage at **100%** with assertions that would fail if the code were wrong. No coverage padding. 100% is the target: the floors in `vitest.config.ts` are lower; raise them as coverage improves and never lower them.
