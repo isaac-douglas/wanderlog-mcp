@@ -17,17 +17,17 @@ No Wanderlog account is needed for unit tests. For live tests and `npm run dev`,
 
 ## Commands
 
-| Command                                  | What it does                                                            |
-| ---------------------------------------- | ----------------------------------------------------------------------- |
-| `npm run verify`                         | Format check, lint, types, unused code, build, unit tests with coverage |
-| `npm test`                               | Unit and e2e tests (offline)                                            |
-| `npm run test:watch`                     | Unit tests, watching                                                    |
-| `npm run test:mutation -- src/config.ts` | Mutation testing; no file means all of `src`                            |
-| `npm run smoke`                          | Pack the tarball, install it and check the server answers MCP           |
-| `npm run format`                         | Apply Prettier                                                          |
-| `npm run dev`                            | Run the stdio server from source with `.env`                            |
-| `npm run test:integration`               | Live tests against wanderlog.com (uses `.env`)                          |
-| `npm run test:integration:offline`       | The same tests against the local fake server                            |
+| Command                                  | What it does                                                                                         |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `npm run verify`                         | Format check, lint, types, unused code, build, unit tests with coverage, live tests against the fake |
+| `npm test`                               | Unit and e2e tests (offline)                                                                         |
+| `npm run test:watch`                     | Unit tests, watching                                                                                 |
+| `npm run test:mutation -- src/config.ts` | Mutation testing; no file means all of `src`                                                         |
+| `npm run smoke`                          | Pack the tarball, install it and check the server answers MCP                                        |
+| `npm run format`                         | Apply Prettier                                                                                       |
+| `npm run dev`                            | Run the stdio server from source with `.env`                                                         |
+| `npm run test:integration`               | Live tests against wanderlog.com (uses `.env`)                                                       |
+| `npm run test:integration:offline`       | The same tests against the local fake server                                                         |
 
 Read the live-test rules in [AGENTS.md](AGENTS.md#testing) before running anything live.
 
@@ -37,6 +37,8 @@ Read the live-test rules in [AGENTS.md](AGENTS.md#testing) before running anythi
 
 - the repository secret `WANDERLOG_COOKIE`: the test account's `connect.sid` cookie;
 - optionally the repository variable `WANDERLOG_TEST_USERNAME`, if the test account is not `mcptest20261222`.
+
+When the cookie is renewed, store it as a secret of a GitHub environment restricted to `main` (and point the job at that environment), not as a repository secret.
 
 GitHub disables scheduled workflows on forks, and on repositories with no activity for 60 days, until they are enabled in the Actions tab.
 

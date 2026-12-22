@@ -163,7 +163,13 @@ describe("Protocol facts the fake server relies on (live)", () => {
 
   it("creates a trip with one default list, a section per day, an empty budget and journal", async () => {
     const trip = await session.ctx.rest.getTrip(tripKey);
-    expect(findPlacesToVisitSection(trip)).not.toBeNull();
+    const defaultLists = trip.itinerary.sections.filter(
+      (s) =>
+        s.type === "normal" &&
+        s.mode === "placeList" &&
+        (s.heading === "" || s.heading === "Places to visit"),
+    );
+    expect(defaultLists).toHaveLength(1);
     const days = trip.itinerary.sections.filter((s) => s.mode === "dayPlan").map((s) => s.date);
     expect(days).toEqual(["2099-08-01", "2099-08-02"]);
     expect(trip.itinerary.budget?.expenses).toEqual([]);
@@ -241,6 +247,34 @@ describe("Protocol facts the fake server relies on (live)", () => {
       },
     ]);
     expect(reply.error).toBeUndefined();
+    const trip = await session.ctx.rest.getTrip(tripKey);
+    const note = trip.itinerary.sections[defaultList(trip)]!.blocks.find((b) => b.id === 401);
+    expect((note as NoteBlock).text).toEqual({ ops: [{ insert: "x\n" }] });
+  });
+
+  // The client only applies the bare-array form (src/ot/apply.ts), so which one arrives matters
+  it("reports the shape of a transformed rich-text op sent to the other client", async () => {
+    const setup = await subscribe();
+    await setup.submit(setup.version, insertNote(setup.trip, 501));
+    const first = await subscribe();
+    const second = await subscribe();
+    const v = first.version;
+    const path = ["itinerary", "sections", defaultList(first.trip), "blocks", 0, "text"];
+    const type = (value: string) => [{ p: path, t: "rich-text", o: [{ insert: value }] }];
+
+    expect((await first.submit(v, type("A"))).error).toBeUndefined();
+    // Still at version v, so the server has to transform this one
+    expect((await second.submit(v, type("B"))).error).toBeUndefined();
+    const received = await first.next("broadcast", (f) => f.a === "op" && f.src === second.id);
+
+    const { o } = received.op![0] as { o: unknown };
+    const shape = Array.isArray(o)
+      ? "bare delta array"
+      : Array.isArray((o as { ops?: unknown } | undefined)?.ops)
+        ? "{ops: [...]}"
+        : "something else";
+    console.log(`Transformed rich-text op reaches the other client as: ${shape}`);
+    expect(["bare delta array", "{ops: [...]}"]).toContain(shape);
   });
 
   describe("after add_place", () => {
@@ -264,11 +298,11 @@ describe("Protocol facts the fake server relies on (live)", () => {
       expect((await addedPlace()).trip.placeCount).toBe(0);
     });
 
-    // Known bug: the note is stored as "Bring water\n\n"
-    it.fails("stores the note with a single newline", async () => {
+    // Known bug: there should be one newline. Update this to "Bring water\n" with the fix
+    it("stores the note with a doubled newline", async () => {
       const { block } = await addedPlace();
       const stored = block.text?.ops?.map((op) => (typeof op.insert === "string" ? op.insert : ""));
-      expect(stored?.join("")).toBe("Bring water\n");
+      expect(stored?.join("")).toBe("Bring water\n\n");
     });
   });
 });

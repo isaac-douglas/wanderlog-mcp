@@ -34,6 +34,10 @@ export default async function setup(project: TestProject): Promise<() => Promise
   return async () => {
     try {
       await removeRunTrips(rest, user.id, runId);
+    } catch (err) {
+      // Vitest only logs a teardown error; the run must fail
+      process.exitCode = 1;
+      throw err;
     } finally {
       await fake?.server.close();
     }

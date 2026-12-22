@@ -11,7 +11,8 @@
 // Still assumed: 401 for a bad cookie on HTTP and WS upgrade, 404 for unknown trips, rate limiting
 // as a bare {code:4001}, new trips having empty budget and journal, and placeCount not being
 // updated by ops.
-// tests/integration/protocol.test.ts checks these against the real service.
+// tests/integration/protocol.test.ts checks these against the real service, except rate limiting
+// and simultaneous commits (rejected, lost or stored twice), which are not checked live.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";

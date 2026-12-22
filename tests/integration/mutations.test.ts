@@ -26,21 +26,32 @@ import { openLiveSession, type LiveSession } from "../support/live.ts";
 describe("Mutation tools (live round-trip)", () => {
   let session: LiveSession;
   let ctx: AppContext;
+  let createdText: string;
   let tripKey: string | undefined;
 
   beforeAll(async () => {
     session = await openLiveSession();
     ctx = session.ctx;
-    tripKey = await session.createTrip({
-      label: "mutations",
-      destination: "Lisbon",
-      start: "2099-01-01",
-      end: "2099-01-03",
-    });
+    tripKey = await session.createTrip(
+      {
+        label: "mutations",
+        destination: "Lisbon",
+        start: "2099-01-01",
+        end: "2099-01-03",
+      },
+      (text) => {
+        createdText = text;
+      },
+    );
   });
 
   afterAll(async () => {
     await session?.close();
+  });
+
+  it("reports the new trip's destination and key", () => {
+    expect(createdText).toContain("Lisbon");
+    expect(tripKey!.length).toBeGreaterThan(8);
   });
 
   it("get_trip returns the newly created trip with all expected day sections", async () => {

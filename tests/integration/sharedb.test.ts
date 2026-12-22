@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { ShareDBClient } from "../../src/transport/sharedb.ts";
+import { loadConfig } from "../../src/config.ts";
+import { ShareDBPool, type ShareDBClient } from "../../src/transport/sharedb.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
 
 describe("ShareDBClient (live)", () => {
@@ -53,5 +54,20 @@ describe("ShareDBClient (live)", () => {
     client = session.ctx.pool.get(tripKey);
     await client.subscribe();
     await expect(client.submit([])).rejects.toThrow(/empty/i);
+  });
+});
+
+// Offline: the pool connects nothing until asked to
+describe("ShareDBPool", () => {
+  it("returns the same client for the same trip key", () => {
+    const pool = new ShareDBPool(loadConfig());
+    expect(pool.get("trip1")).toBe(pool.get("trip1"));
+    pool.closeAll();
+  });
+
+  it("returns different clients for different trip keys", () => {
+    const pool = new ShareDBPool(loadConfig());
+    expect(pool.get("trip1")).not.toBe(pool.get("trip2"));
+    pool.closeAll();
   });
 });

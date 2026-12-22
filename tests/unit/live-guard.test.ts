@@ -123,6 +123,22 @@ describe("leftover cleanup", () => {
     expect(fake.deletedTrips).toEqual(["stale"]);
   });
 
+  it("fails when a delete is answered but the trip stays", async () => {
+    fake.addTrip(trip("ours", `${TITLE_PREFIX}100.1 rest`));
+    const rest = createContext().rest;
+    rest.deleteTrip = async () => {};
+
+    await expect(removeRunTrips(rest, ME, "100.1")).rejects.toThrow("still listed");
+  });
+
+  it("is not stopped by a trip with no title", async () => {
+    fake.addTrip(trip("untitled", null as unknown as string));
+    fake.addTrip(trip("stale", mine));
+
+    await expect(removeStaleTrips(createContext().rest, ME, NOW)).resolves.toBe(1);
+    expect(fake.deletedTrips).toEqual(["stale"]);
+  });
+
   it("sweeps this run's trips and not those of a run whose id merely starts alike", async () => {
     fake.addTrip(trip("ours", `${TITLE_PREFIX}100.1 rest`, { createdAt: ago(0) }));
     fake.addTrip(trip("other", `${TITLE_PREFIX}100.10 rest`, { createdAt: ago(0) }));
@@ -193,6 +209,14 @@ describe("trip ownership", () => {
     await session.ctx.rest.deleteTrip(key);
     await session.close();
     expect(fake.requests.filter((r) => r.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("fails on close when a delete is answered but the trip stays", async () => {
+    const session = await openLiveSession();
+    await session.createTrip(newTrip);
+    session.ctx.rest.deleteTrip = async () => {};
+
+    await expect(session.close()).rejects.toThrow("still listed");
   });
 
   it("deletes the other trips and reports the failure when one cannot be deleted", async () => {
