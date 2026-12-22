@@ -13,7 +13,7 @@ npm ci
 npm run verify
 ```
 
-No Wanderlog account is needed for unit tests. For live tests and `npm run dev`, copy `.env.example` to `.env` and fill it in. `.env` is gitignored.
+No Wanderlog account is needed for unit tests. For live tests and `npm run dev`, copy `.env.example` to `.env` and fill it in. `.env` is gitignored. Live tests need a dedicated, empty Wanderlog account: set `WANDERLOG_COOKIE` to its cookie and `WANDERLOG_TEST_USERNAME` to its username.
 
 ## Commands
 
@@ -27,8 +27,18 @@ No Wanderlog account is needed for unit tests. For live tests and `npm run dev`,
 | `npm run format`                         | Apply Prettier                                                          |
 | `npm run dev`                            | Run the stdio server from source with `.env`                            |
 | `npm run test:integration`               | Live tests against wanderlog.com (uses `.env`)                          |
+| `npm run test:integration:offline`       | The same tests against the local fake server                            |
 
 Read the live-test rules in [AGENTS.md](AGENTS.md#testing) before running anything live.
+
+## Live tests in CI
+
+`.github/workflows/live.yml` runs the live tests nightly and on demand (Actions, "Live tests", Run workflow), only on this repository's `main`. It needs:
+
+- the repository secret `WANDERLOG_COOKIE`: the test account's `connect.sid` cookie;
+- optionally the repository variable `WANDERLOG_TEST_USERNAME`, if the test account is not `mcptest20261222`.
+
+GitHub disables scheduled workflows on forks, and on repositories with no activity for 60 days, until they are enabled in the Actions tab.
 
 ## Workflow
 

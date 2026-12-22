@@ -94,7 +94,15 @@ Also:
 - Raising a baseline number (CI warns) or adding `// Stryker disable` needs a justification: in the commit message for a raise, in the comment for a disable (lint requires one).
 - Run unit tests with `npm test`. Bare `vitest run` also picks up the live tests.
 
-**Live tests** (`npm run test:integration`, `npm run probe`) hit real wanderlog.com. `probe.mjs` sends `WANDERLOG_COOKIE` as the whole header, so it needs the `connect.sid=` prefix. Run them for `src/transport/**` or `src/tools/**` changes when credentials are available. Only touch throwaway trips you created: set `WANDERLOG_TRIP_KEY` to one (some tests otherwise default to a key that is not ours).
+**Live tests** (`npm run test:integration`, `npm run probe`) hit real wanderlog.com. `npm run probe -- TRIP_KEY` only reads; `probe.mjs` sends `WANDERLOG_COOKIE` as the whole header, so it needs the `connect.sid=` prefix. Run them for `src/transport/**` or `src/tools/**` changes when credentials are available; CI runs the integration tests nightly and on demand (`.github/workflows/live.yml`, `main` only, never on PRs).
+
+Rules for integration tests (`tests/integration/`):
+
+- Get a context only from `openLiveSession()` (`tests/support/live.ts`). It writes nothing unless the signed-in username equals `WANDERLOG_TEST_USERNAME`, and refuses to edit or delete a trip the run did not create. Never use a personal account or an existing trip.
+- Create trips with `session.createTrip` (titled `MCP test - <run id> <label>`) and delete them with `session.close()` in `afterAll`. Each run first removes leftovers with that prefix that are over a day old.
+- Logs are public: never print or assert on a whole user object, a cookie or request headers.
+- Be gentle: files run one at a time; don't provoke rate limiting.
+- `protocol.test.ts` checks the facts the fake relies on. `npm run test:integration:offline` runs the whole suite against the fake, so keep it passing; it proves nothing about the real service.
 
 ## Don't
 
