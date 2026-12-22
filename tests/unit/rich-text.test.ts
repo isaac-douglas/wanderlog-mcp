@@ -365,6 +365,7 @@ describe("composeDelta – degenerate ops", () => {
       { insert: { image: "x" } },
     ]);
     expect(composeDelta([], [{ insert: "" }])).toStrictEqual([]);
+    expect(composeDelta([{ insert: "a" }], [{}])).toStrictEqual([{ insert: "a" }]);
   });
 });
 
