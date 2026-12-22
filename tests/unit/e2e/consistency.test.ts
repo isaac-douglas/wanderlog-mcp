@@ -1,0 +1,486 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- assertions poke at loosely typed trip JSON */
+import { describe, expect, it, vi } from "vitest";
+import { startWorld, until } from "../../support/harness.ts";
+import {
+  addedNote,
+  CATALOG,
+  KEY,
+  lisbonTrip,
+  noteBlock,
+  noteOps,
+  placeBlock,
+  S,
+} from "../../support/trips.ts";
+import type { TripPlan } from "../../../src/types.ts";
+
+const trip_key = KEY;
+const notePath = (section: number, block: number) => [
+  "itinerary",
+  "sections",
+  section,
+  "blocks",
+  block,
+];
+const insertNote = (section: number, value: string) => [
+  { p: notePath(section, 0), li: noteBlock(900, `${value}\n`) },
+];
+const list = (trip: TripPlan, section: number) => trip.itinerary.sections[section]!.blocks;
+
+async function world() {
+  const w = await startWorld(lisbonTrip());
+  w.fake.places = CATALOG;
+  return w;
+}
+
+type W = Awaited<ReturnType<typeof world>>;
+const readTrip = async (w: W) => (await w.call("wanderlog_get_trip", { trip_key })).text;
+const addNote = (w: W, value: string) =>
+  w.call("wanderlog_add_note", { trip_key, text: value, day: "day 2" });
+const added = (value: string) => ({
+  isError: false,
+  text: `Added note "${value}" to day 2026-05-04 in "Lisbon Getaway".`,
+});
+const day2Notes =
+  (...values: string[]) =>
+  (trip: TripPlan) =>
+    void list(trip, S.day2).push(...values.map(addedNote));
+const untouched = lisbonTrip();
+
+/** Collapses the client's backoff sleeps and records the delays it asked for. */
+function skipBackoff(): number[] {
+  const delays: number[] = [];
+  const real = globalThis.setTimeout;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+    const backoff = [2_000, 4_000, 8_000].includes(ms!);
+    if (backoff) delays.push(ms!);
+    return real(fn, backoff ? 0 : ms);
+  }) as typeof setTimeout);
+  return delays;
+}
+
+describe("reads see other people's edits", () => {
+  it("returns a remote edit on the next read, without refetching", async () => {
+    const w = await world();
+    await readTrip(w);
+    const requests = w.fake.requests.length;
+
+    await w.remoteEdit(KEY, insertNote(S.day2, "From Sam"));
+
+    expect(await readTrip(w)).toContain("📅 Mon May 4\n  • 📝 From Sam\n\n📅 Tue May 5");
+    expect(w.fake.requests.length).toBe(requests);
+    await w.expectInSync(KEY);
+  });
+
+  it("returns edits made while the connection was down", async () => {
+    const w = await world();
+    await readTrip(w);
+    await w.dropConnections();
+    w.fake.editAsOtherClient(KEY, insertNote(S.day2, "Offline"));
+
+    expect(await readTrip(w)).toContain("📅 Mon May 4\n  • 📝 Offline\n\n📅 Tue May 5");
+    await w.expectInSync(KEY);
+  });
+
+  it("acts on the current position of a target that a remote edit shifted", async () => {
+    const w = await world();
+    await readTrip(w);
+    await w.remoteEdit(KEY, insertNote(S.places, "New first"));
+
+    const result = await w.call("wanderlog_remove_place", { trip_key, place_ref: "Aquarium" });
+
+    expect(result).toEqual({
+      isError: false,
+      text: 'Removed Aquarium from "Places to visit" in "Lisbon Getaway".',
+    });
+    w.expectTrip(untouched, (t) => {
+      list(t, S.places).splice(1, 1);
+      list(t, S.places).unshift(noteBlock(900, "New first\n"));
+    });
+    await w.expectInSync(KEY);
+  });
+
+  // BUG: sharedb.ts handleOpFrame applies every op frame without checking `v`, so a redelivered
+  // remote op is applied twice and the cache grows a phantom block.
+  it.fails("applies a remote op delivered twice only once", async () => {
+    const w = await world();
+    await readTrip(w);
+
+    await w.remoteEdit(KEY, insertNote(S.day2, "Once"), 2);
+
+    await w.expectInSync(KEY);
+  });
+
+  // BUG: same cause; every later append is then computed past the end and rejected for good.
+  it.fails("can still write after a remote op was delivered twice", async () => {
+    const w = await world();
+    w.expectProblem(/^rejected op: Invalid op .* index 2 out of bounds$/);
+    await readTrip(w);
+    await w.remoteEdit(KEY, insertNote(S.day2, "Once"), 2);
+
+    await addNote(w, "first try");
+
+    expect(await addNote(w, "second try")).toEqual(added("second try"));
+  });
+});
+
+describe("dropped connections", () => {
+  it.each<[string, Record<string, unknown>, (trip: TripPlan) => void]>([
+    ["wanderlog_add_note", { text: "Back", day: "day 2" }, day2Notes("Back")],
+    [
+      "wanderlog_rename_day",
+      { day: "day 2", heading: "Sintra" },
+      (t) => void (t.itinerary.sections[S.day2]!.heading = "Sintra"),
+    ],
+    [
+      "wanderlog_remove_place",
+      { place_ref: "Aquarium" },
+      (t) => void list(t, S.places).splice(1, 1),
+    ],
+    [
+      "wanderlog_set_checklist_item",
+      { item: "transit card" },
+      (t) => void ((list(t, S.day1)[3] as any).items[0].checked = true),
+    ],
+  ])("%s resubscribes and succeeds", async (tool, args, change) => {
+    const w = await world();
+    await readTrip(w);
+    await w.dropConnections();
+
+    const result = await w.call(tool, { trip_key, ...args });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(w.fake.subscribeCount).toBe(2);
+    w.expectTrip(untouched, change);
+    await w.expectInSync(KEY);
+  });
+
+  it.each([
+    ["before the op lands", false, []],
+    ["after the op lands but before the ack", true, ["Maybe"]],
+  ])("cut %s: reports an error and then shows the truth", async (_when, applied, stored) => {
+    const w = await world();
+    w.fake.dropOnNextOp({ applied });
+
+    const result = await addNote(w, "Maybe");
+
+    expect(result).toEqual({ isError: true, text: "WebSocket closed" });
+    w.expectTrip(untouched, day2Notes(...stored));
+    expect((await readTrip(w)).includes("📝 Maybe")).toBe(applied);
+    await w.expectInSync(KEY);
+  });
+
+  // BUG: add-place.ts submits insert, note and times separately; a failure after the first
+  // leaves a bare place behind while telling the model that the whole call failed.
+  it.fails("add_place cut between its ops does not leave a half-written place", async () => {
+    const w = await world();
+    w.fake.beforeNextOp(() => {});
+    w.fake.dropOnNextOp({ applied: false });
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      day: "day 2",
+      note: "Go hungry",
+    });
+
+    const blocks = list(w.fake.trip(KEY), S.day2);
+    expect(blocks).toHaveLength(result.isError ? 0 : 1);
+  });
+});
+
+describe("concurrent writes", () => {
+  it("lands every write made at once to one trip, subscribing once", async () => {
+    const w = await world();
+    const values = ["one", "two", "three", "four", "five"];
+
+    const results = await Promise.all([
+      ...values.map((value) => addNote(w, value)),
+      w.call("wanderlog_remove_place", { trip_key, place_ref: "Aquarium" }),
+      w.call("wanderlog_rename_day", { trip_key, day: "day 2", heading: "Busy" }),
+    ]);
+
+    expect(results.filter((r) => r.isError)).toEqual([]);
+    w.expectTrip(untouched, (t) => {
+      day2Notes(...values)(t);
+      list(t, S.places).splice(1, 1);
+      t.itinerary.sections[S.day2]!.heading = "Busy";
+    });
+    expect(w.fake.ops).toHaveLength(7);
+    expect(w.fake.subscribeCount).toBe(1);
+    await w.expectInSync(KEY);
+  });
+
+  const raceElsewhere = async (w: W) => {
+    w.fake.beforeNextOp(() => w.fake.editAsOtherClient(KEY, insertNote(S.food, "Theirs")));
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+    expect(w.fake.ops[0]!.sentVersion).toBeLessThan(w.fake.version(KEY) - 1);
+  };
+
+  it("stores both sides when a remote edit races our write", async () => {
+    const w = await world();
+
+    await raceElsewhere(w);
+
+    w.expectTrip(untouched, (t) => {
+      day2Notes("Ours")(t);
+      list(t, S.food).push(noteBlock(900, "Theirs\n"));
+    });
+  });
+
+  // BUG: the server resends the op we missed; sharedb.ts applies it a second time.
+  it.fails("keeps the cache correct when a remote edit races our write", async () => {
+    const w = await world();
+
+    await raceElsewhere(w);
+
+    await w.expectInSync(KEY);
+  });
+
+  // BUG: sharedb.ts/trip-cache.ts also apply our own op as sent, not as the server rebased it.
+  it.fails("keeps the cache in order when a remote insert races ours in one list", async () => {
+    const w = await world();
+    w.fake.beforeNextOp(() => w.fake.editAsOtherClient(KEY, insertNote(S.places, "Theirs")));
+
+    // Appends after the two places; the server moves it to index 3, the client keeps index 2.
+    await w.call("wanderlog_add_note", { trip_key, text: "Ours" });
+
+    await w.expectInSync(KEY);
+  });
+});
+
+describe("rejected writes", () => {
+  it("leaves no phantom state after the server rejects an op", async () => {
+    const w = await world();
+    w.fake.rejectNextOp("Nope");
+
+    expect(await addNote(w, "Ghost")).toEqual({ isError: true, text: "Nope" });
+
+    w.expectTrip(untouched);
+    await w.expectInSync(KEY);
+    expect(await addNote(w, "Real")).toEqual(added("Real"));
+    w.expectTrip(untouched, day2Notes("Real"));
+    await w.expectInSync(KEY);
+  });
+
+  it("only fails the rejected write out of several", async () => {
+    const w = await world();
+    w.fake.rejectNextOp("Nope");
+
+    const results = await Promise.all([addNote(w, "first"), addNote(w, "second")]);
+
+    expect(results).toEqual([{ isError: true, text: "Nope" }, added("second")]);
+    w.expectTrip(untouched, day2Notes("second"));
+    await w.expectInSync(KEY);
+  });
+
+  const conflict = { isError: true, text: "Conflict from simultaneous commit" };
+
+  it("reports a simultaneous-commit conflict that did not apply", async () => {
+    const w = await world();
+    w.fake.conflictNextOp({ applied: false });
+
+    expect(await addNote(w, "Lost race")).toEqual(conflict);
+
+    w.expectTrip(untouched);
+    await w.expectInSync(KEY);
+  });
+
+  it.each([
+    ["had not applied", false, []],
+    ["had applied", true, ["Silent"]],
+  ])("shows the truth after an op that was never answered %s", async (_when, applied, stored) => {
+    const w = await world();
+    await readTrip(w);
+    const real = globalThis.setTimeout;
+    let expire: (() => void) | undefined;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      // Holds back the client's ack timeout so the test can fire it.
+      if (ms === 10_000) expire = fn;
+      return real(fn, ms);
+    }) as typeof setTimeout);
+    w.fake.ignoreNextOp({ applied });
+
+    const pending = addNote(w, "Silent");
+    await until(() => w.fake.ops.length === 1);
+    expire!();
+
+    expect(await pending).toEqual({ isError: true, text: "Submit op timeout" });
+    w.expectTrip(untouched, day2Notes(...stored));
+    expect((await readTrip(w)).includes("📝 Silent")).toBe(applied);
+    await w.expectInSync(KEY);
+  });
+
+  // BUG: shared.ts treats ws_op_rejected as proof the op did not apply and keeps the cache,
+  // but the live service can apply an op and still report a conflict.
+  it.fails("reads the truth after a conflict that had applied", async () => {
+    const w = await world();
+    w.fake.conflictNextOp({ applied: true });
+    expect(await addNote(w, "Landed")).toEqual(conflict);
+
+    expect(await readTrip(w)).toContain("📝 Landed");
+  });
+
+  // Neither is detectable from the ack; what must hold is that a fresh subscribe recovers.
+  it.each<[string, (w: W) => void, string[]]>([
+    ["lost", (w) => w.fake.loseNextOp(), []],
+    ["stored twice", (w) => w.fake.storeNextOpTwice(), ["Acked", "Acked"]],
+  ])("shows the server's truth after reconnecting when an acked write was %s", async (...row) => {
+    const [, arrange, stored] = row;
+    const w = await world();
+    arrange(w);
+    expect(await addNote(w, "Acked")).toEqual(added("Acked"));
+    w.expectTrip(untouched, (t) => void list(t, S.day2).push(...stored.map(addedNote)));
+
+    await w.dropConnections();
+
+    expect((await readTrip(w)).split("📝 Acked").length - 1).toBe(stored.length);
+    await w.expectInSync(KEY);
+  });
+
+  // BUG: add-place.ts, the three-op sequence again: a rejected note op keeps the inserted
+  // place, so a model retrying the "failed" call adds it twice.
+  it.fails("add_place with a rejected note op does not keep the place", async () => {
+    const w = await world();
+    w.fake.beforeNextOp(() => {});
+    w.fake.rejectNextOp();
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      day: "day 2",
+      note: "Go hungry",
+    });
+
+    expect(result.isError).toBe(true);
+    w.expectTrip(untouched);
+  });
+
+  it("retries a rate-limited op with backoff and applies it once", async () => {
+    const w = await world();
+    const delays = skipBackoff();
+    w.fake.rateLimitNextOps(2);
+
+    expect(await addNote(w, "Eventually")).toEqual(added("Eventually"));
+
+    expect(delays).toEqual([2_000, 4_000]);
+    w.expectTrip(untouched, day2Notes("Eventually"));
+    await w.expectInSync(KEY);
+  });
+
+  it("gives up after three retries, leaving nothing behind", async () => {
+    const w = await world();
+    const delays = skipBackoff();
+    w.fake.rateLimitNextOps(4);
+
+    expect(await addNote(w, "Never")).toEqual({
+      isError: true,
+      text: "Wanderlog rejected the request (4001): Too many requests",
+    });
+
+    expect(delays).toEqual([2_000, 4_000, 8_000]);
+    w.expectTrip(untouched);
+    await w.expectInSync(KEY);
+  });
+
+  it("holds later writes until a slow ack arrives", async () => {
+    const w = await world();
+    let release: (() => void) | undefined;
+    w.fake.beforeNextOp(() => new Promise<void>((resolve) => (release = resolve)));
+    const both = Promise.all([addNote(w, "slow"), addNote(w, "queued")]);
+    await until(() => release !== undefined);
+
+    expect(w.fake.ops).toHaveLength(1);
+    release!();
+
+    expect(await both).toEqual([added("slow"), added("queued")]);
+    w.expectTrip(untouched, day2Notes("slow", "queued"));
+    await w.expectInSync(KEY);
+  });
+
+  it("adds a place with its note and times as one consistent result", async () => {
+    const w = await world();
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      day: "day 2",
+      start_time: "10:00",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    w.expectTrip(untouched, (t) => {
+      list(t, S.day2).push({
+        ...placeBlock(expect.any(Number) as unknown as number, "Time Out Market"),
+        place: CATALOG[0],
+        addedBy: { type: "user", userId: 4242 },
+        imageSize: "small",
+        upvotedBy: [],
+        travelMode: null,
+        attachments: [],
+        imageKeys: ["photo-pid-time-out-market"],
+        startTime: "10:00",
+        text: { ops: noteOps("") },
+      } as never);
+    });
+  });
+});
+
+describe("authentication and upstream failures", () => {
+  const expired = {
+    isError: true,
+    text: "Wanderlog session invalid or expired\n\nCapture a fresh connect.sid cookie from wanderlog.com DevTools (Application → Cookies) and update WANDERLOG_COOKIE in your MCP config.\n\nNext steps:\n• Ask the user to refresh WANDERLOG_COOKIE in the MCP config, then restart the server.",
+  };
+
+  it("refuses every tool with one clear message when the cookie is bad at startup", async () => {
+    const w = await world();
+    w.fake.expireAuth();
+
+    expect(await w.call("wanderlog_list_trips")).toEqual({
+      isError: true,
+      text: "Authentication required. Update WANDERLOG_COOKIE with a valid connect.sid cookie from wanderlog.com and restart the server.",
+    });
+  });
+
+  it.each([
+    ["wanderlog_list_trips", {}],
+    ["wanderlog_get_trip", { trip_key }],
+    ["wanderlog_add_note", { trip_key, text: "x" }],
+    [
+      "wanderlog_create_trip",
+      { destination: "x", start_date: "2026-07-01", end_date: "2026-07-01" },
+    ],
+    ["wanderlog_delete_trip", { trip_key, confirm_title: "Lisbon Getaway" }],
+  ])("%s explains an expired cookie", async (tool, args) => {
+    const w = await world();
+    await w.call("wanderlog_list_trips");
+    w.fake.expireAuth();
+
+    expect(await w.call(tool, args)).toEqual(expired);
+    w.expectTrip(untouched);
+    expect(w.fake.ops).toEqual([]);
+  });
+
+  it("explains an expired cookie on a write after the connection drops", async () => {
+    const w = await world();
+    await addNote(w, "fine");
+    w.fake.expireAuth();
+    await w.dropConnections();
+
+    expect(await addNote(w, "too late")).toEqual(expired);
+    w.expectTrip(untouched, day2Notes("fine"));
+  });
+
+  it.each([
+    [500, /^Wanderlog server error 500 on \/api\/tripPlans\/home\n/],
+    [429, /^Unexpected response 429 on GET \/api\/tripPlans\/home$/],
+  ])("reports a REST %i and recovers on the next call", async (status, message) => {
+    const w = await world();
+    w.fake.failNextRequest("/api/tripPlans/home", status);
+
+    const failed = await w.call("wanderlog_list_trips");
+
+    expect(failed.isError).toBe(true);
+    expect(failed.text).toMatch(message);
+    expect((await w.call("wanderlog_list_trips")).isError).toBe(false);
+  });
+});
