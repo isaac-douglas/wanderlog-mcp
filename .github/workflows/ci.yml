@@ -49,7 +49,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [tools, other]
+        # Add or remove numbers to change the shard count; the script balances the files
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,9 +69,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: reports/incremental
-          key: mutation-${{ matrix.shard }}-${{ steps.inputs.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: mutation-${{ matrix.shard }}-${{ steps.inputs.outputs.hash }}-
-      - run: npm run test:mutation -- --shard ${{ matrix.shard }}
+          key: mutation-${{ matrix.shard }}of${{ strategy.job-total }}-${{ steps.inputs.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mutation-${{ matrix.shard }}of${{ strategy.job-total }}-${{ steps.inputs.outputs.hash }}-
+      - run: npm run test:mutation -- --shard ${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           BASELINE_REF: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.before }}
       # Failed runs save too, so the next one is not cold; cancelled ones never do
@@ -78,4 +79,4 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: reports/incremental
-          key: mutation-${{ matrix.shard }}-${{ steps.inputs.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: mutation-${{ matrix.shard }}of${{ strategy.job-total }}-${{ steps.inputs.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
