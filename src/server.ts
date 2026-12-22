@@ -166,6 +166,36 @@ type ToolArgs<Schema extends InputSchema> = Schema extends z.ZodType
     ? z.output<z.ZodObject<Schema>>
     : never;
 
+type ToolHandler<Schema extends InputSchema> = (
+  ctx: AppContext,
+  args: ToolArgs<Schema>,
+) => Promise<ToolResult>;
+
+// An optional arg the schema lacks is still assignable, yet no client could ever send it.
+type NoExtraArgs<Handler extends ToolHandler<never>, Schema extends InputSchema> = [
+  Exclude<keyof Parameters<Handler>[1], keyof ToolArgs<Schema>>,
+] extends [never]
+  ? unknown
+  : { argsMissingFromSchema: Exclude<keyof Parameters<Handler>[1], keyof ToolArgs<Schema>> };
+
+/** Registers tools behind the auth check, checking each handler's args against its schema. */
+export function toolRegistrar(server: McpServer, ctx: AppContext) {
+  return <Schema extends InputSchema, Handler extends ToolHandler<NoInfer<Schema>>>(
+    name: string,
+    config: {
+      title: string;
+      description: string;
+      inputSchema: Schema;
+      annotations?: ToolAnnotations;
+    },
+    handler: Handler & NoExtraArgs<Handler, NoInfer<Schema>>,
+  ): void => {
+    const guarded = requireAuth(ctx, (args: ToolArgs<Schema>) => handler(ctx, args));
+    // The SDK's callback type is conditional on the schema, which TS cannot resolve while generic.
+    server.registerTool(name, config, guarded as ToolCallback<Schema>);
+  };
+}
+
 const SERVER_INSTRUCTIONS = `
 You are connected to Wanderdog, an MCP server for building Wanderlog trip itineraries.
 
@@ -231,21 +261,7 @@ export function buildServer(ctx: AppContext): McpServer {
     { instructions: SERVER_INSTRUCTIONS },
   );
 
-  /** Registers a tool behind the auth check, typing the handler's args from its schema. */
-  function tool<Schema extends InputSchema>(
-    name: string,
-    config: {
-      title: string;
-      description: string;
-      inputSchema: Schema;
-      annotations?: ToolAnnotations;
-    },
-    handler: (ctx: AppContext, args: ToolArgs<NoInfer<Schema>>) => Promise<ToolResult>,
-  ): void {
-    const guarded = requireAuth(ctx, (args: ToolArgs<Schema>) => handler(ctx, args));
-    // The SDK's callback type is conditional on the schema, which TS cannot resolve while generic.
-    server.registerTool(name, config, guarded as ToolCallback<Schema>);
-  }
+  const tool = toolRegistrar(server, ctx);
 
   tool(
     "wanderlog_list_trips",
