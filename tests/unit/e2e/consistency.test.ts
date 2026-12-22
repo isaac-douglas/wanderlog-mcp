@@ -45,6 +45,12 @@ const day2Notes =
     void list(trip, S.day2).push(...values.map(addedNote));
 const untouched = lisbonTrip();
 
+/** After a refused write the client may keep or drop its cache; the next read must be right. */
+async function expectReadable(w: W) {
+  await readTrip(w);
+  await w.expectInSync(KEY);
+}
+
 /** Collapses the client's backoff sleeps and records the delays it asked for. */
 function skipBackoff(): number[] {
   const delays: number[] = [];
@@ -249,7 +255,7 @@ describe("rejected writes", () => {
     expect(await addNote(w, "Ghost")).toEqual({ isError: true, text: "Nope" });
 
     w.expectTrip(untouched);
-    await w.expectInSync(KEY);
+    await expectReadable(w);
     expect(await addNote(w, "Real")).toEqual(added("Real"));
     w.expectTrip(untouched, day2Notes("Real"));
     await w.expectInSync(KEY);
@@ -263,7 +269,7 @@ describe("rejected writes", () => {
 
     expect(results).toEqual([{ isError: true, text: "Nope" }, added("second")]);
     w.expectTrip(untouched, day2Notes("second"));
-    await w.expectInSync(KEY);
+    await expectReadable(w);
   });
 
   const conflict = { isError: true, text: "Conflict from simultaneous commit" };
@@ -275,7 +281,7 @@ describe("rejected writes", () => {
     expect(await addNote(w, "Lost race")).toEqual(conflict);
 
     w.expectTrip(untouched);
-    await w.expectInSync(KEY);
+    await expectReadable(w);
   });
 
   it.each([
@@ -323,7 +329,7 @@ describe("rejected writes", () => {
     expect(await addNote(w, "Lost")).toEqual(conflict);
 
     w.expectTrip(untouched, withTheirs);
-    await w.expectInSync(KEY);
+    await expectReadable(w);
   });
 
   // BUG: the same missing invalidation, with another editor's write arriving on the same op.
@@ -407,7 +413,7 @@ describe("rejected writes", () => {
 
     expect(delays).toEqual([2_000, 4_000, 8_000]);
     w.expectTrip(untouched);
-    await w.expectInSync(KEY);
+    await expectReadable(w);
   });
 
   it("holds later writes until a slow ack arrives", async () => {
