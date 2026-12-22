@@ -11,7 +11,7 @@ import { RestClient } from "../../src/transport/rest.ts";
 
 /**
  * Secret-leak canary. The `connect.sid` cookie is a long-lived credential.
- * Invariant #5 in docs/architecture.md: "Cookie must never appear in tool
+ * Invariant #5 in AGENTS.md: "Cookie must never appear in tool
  * responses, logs, or error messages." This test plants a sentinel cookie
  * and walks every path that might touch it — success, error, and parse
  * failure — asserting the sentinel never makes it out alive.
@@ -95,6 +95,18 @@ describe("secret-leak canary — cookie never appears in errors", () => {
   it("network errors do not include the cookie", async () => {
     fetchSpy.mockRejectedValueOnce(new Error("ECONNREFUSED"));
     await assertNoLeakFromThrowable(() => makeClient().listTrips());
+  });
+
+  // fetch quotes a header value it rejects, and RestClient copies that text
+  it.fails("a cookie containing a line break is not echoed in the error", async () => {
+    globalThis.fetch = originalFetch;
+    const client = new RestClient({
+      cookieHeader: `connect.sid=${SENTINEL}\nsecond-line`,
+      baseUrl: "http://127.0.0.1:9",
+      wsBaseUrl: "ws://127.0.0.1:9",
+      userAgent: "wanderdog-test",
+    });
+    await assertNoLeakFromThrowable(() => client.listTrips());
   });
 
   it("JSON parse errors do not include the cookie", async () => {

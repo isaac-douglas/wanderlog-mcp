@@ -9,7 +9,7 @@
 **/.DS_Store
 **/docs
 **/evals
-**/CLAUDE.md
+**/AGENTS.md
 fly.toml
 reports
 .stryker-tmp

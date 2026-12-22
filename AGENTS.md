@@ -1,0 +1,104 @@
+# Agent instructions
+
+`wanderlog-mcp` (also "Wanderdog" in code and logs) is an MCP server that lets LLM agents read and edit [Wanderlog](https://wanderlog.com) trips through Wanderlog's private web API. TypeScript, Node 22+, cookie auth. This is a fork of `shaikhspeare/wanderlog-mcp`.
+
+Setup, commands, commits, releases and upstream sync are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+**Update this file in the same change that makes it wrong.**
+
+## Workflow
+
+- Changes land on the fork's `main` without human PR review. Sonnet agents implement; an Opus agent reviews every change before it merges.
+- The safety net is `npm run verify`, CI and the mutation ratchet. Run `npm run verify` before claiming work is done.
+
+## Invariants (do not violate)
+
+If a change would require breaking one, stop and ask the user. A note marks where the wording and the current code differ; do not "fix" either without asking.
+
+1. Never assume block shape. Real trips contain `place`, `note`, `flight`, `train`, and unknown types. Always discriminate on `block.type` with a fallback.
+2. Never expose raw IDs (`place_id`, section indices, ShareDB paths) to the LLM by default. Use natural references.
+   - Note: they reach the LLM today: `block #<id>` (`annotate-place.ts:91,110`, `add-expense.ts:88`), ShareDB paths in `pathInvalid` errors (`ot/apply.ts`), and the `place_id` in "Place '…' not found" (`rest.ts` `getPlaceDetails`).
+3. Every REST response is `{success, payload}`. Always unwrap.
+   - Note: there is no `payload` key in `src/transport/rest.ts`. Data sits beside `success` under endpoint-specific keys (`user`, `tripPlan`, `data`, ...). Unwrap in `RestClient` and return the inner value. `RestClient` never checks `success`.
+4. Startup must surface auth errors clearly. The server stays alive (for hosting platform health checks) but every tool returns an auth-required error until valid credentials are provided.
+   - Note: this covers a failed auth probe (retried once on the first tool call). A missing or malformed `WANDERLOG_COOKIE` exits `src/index.ts` with status 1. `src/http.ts` authenticates each request instead.
+5. Cookie value must never appear in tool responses, logs, or error messages.
+   - Note: `RestClient.request` copies fetch's error text, so a cookie containing a line break is printed in full to stderr (`index.ts`) and into `http.ts`'s log line and response.
+6. Section indices are not stable across edits. Always resolve by `date`/`heading`/`type` from a fresh snapshot.
+7. Natural language in, natural language out: the LLM shouldn't need to touch ShareDB paths or `ChIJ...` place_ids.
+8. **All mutations go through `submitOp` in `src/tools/shared.ts`.** That helper holds the per-trip mutex, wraps the submit in try/catch, and invalidates the cache on failure. Do NOT call `ShareDBClient.submit()` directly from a tool: it bypasses parallel-safety and cache-consistency guarantees.
+   - Creating or deleting a trip and setting the currency preference are REST calls, not ops.
+9. Failed submits must invalidate the cache (`tripCache.invalidate(tripKey)`) so the next read refetches a fresh snapshot.
+   - Note: `submitOp` keeps the cache for `empty_op`, `rate_limited`, `ws_not_open` and `ws_op_rejected`, which it treats as confirmed not applied. Live testing contradicts that for some rejections (see below).
+10. Error frames in `ShareDBClient.handleFrame` must be matched by `seq` first; only fall back to `failAllPending` when the error can't be attributed. One op's error must not kill unrelated in-flight ops.
+    - Note: bare `{code}` frames (no `a`) fail all pending ops without checking `seq`.
+
+## Architecture
+
+| Layer                 | Files                                        | Role                                                                                           |
+| --------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Entry                 | `src/index.ts` (stdio), `src/http.ts` (HTTP) | Config, auth, transport                                                                        |
+| Registration          | `src/server.ts`                              | All tools, `requireAuth`, server instructions                                                  |
+| Tools                 | `src/tools/`                                 | One file per tool plus `*-shared.ts` and `shared.ts` (locking, section lookup, block builders) |
+| Resolvers, formatters | `src/resolvers/`, `src/formatters/`          | Natural-language refs to days/places/flights; trip to text                                     |
+| Cache                 | `src/cache/trip-cache.ts`                    | One live snapshot per trip, updated by ops                                                     |
+| OT                    | `src/ot/apply.ts`, `src/rich-text.ts`        | Apply JSON0 ops (and rich-text Deltas) locally                                                 |
+| Transport             | `src/transport/rest.ts`, `sharedb.ts`        | REST calls; one WebSocket per trip                                                             |
+
+- **Read:** tool → `tripCache.read` (warm snapshot; else subscribe, falling back to REST after 5 s) → formatter. Only `get_trip` does this: the other read tools use `tripCache.get`, and `search_places` and all writes use `getEntry`; both wait for the subscription.
+- **Write:** tool → `submitOp` (per-trip lock, cache entry) → resolve targets in `entry.snapshot` → build JSON0 ops → `submit` (waits for ack, retries rate limits) → `tripCache.applyLocalOp`. Other clients' ops arrive as `remoteOp` events and are applied to the snapshot.
+
+### Adding a tool
+
+1. `src/tools/<name>.ts`: export the input schema (zod), description and handler. Return `{content, isError?}`; turn `WanderlogError` into `toUserMessage()`.
+2. Register it in `src/server.ts` wrapped in `requireAuth`; update `SERVER_INSTRUCTIONS` if agents need to know when to use it.
+3. Add its success and failure case to `tests/unit/e2e/tool-cases.ts`, and every other option to `param-cases.ts`.
+4. Add unit tests and a row in the README tool table.
+
+Tool descriptions, parameter docs and error messages are prompts for other agents: write them clearly and never interpolate secrets.
+
+## Protocol facts and landmines
+
+**Observed live** (throwaway trips; causes of failures are inferred):
+
+- Handshake is `init` → `hs`; an `hs` sent before `init` is dropped. Subscribe returns `s {v, data}`. An ack is `{a:"op", v, seq, src}` with no `op`.
+- A stale op is transformed by the server, and the ops it missed are resent to the submitter even if already broadcast. Dedupe by version matters.
+- On simultaneous commits the loser gets its op back with an error and no `src`, sometimes having applied it anyway. Acked writes have been lost or stored twice. **An ack or an error does not prove the outcome:** verify against a fresh read after a conflict, and never auto-revert content we did not write.
+- A wrong `od` is accepted silently. A bad `lm` gives `ERR_OT_OP_NOT_APPLIED`. At one index, the later insert lands first.
+- Autocomplete mixes in entries with no `place_id`; `RestClient` filters them out.
+- A version from the future is refused with `ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT`.
+
+**Reported or assumed, not confirmed by us:**
+
+- `401` for a bad cookie (REST and WebSocket upgrade), `404` for an unknown trip.
+- Rate limiting is a bare `{code: 4001, message: "Too many requests"}` frame with no `a` or `seq` (a comment in `sharedb.ts` says observed).
+- New trips have an empty budget and journal; ops do not update `placeCount`.
+- Website UI edits and a socket drop mid-write have not been tested.
+
+`tests/support/fake-wanderlog.ts` models the above and is deliberately **stricter** than live: it rejects a wrong `od`/`ld`, an `oi` over an existing key without `od`, and a text delta past the end. Update its header comment when you learn something new.
+
+Also:
+
+- The default list is headed `""` or `"Places to visit"`; use `findPlacesToVisitSection`.
+- Rich-text lengths are in Quill units, where an embed counts as 1 (`quillLength`), not string length.
+
+## Testing
+
+- Keep unit coverage at **100%** with assertions that would fail if the code were wrong. No coverage padding. 100% is the target: the floors in `vitest.config.ts` are lower; raise them as coverage improves and never lower them.
+- A bug fix starts with a failing test.
+- `it.fails` marks a known bug; the `it.fails` tests are the bug list. When you fix one, turn it into `it`.
+- Every tool option needs an e2e case in `tests/unit/e2e/`. The suite fails if a parameter is unused or leaving an optional one out changes nothing asserted.
+- E2E tests run the real server against the fake through an MCP client. Teardown fails on unexpected requests or refused ops.
+- `.only` is rejected by vitest; lint rejects `skip`/`todo` in unit tests.
+- **Mutation ratchet** (`npm run test:mutation -- src/path.ts`): for each file, surviving plus uncovered mutants may not exceed its number in `mutation-baseline.json`; a file not listed may leave 10%. After killing mutants, run with `--update-baseline` to lock in the gain. CI runs it on every push to `main` and every PR.
+- Raising a baseline number (CI warns) or adding `// Stryker disable` needs a justification: in the commit message for a raise, in the comment for a disable (lint requires one).
+- Run unit tests with `npm test`. Bare `vitest run` also picks up the live tests.
+
+**Live tests** (`npm run test:integration`, `npm run probe`) hit real wanderlog.com. `probe.mjs` sends `WANDERLOG_COOKIE` as the whole header, so it needs the `connect.sid=` prefix. Run them for `src/transport/**` or `src/tools/**` changes when credentials are available. Only touch throwaway trips you created: set `WANDERLOG_TRIP_KEY` to one (some tests otherwise default to a key that is not ours).
+
+## Don't
+
+- Never print, log or commit the cookie (`connect.sid`, in `.env`). You don't need to see it: the auth probe says whether it works.
+- Don't add dependencies without a reason (we use native `fetch`, no HTTP client library). State the reason in the commit.
+- Don't write comments that say what code does; comment only a non-obvious _why_.
+- Don't skip the startup auth probe.

@@ -15,4 +15,4 @@
 - [ ] Changed a tool description, parameter doc, or error message
       (these are prompts shipped to other agents — review for
       injection risk and clarity)
-- [ ] Changed or relaxed an invariant in `docs/architecture.md`
+- [ ] Changed or relaxed an invariant in `AGENTS.md`
