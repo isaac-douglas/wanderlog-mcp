@@ -124,9 +124,6 @@ export class ShareDBClient extends EventEmitter {
       this.ws = ws;
       this.handshakeComplete = false;
       this.subscribed = false;
-      // Every listener below is bound to this particular socket. Once a newer
-      // socket replaces it, its late events must not touch shared client state.
-      const isStale = () => this.ws !== ws;
       let settled = false;
       let connected = false;
 
@@ -148,7 +145,6 @@ export class ShareDBClient extends EventEmitter {
       }, 10_000);
 
       ws.on("message", (raw) => {
-        if (isStale()) return;
         const text = raw.toString();
         let msg: unknown;
         try {
@@ -175,7 +171,6 @@ export class ShareDBClient extends EventEmitter {
 
       ws.on("close", (code: number) => {
         clearTimeout(handshakeTimeout);
-        if (isStale()) return;
         fail(
           new WanderlogError("WebSocket closed before ShareDB handshake completed", "ws_closed"),
         );
@@ -194,7 +189,6 @@ export class ShareDBClient extends EventEmitter {
 
       ws.on("unexpected-response", (_req, res) => {
         clearTimeout(handshakeTimeout);
-        if (isStale()) return;
         if (res.statusCode === 401 || res.statusCode === 403) {
           fail(new WanderlogAuthError());
         } else {
@@ -206,13 +200,14 @@ export class ShareDBClient extends EventEmitter {
 
       ws.on("error", (err: Error) => {
         clearTimeout(handshakeTimeout);
-        if (isStale()) return;
         fail(err);
       });
     });
   }
 
   private retireSocket(): void {
+    // Removing every listener is what keeps a replaced socket's late events
+    // away from shared client state.
     const old = this.ws;
     if (!old) return;
     this.ws = undefined;
@@ -403,13 +398,10 @@ export class ShareDBClient extends EventEmitter {
 
     const ack = await new Promise<SubscribeAckFrame>((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (this.subscribePending === pending) {
-          this.subscribePending = undefined;
-          reject(new WanderlogError("Subscribe timeout", "subscribe_timeout"));
-        }
+        this.subscribePending = undefined;
+        reject(new WanderlogError("Subscribe timeout", "subscribe_timeout"));
       }, 10_000);
-      const pending = { resolve, reject, timer };
-      this.subscribePending = pending;
+      this.subscribePending = { resolve, reject, timer };
       try {
         this.send({ a: "s", c: "TripPlans", d: this.tripKey });
       } catch (err) {
@@ -457,10 +449,8 @@ export class ShareDBClient extends EventEmitter {
 
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (this.pendingOps.has(seq)) {
-          this.pendingOps.delete(seq);
-          reject(new WanderlogError("Submit op timeout", "submit_timeout"));
-        }
+        this.pendingOps.delete(seq);
+        reject(new WanderlogError("Submit op timeout", "submit_timeout"));
       }, 10_000);
       this.pendingOps.set(seq, { resolve, reject, timer });
       try {
