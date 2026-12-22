@@ -4,6 +4,7 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { validatePosition } from "./organization-shared.js";
 import { isCustomSection, resolveSectionRef, submitOp } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const reorderSectionsInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the custom list to reorder."),
@@ -24,11 +25,8 @@ type Args = {
   position: number;
 };
 
-export async function reorderSections(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function reorderSections(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const resolved = resolveSectionRef(trip, args.section);
@@ -92,19 +90,8 @@ export async function reorderSections(
       };
     });
 
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Placed custom section "${result.heading}" at position ${args.position} in "${result.tripTitle}".`,
-        },
-      ],
-    };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(
+      `Placed custom section "${result.heading}" at position ${args.position} in "${result.tripTitle}".`,
+    );
+  });
 }

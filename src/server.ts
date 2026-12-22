@@ -1,5 +1,8 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { z } from "zod";
 import type { AppContext } from "./context.js";
+import { errorResult, type ToolResult } from "./tools/tool-result.js";
 import { VERSION } from "./version.js";
 import {
   addChecklist,
@@ -123,20 +126,9 @@ import {
   addCarRentalInputSchema,
 } from "./tools/add-car-rental.js";
 
-const AUTH_ERROR_RESPONSE = {
-  content: [
-    {
-      type: "text" as const,
-      text: "Authentication required. Update WANDERLOG_COOKIE with a valid connect.sid cookie from wanderlog.com and restart the server.",
-    },
-  ],
-  isError: true,
-};
-
-type ToolHandler = (args: Record<string, unknown>) => Promise<{
-  content: { type: "text"; text: string }[];
-  isError?: boolean;
-}>;
+const AUTH_ERROR_RESPONSE = errorResult(
+  "Authentication required. Update WANDERLOG_COOKIE with a valid connect.sid cookie from wanderlog.com and restart the server.",
+);
 
 const lazyAuthAttempts = new WeakMap<AppContext, Promise<boolean>>();
 
@@ -159,12 +151,20 @@ async function ensureAuthenticated(ctx: AppContext): Promise<boolean> {
   return attempt;
 }
 
-export function requireAuth(ctx: AppContext, handler: ToolHandler) {
-  return async (args: Record<string, unknown>) => {
+export function requireAuth<Args>(ctx: AppContext, handler: (args: Args) => Promise<ToolResult>) {
+  return async (args: Args) => {
     if (!(await ensureAuthenticated(ctx))) return AUTH_ERROR_RESPONSE;
     return handler(args);
   };
 }
+
+type InputSchema = z.ZodRawShape | z.ZodType;
+
+type ToolArgs<Schema extends InputSchema> = Schema extends z.ZodType
+  ? z.output<Schema>
+  : Schema extends z.ZodRawShape
+    ? z.output<z.ZodObject<Schema>>
+    : never;
 
 const SERVER_INSTRUCTIONS = `
 You are connected to Wanderdog, an MCP server for building Wanderlog trip itineraries.
@@ -231,99 +231,113 @@ export function buildServer(ctx: AppContext): McpServer {
     { instructions: SERVER_INSTRUCTIONS },
   );
 
-  server.registerTool(
+  /** Registers a tool behind the auth check, typing the handler's args from its schema. */
+  function tool<Schema extends InputSchema>(
+    name: string,
+    config: {
+      title: string;
+      description: string;
+      inputSchema: Schema;
+      annotations?: ToolAnnotations;
+    },
+    handler: (ctx: AppContext, args: ToolArgs<NoInfer<Schema>>) => Promise<ToolResult>,
+  ): void {
+    const guarded = requireAuth(ctx, (args: ToolArgs<Schema>) => handler(ctx, args));
+    // The SDK's callback type is conditional on the schema, which TS cannot resolve while generic.
+    server.registerTool(name, config, guarded as ToolCallback<Schema>);
+  }
+
+  tool(
     "wanderlog_list_trips",
     {
       title: "List Wanderlog trips",
       description: listTripsDescription,
       inputSchema: listTripsInputSchema,
     },
-    requireAuth(ctx, async (args) => listTrips(ctx, args as Parameters<typeof listTrips>[1])),
+    listTrips,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_get_trip",
     {
       title: "Get a Wanderlog trip",
       description: getTripDescription,
       inputSchema: getTripInputSchema,
     },
-    requireAuth(ctx, async (args) => getTrip(ctx, args as Parameters<typeof getTrip>[1])),
+    getTrip,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_get_trip_url",
     {
       title: "Get the wanderlog.com URL for a trip",
       description: getTripUrlDescription,
       inputSchema: getTripUrlInputSchema,
     },
-    requireAuth(ctx, async (args) => getTripUrl(ctx, args as Parameters<typeof getTripUrl>[1])),
+    getTripUrl,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_get_trip_forwarding_email",
     {
       title: "Get a trip's email-import address",
       description: getTripForwardingEmailDescription,
       inputSchema: getTripForwardingEmailInputSchema,
     },
-    requireAuth(ctx, async (args) =>
-      getTripForwardingEmail(ctx, args as Parameters<typeof getTripForwardingEmail>[1]),
-    ),
+    getTripForwardingEmail,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_search_places",
     {
       title: "Search places near a Wanderlog trip",
       description: searchPlacesDescription,
       inputSchema: searchPlacesInputSchema,
     },
-    requireAuth(ctx, async (args) => searchPlaces(ctx, args as Parameters<typeof searchPlaces>[1])),
+    searchPlaces,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_search_guides",
     {
       title: "Search Wanderlog travel guides",
       description: searchGuidesDescription,
       inputSchema: searchGuidesInputSchema,
     },
-    requireAuth(ctx, async (args) => searchGuides(ctx, args as Parameters<typeof searchGuides>[1])),
+    searchGuides,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_get_guide",
     {
       title: "Read a Wanderlog travel guide",
       description: getGuideDescription,
       inputSchema: getGuideInputSchema,
     },
-    requireAuth(ctx, async (args) => getGuide(ctx, args as Parameters<typeof getGuide>[1])),
+    getGuide,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_search_hotels",
     {
       title: "Search hotels for a destination",
       description: searchHotelsDescription,
       inputSchema: searchHotelsInputSchema,
     },
-    requireAuth(ctx, async (args) => searchHotels(ctx, args as Parameters<typeof searchHotels>[1])),
+    searchHotels,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_create_trip",
     {
       title: "Create a Wanderlog trip",
       description: createTripDescription,
       inputSchema: createTripInputSchema,
     },
-    requireAuth(ctx, async (args) => createTrip(ctx, args as Parameters<typeof createTrip>[1])),
+    createTrip,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_delete_trip",
     {
       title: "Permanently delete a Wanderlog trip",
@@ -336,220 +350,210 @@ export function buildServer(ctx: AppContext): McpServer {
         openWorldHint: false,
       },
     },
-    requireAuth(ctx, async (args) => deleteTrip(ctx, args as Parameters<typeof deleteTrip>[1])),
+    deleteTrip,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_add_place",
     {
       title: "Add a place to a Wanderlog trip",
       description: addPlaceDescription,
       inputSchema: addPlaceInputSchema,
     },
-    requireAuth(ctx, async (args) => addPlace(ctx, args as Parameters<typeof addPlace>[1])),
+    addPlace,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_add_hotel",
     {
       title: "Add a hotel booking to a Wanderlog trip",
       description: addHotelDescription,
       inputSchema: addHotelInputSchema,
     },
-    requireAuth(ctx, async (args) => addHotel(ctx, args as Parameters<typeof addHotel>[1])),
+    addHotel,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_add_note",
     {
       title: "Add a note to a Wanderlog trip",
       description: addNoteDescription,
       inputSchema: addNoteInputSchema,
     },
-    requireAuth(ctx, async (args) => addNote(ctx, args as Parameters<typeof addNote>[1])),
+    addNote,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_add_checklist",
     {
       title: "Add a checklist to a Wanderlog trip",
       description: addChecklistDescription,
       inputSchema: addChecklistInputSchema,
     },
-    requireAuth(ctx, async (args) => addChecklist(ctx, args as Parameters<typeof addChecklist>[1])),
+    addChecklist,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_annotate_place",
     {
       title: "Update a place with notes, times, or both",
       description: annotatePlaceDescription,
       inputSchema: annotatePlaceInputSchema,
     },
-    requireAuth(ctx, async (args) =>
-      annotatePlace(ctx, args as Parameters<typeof annotatePlace>[1]),
-    ),
+    annotatePlace,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_add_expense",
     {
       title: "Add a budget expense to a Wanderlog trip",
       description: addExpenseDescription,
       inputSchema: addExpenseInputSchema,
     },
-    requireAuth(ctx, async (args) => addExpense(ctx, args as Parameters<typeof addExpense>[1])),
+    addExpense,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_list_expenses",
     {
       title: "List budget expenses on a Wanderlog trip",
       description: listExpensesDescription,
       inputSchema: listExpensesInputSchema,
     },
-    requireAuth(ctx, async (args) => listExpenses(ctx, args as Parameters<typeof listExpenses>[1])),
+    listExpenses,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_remove_expense",
     {
       title: "Remove a budget expense from a Wanderlog trip",
       description: removeExpenseDescription,
       inputSchema: removeExpenseInputSchema,
     },
-    requireAuth(ctx, async (args) =>
-      removeExpense(ctx, args as Parameters<typeof removeExpense>[1]),
-    ),
+    removeExpense,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_edit_expense",
     {
       title: "Edit a budget expense on a Wanderlog trip",
       description: editExpenseDescription,
       inputSchema: editExpenseInputSchema,
     },
-    requireAuth(ctx, async (args) => editExpense(ctx, args as Parameters<typeof editExpense>[1])),
+    editExpense,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_remove_place",
     {
       title: "Remove a place from a Wanderlog trip",
       description: removePlaceDescription,
       inputSchema: removePlaceInputSchema,
     },
-    requireAuth(ctx, async (args) => removePlace(ctx, args as Parameters<typeof removePlace>[1])),
+    removePlace,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_move_block",
     {
       title: "Move a block within its itinerary section",
       description: moveBlockDescription,
       inputSchema: moveBlockInputSchema,
     },
-    requireAuth(ctx, async (args) => moveBlock(ctx, args as Parameters<typeof moveBlock>[1])),
+    moveBlock,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_edit_note",
     {
       title: "Edit note content in a Wanderlog trip",
       description: editNoteDescription,
       inputSchema: editNoteInputSchema,
     },
-    requireAuth(ctx, async (args) => editNote(ctx, args as Parameters<typeof editNote>[1])),
+    editNote,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_set_checklist_item",
     {
       title: "Tick or untick a checklist item in a Wanderlog trip",
       description: setChecklistItemDescription,
       inputSchema: setChecklistItemInputSchema,
     },
-    requireAuth(ctx, async (args) =>
-      setChecklistItem(ctx, args as Parameters<typeof setChecklistItem>[1]),
-    ),
+    setChecklistItem,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_remove_note",
     {
       title: "Remove a note from a Wanderlog trip",
       description: removeNoteDescription,
       inputSchema: removeNoteInputSchema,
     },
-    requireAuth(ctx, async (args) => removeNote(ctx, args as Parameters<typeof removeNote>[1])),
+    removeNote,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_update_trip_dates",
     {
       title: "Update a Wanderlog trip's date range",
       description: updateTripDatesDescription,
       inputSchema: updateTripDatesInputSchema,
     },
-    requireAuth(ctx, async (args) =>
-      updateTripDates(ctx, args as Parameters<typeof updateTripDates>[1]),
-    ),
+    updateTripDates,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_rename_day",
     {
       title: "Rename a day heading in a Wanderlog trip",
       description: renameDayDescription,
       inputSchema: renameDayInputSchema,
     },
-    requireAuth(ctx, async (args) => renameDay(ctx, args as Parameters<typeof renameDay>[1])),
+    renameDay,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_list_journal",
     {
       title: "List journal stops in a Wanderlog trip",
       description: listJournalDescription,
       inputSchema: listJournalInputSchema,
     },
-    requireAuth(ctx, async (args) => listJournal(ctx, args as Parameters<typeof listJournal>[1])),
+    listJournal,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_add_journal",
     {
       title: "Add a journal stop to a Wanderlog trip",
       description: addJournalDescription,
       inputSchema: addJournalInputSchema,
     },
-    requireAuth(ctx, async (args) => addJournal(ctx, args as Parameters<typeof addJournal>[1])),
+    addJournal,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_edit_journal",
     {
       title: "Edit a journal stop or summary in a Wanderlog trip",
       description: editJournalDescription,
       inputSchema: editJournalInputSchema,
     },
-    requireAuth(ctx, async (args) => editJournal(ctx, args as Parameters<typeof editJournal>[1])),
+    editJournal,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_remove_journal",
     {
       title: "Remove a journal stop from a Wanderlog trip",
       description: removeJournalDescription,
       inputSchema: removeJournalInputSchema,
     },
-    requireAuth(ctx, async (args) =>
-      removeJournal(ctx, args as Parameters<typeof removeJournal>[1]),
-    ),
+    removeJournal,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_add_section",
     {
       title: "Add a custom section to a Wanderlog trip",
@@ -562,10 +566,10 @@ export function buildServer(ctx: AppContext): McpServer {
         openWorldHint: false,
       },
     },
-    requireAuth(ctx, async (args) => addSection(ctx, args as Parameters<typeof addSection>[1])),
+    addSection,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_update_section",
     {
       title: "Rename a custom section in a Wanderlog trip",
@@ -578,12 +582,10 @@ export function buildServer(ctx: AppContext): McpServer {
         openWorldHint: false,
       },
     },
-    requireAuth(ctx, async (args) =>
-      updateSection(ctx, args as Parameters<typeof updateSection>[1]),
-    ),
+    updateSection,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_delete_section",
     {
       title: "Delete a custom section from a Wanderlog trip",
@@ -596,12 +598,10 @@ export function buildServer(ctx: AppContext): McpServer {
         openWorldHint: false,
       },
     },
-    requireAuth(ctx, async (args) =>
-      deleteSection(ctx, args as Parameters<typeof deleteSection>[1]),
-    ),
+    deleteSection,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_move_place",
     {
       title: "Move a place to another list or day",
@@ -614,10 +614,10 @@ export function buildServer(ctx: AppContext): McpServer {
         openWorldHint: false,
       },
     },
-    requireAuth(ctx, async (args) => movePlace(ctx, args as Parameters<typeof movePlace>[1])),
+    movePlace,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_reorder_places",
     {
       title: "Reorder places within a list or day",
@@ -630,12 +630,10 @@ export function buildServer(ctx: AppContext): McpServer {
         openWorldHint: false,
       },
     },
-    requireAuth(ctx, async (args) =>
-      reorderPlaces(ctx, args as Parameters<typeof reorderPlaces>[1]),
-    ),
+    reorderPlaces,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_reorder_sections",
     {
       title: "Reorder custom lists",
@@ -648,12 +646,10 @@ export function buildServer(ctx: AppContext): McpServer {
         openWorldHint: false,
       },
     },
-    requireAuth(ctx, async (args) =>
-      reorderSections(ctx, args as Parameters<typeof reorderSections>[1]),
-    ),
+    reorderSections,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_sort_day",
     {
       title: "Sort a day's timed stops chronologically",
@@ -666,30 +662,30 @@ export function buildServer(ctx: AppContext): McpServer {
         openWorldHint: false,
       },
     },
-    requireAuth(ctx, async (args) => sortDay(ctx, args as Parameters<typeof sortDay>[1])),
+    sortDay,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_add_transit",
     {
       title: "Add a ferry, bus, or train leg",
       description: addTransitDescription,
       inputSchema: addTransitInputSchema,
     },
-    requireAuth(ctx, async (args) => addTransit(ctx, args as Parameters<typeof addTransit>[1])),
+    addTransit,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_add_car_rental",
     {
       title: "Add a rental car",
       description: addCarRentalDescription,
       inputSchema: addCarRentalInputSchema,
     },
-    requireAuth(ctx, async (args) => addCarRental(ctx, args as Parameters<typeof addCarRental>[1])),
+    addCarRental,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_add_flight",
     {
       title: "Add a flight",
@@ -702,10 +698,10 @@ export function buildServer(ctx: AppContext): McpServer {
         openWorldHint: false,
       },
     },
-    requireAuth(ctx, async (args) => addFlight(ctx, args as Parameters<typeof addFlight>[1])),
+    addFlight,
   );
 
-  server.registerTool(
+  tool(
     "wanderlog_edit_flight",
     {
       title: "Edit a flight",
@@ -718,7 +714,7 @@ export function buildServer(ctx: AppContext): McpServer {
         openWorldHint: false,
       },
     },
-    requireAuth(ctx, async (args) => editFlight(ctx, args as Parameters<typeof editFlight>[1])),
+    editFlight,
   );
 
   return server;

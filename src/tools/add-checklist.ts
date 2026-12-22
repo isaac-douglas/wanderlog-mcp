@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { buildChecklistBlock, findBlockTargetSection, requireUserId, submitOp } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addChecklistInputSchema = {
   trip_key: z
@@ -60,11 +60,8 @@ type Args = {
   section?: string;
 };
 
-export async function addChecklist(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const userId = requireUserId(ctx);
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
@@ -82,12 +79,6 @@ export async function addChecklist(
 
     const titlePart = args.title ? `"${args.title}" ` : "";
     const text = `Added checklist ${titlePart}(${args.items.length} items) to ${result.targetLabel} in "${result.tripTitle}".`;
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(text);
+  });
 }

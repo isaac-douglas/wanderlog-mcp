@@ -1,10 +1,11 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
+import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { Expense } from "../types.js";
 import { findExpenseMatches, formatCandidateList, formatExpense } from "./expenses-shared.js";
 import { submitOp } from "./shared.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const editExpenseInputSchema = {
   trip_key: z.string().min(1).describe("The trip whose expense to edit."),
@@ -154,11 +155,8 @@ function buildEditOps(
   return { ops, changes };
 }
 
-export async function editExpense(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function editExpense(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     const hasNewValue =
       args.new_description !== undefined ||
       args.new_amount !== undefined ||
@@ -184,29 +182,16 @@ export async function editExpense(
       }
       if (matches.length > 1) {
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `"${args.description}" matches ${matches.length} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.`,
-              },
-            ],
-            isError: true,
-          },
+          response: errorResult(
+            `"${args.description}" matches ${matches.length} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.`,
+          ),
         };
       }
       const { index, expense } = matches[0]!;
       const { ops, changes } = buildEditOps(expense, index, args);
       if (ops.length === 0) {
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `No changes — ${formatExpense(expense)} already has those values.`,
-              },
-            ],
-          },
+          response: textResult(`No changes — ${formatExpense(expense)} already has those values.`),
         };
       }
       await submit(ops);
@@ -214,19 +199,8 @@ export async function editExpense(
     });
     if ("response" in result && result.response) return result.response;
 
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Updated expense ${formatExpense(result.expense)} in "${result.tripTitle}": ${result.changes.join(", ")}.`,
-        },
-      ],
-    };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(
+      `Updated expense ${formatExpense(result.expense)} in "${result.tripTitle}": ${result.changes.join(", ")}.`,
+    );
+  });
 }

@@ -14,6 +14,7 @@ import {
   submitOp,
   validateTimeInputs,
 } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const annotatePlaceInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the place."),
@@ -60,11 +61,8 @@ type Args = {
   end_time?: string;
 };
 
-export async function annotatePlace(
-  ctx: AppContext,
-  args: Args,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
-  try {
+export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolResult> {
+  return runTool(async () => {
     validateTimeInputs(args.start_time, args.end_time);
     if (!args.note && !args.start_time && !args.end_time) {
       throw new WanderlogValidationError(
@@ -93,14 +91,9 @@ export async function annotatePlace(
           return `  ${i + 1}. ${name} (${loc})`;
         });
         return {
-          response: {
-            content: [
-              {
-                type: "text" as const,
-                text: `Multiple places match "${args.place}":\n${lines.join("\n")}\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st ${args.place}").`,
-              },
-            ],
-          },
+          response: textResult(
+            `Multiple places match "${args.place}":\n${lines.join("\n")}\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st ${args.place}").`,
+          ),
         };
       }
 
@@ -192,12 +185,6 @@ export async function annotatePlace(
       const preview = args.note.length > 60 ? `${args.note.slice(0, 57)}…` : args.note;
       parts.push(`Note: "${preview}"`);
     }
-    return { content: [{ type: "text", text: parts.join(" ") }] };
-  } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
-  }
+    return textResult(parts.join(" "));
+  });
 }
