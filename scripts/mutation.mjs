@@ -1,12 +1,14 @@
-// Mutation testing. Usage: mutation.mjs [--shard tools|other | <src files...>] [--update-baseline]
+// Mutation testing. Usage: mutation.mjs [--shard i/n | <src files...>] [--update-baseline]
 // `--hash` prints the cache key for incremental results.
 //
 // The break threshold is a per-file ratchet: a file's undetected mutants may not
 // exceed mutation-baseline.json, and a new file may leave 10% of its own. One
 // average, Stryker's threshold, would let strong files hide a weak edit.
+import { Instrumenter } from "@stryker-mutator/instrumenter";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import ts from "typescript";
 
 const BASELINE = "mutation-baseline.json";
 const REPORT = "reports/mutation/mutation.json";
@@ -73,6 +75,69 @@ function ratchet(files, update) {
   return ok;
 }
 
+/** Each file's expected run time: its mutants, counting those outside every function 5 times. */
+async function weigh(files) {
+  const logger = { isDebugEnabled: () => false, debug() {}, info() {} };
+  const { mutants } = await new Instrumenter(logger).instrument(
+    files.map((name) => ({ name, mutate: true, content: readFileSync(name, "utf8") })),
+    { plugins: null, excludedMutations: [], ignorers: [] },
+  );
+  return new Map(
+    files.map((file) => {
+      const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
+      const bodies = [];
+      const visit = (node) => {
+        if (ts.isFunctionLike(node) && node.body) {
+          bodies.push([node.body.getStart(source), node.body.end]);
+        } else ts.forEachChild(node, visit);
+      };
+      visit(source);
+      let weight = 0;
+      for (const { fileName, location } of mutants) {
+        if (fileName !== file) continue;
+        const at = source.getPositionOfLineAndCharacter(location.start.line, location.start.column);
+        // Code that runs on import is tested against every related test, not just a few
+        weight += bodies.some(([from, to]) => at >= from && at < to) ? 1 : 5;
+      }
+      return [file, weight];
+    }),
+  );
+}
+
+// Each file goes to the first shard, in an order hashed from its name, that has
+// room. Unlike filling the emptiest shard, this lets an edit move very few files,
+// so each shard's cached results stay useful
+function split(weights, count) {
+  const room = ([...weights.values()].reduce((a, b) => a + b, 0) / count) * 1.05;
+  const rank = (text) => createHash("sha256").update(text).digest("hex");
+  const shards = Array.from({ length: count }, () => ({ files: [], weight: 0 }));
+  // Big files first, while there is still room for them
+  const big = (file) => Number(weights.get(file) > room / 4);
+  for (const file of [...weights.keys()].sort().sort((a, b) => big(b) - big(a))) {
+    const weight = weights.get(file);
+    const preferred = shards
+      .map((shard, i) => ({ shard, order: rank(`${file}#${i}`) }))
+      .sort((a, b) => a.order.localeCompare(b.order))
+      .find(({ shard }) => shard.weight + weight <= room)?.shard;
+    const shard = preferred ?? shards.toSorted((a, b) => a.weight - b.weight)[0];
+    shard.files.push(file);
+    shard.weight += weight;
+  }
+  return shards.map((shard) => shard.files);
+}
+
+async function shardFiles(sources, spec) {
+  const [index, count] = String(spec).split("/").map(Number);
+  if (!(index >= 1 && index <= count)) throw new Error(`no such shard: ${spec}`);
+  const shards = split(await weigh(sources), count);
+  const assigned = shards.flat();
+  const missing = sources.filter((file) => !assigned.includes(file));
+  if (assigned.length !== sources.length || missing.length > 0) {
+    throw new Error(`shards do not cover src exactly once: missing ${missing.join(", ")}`);
+  }
+  return shards[index - 1];
+}
+
 const args = process.argv.slice(2).filter((arg) => arg !== "--update-baseline");
 if (args[0] === "--hash") {
   console.log(key);
@@ -80,12 +145,8 @@ if (args[0] === "--hash") {
   const sources = readdirSync("src", { recursive: true })
     .filter((file) => file.endsWith(".ts"))
     .map((file) => `src/${file}`);
-  // "other" is a remainder, so a new folder cannot fall outside every shard
-  const shards = {
-    tools: sources.filter((file) => file.startsWith("src/tools/")),
-    other: sources.filter((file) => !file.startsWith("src/tools/")),
-  };
-  const files = args[0] === "--shard" ? shards[args[1]] : args.length > 0 ? args : sources;
+  const files =
+    args[0] === "--shard" ? await shardFiles(sources, args[1]) : args.length > 0 ? args : sources;
   if (!files?.length) throw new Error(`nothing to mutate for: ${args.join(" ")}`);
 
   // A stale report must not stand in for a run that produced none
