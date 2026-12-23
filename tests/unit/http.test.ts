@@ -821,7 +821,9 @@ describe("HTTP hardening", () => {
     await remove("100");
     expect(closeAll).toHaveBeenCalledOnce();
     const dropped = closeAll.mock.contexts[0] as { get: (key: string) => unknown };
-    expect(() => dropped.get("trip")).toThrow("This session was closed");
+    expect(() => dropped.get("trip")).toThrow(
+      expect.objectContaining({ message: "This session was closed", code: "ws_closed" }) as Error,
+    );
 
     getUser.mockClear();
     await remove("0");
@@ -850,9 +852,12 @@ describe("HTTP hardening", () => {
   it("refuses a header that only seems to hold the session cookie", async () => {
     await start();
 
-    await expect(
-      send("/mcp", { method: "DELETE", auth: "Bearer xconnect.sid=s%3A7" }),
-    ).resolves.toMatchObject({ status: 403 });
+    const response = await send("/mcp", { method: "DELETE", auth: "Bearer xconnect.sid=s%3A7" });
+
+    expect(response.status).toBe(403);
+    expect(JSON.stringify(response.body)).toContain(
+      "WANDERLOG_COOKIE does not look like a connect.sid cookie",
+    );
     expect(fake.requests).toEqual([]);
   });
 
@@ -957,6 +962,72 @@ describe("HTTP hardening", () => {
     await vi.waitFor(() => {
       expect(fake.connectionCount).toBe(0);
     });
+  });
+
+  it.each(["new", "already open"])(
+    "keeps a session until the last request on it ends, the login %s",
+    async (state) => {
+      await anyCookie();
+      await start();
+      if (state === "already open") await remove("ua");
+      const { held, finish } = holdRequests();
+      const arrive = async (n: number) => {
+        await vi.waitFor(() => {
+          expect(held).toHaveLength(n);
+        });
+      };
+
+      const first = post("ua");
+      const second = post("ua");
+      await arrive(2);
+      must(held.shift()).writeHead(200).end();
+      await Promise.race([first, second]);
+      // A request that is not a POST lets go once, not twice
+      const other = remove("ua");
+      await arrive(2);
+      must(held.pop()).writeHead(200).end();
+      await other;
+      const rest = [post("ub"), post("uc")];
+      await arrive(3);
+
+      await expect(post("ud")).resolves.toEqual(busy);
+      finish();
+      await Promise.all([first, second, ...rest]);
+    },
+  );
+
+  it("counts a session's idle time from the end of its last request", async () => {
+    const getUser = await anyCookie();
+    await start();
+    const { held, finish } = holdRequests();
+    const long = post("ua");
+    await vi.waitFor(() => {
+      expect(held).toHaveLength(1);
+    });
+    await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    /** Serves a request at once, leaving the first one held. */
+    const serve = async (cookie: string) => {
+      const reply = remove(cookie);
+      await vi.waitFor(() => {
+        expect(held).toHaveLength(2);
+      });
+      must(held.pop()).writeHead(200).end();
+      await reply;
+    };
+    await serve("ub");
+    await serve("uc");
+    finish();
+    await long;
+
+    // ub is now the longest unused, and ua is not due to be swept
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+    vi.mocked(StreamableHTTPServerTransport.prototype.handleRequest).mockRestore();
+    await remove("ud");
+    getUser.mockClear();
+    await remove("ua");
+    expect(getUser).not.toHaveBeenCalled();
+    await remove("ub");
+    expect(getUser).toHaveBeenCalledOnce();
   });
 
   it("lets a GET stream, which calls nothing, hold no session", async () => {

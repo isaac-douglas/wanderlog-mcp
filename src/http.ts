@@ -159,7 +159,6 @@ async function acquire(cookieRaw: string): Promise<{ key: string; session: Sessi
   const cached = sessions.get(key);
   if (cached) {
     cached.holds++;
-    touch(key, cached);
     return { key, session: cached };
   }
 

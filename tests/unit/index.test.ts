@@ -268,6 +268,27 @@ describe("stdio entry point", () => {
     expect(exits).toEqual([]);
   });
 
+  it.each([
+    ["stdin end", "waits for a read still pending", []],
+    ["stdout error", "does not wait for a read", [0]],
+  ])("on %s %s", async (event, _what, exitsAtOnce) => {
+    await start();
+    const { trackRead } = await import("../../src/lifecycle.js");
+    let finish!: () => void;
+    void trackRead(new Promise<void>((resolve) => (finish = resolve)));
+
+    must(streams.get(event))();
+    // Longer than a shutdown with nothing to wait for takes
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(exits).toEqual(exitsAtOnce);
+    finish();
+
+    await vi.waitFor(() => {
+      expect(exits).toEqual([0]);
+    });
+    expect(stderr.join("")).not.toContain("gave up");
+  });
+
   it("says so when a change outlasts the wait", async () => {
     await start();
     const { trackWrite, SHUTDOWN_WAIT_MS } = await import("../../src/lifecycle.js");
