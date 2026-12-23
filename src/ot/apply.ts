@@ -2,7 +2,6 @@ import { isDeepStrictEqual } from "node:util";
 import { WanderlogError } from "../errors.js";
 import { composeDelta, type DeltaOp } from "../rich-text.js";
 import type { TripPlan } from "../types.js";
-import { defined } from "../guards.js";
 
 export interface Json0Op {
   p: (string | number)[];
@@ -96,7 +95,7 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
     }
     pathInvalid(p, "op path must not be empty");
   }
-  const last = defined(p.at(-1));
+  const last = p.at(-1) ?? pathInvalid(p, "final path element is null");
 
   // ShareDB subtype ops — the `t` field names the subtype, `o` is its payload.
   // We support "rich-text" (Quill Delta compose); unknown subtypes are skipped
@@ -158,7 +157,7 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
     if (p.length < 2) {
       pathInvalid(p, "string op path must contain at least the string key and an index");
     }
-    const stringKey = defined(p.at(-2));
+    const stringKey = p.at(-2) ?? pathInvalid(p, "string key path element is null");
     const stringParent = navigateParent(doc, p.slice(0, -1));
     const current = Array.isArray(stringParent)
       ? typeof stringKey === "number"

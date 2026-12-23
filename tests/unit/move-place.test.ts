@@ -33,6 +33,7 @@ function makeTrip(): TripPlan {
 function makeFakeContext(
   trip = makeTrip(),
   submitError?: Error,
+  afterApply?: (snapshot: TripPlan) => void,
 ): {
   ctx: AppContext;
   snapshot: () => TripPlan;
@@ -58,6 +59,7 @@ function makeFakeContext(
       getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
+        afterApply?.(entry.snapshot);
         entry.version = version;
       },
       invalidate: () => {
@@ -164,5 +166,52 @@ describe("movePlace", () => {
     expect(must(result.content[0]).text).toContain("API unavailable");
     expect(fake.snapshot()).toEqual(before);
     expect(fake.invalidations()).toBe(1);
+  });
+
+  // The destination is section 0, where the moved block lands after "Bakery Beta".
+  it.each<[string, (snapshot: TripPlan) => void]>([
+    [
+      "is gone",
+      (snapshot) => {
+        must(snapshot.itinerary.sections[0]).blocks.pop();
+      },
+    ],
+    [
+      "is in the wrong section",
+      (snapshot) => {
+        const moved = must(must(snapshot.itinerary.sections[0]).blocks.pop());
+        must(snapshot.itinerary.sections[2]).blocks.push(moved);
+      },
+    ],
+    [
+      "is stored twice",
+      (snapshot) => {
+        const { blocks } = must(snapshot.itinerary.sections[0]);
+        blocks.push(structuredClone(must(blocks.at(-1))));
+      },
+    ],
+    [
+      "has changed metadata",
+      (snapshot) => {
+        const { blocks } = must(snapshot.itinerary.sections[0]);
+        const moved = must(blocks.pop());
+        // A copy: the applied op inserted the very object the tool compares against
+        blocks.push({ ...moved, startTime: "11:00" } as typeof moved);
+      },
+    ],
+  ])("reports a failed move when the moved block %s after submit", async (_name, tamper) => {
+    const fake = makeFakeContext(makeTrip(), undefined, tamper);
+    const result = await movePlace(fake.ctx, {
+      trip_key: "T",
+      place_ref: "La Sagrada Familia",
+      target_section: "Food",
+    });
+    expect(result).toEqual({
+      content: [
+        { type: "text", text: "Moved place could not be verified with all metadata intact" },
+      ],
+      isError: true,
+    });
+    expect(fake.submittedOps).toHaveLength(1);
   });
 });

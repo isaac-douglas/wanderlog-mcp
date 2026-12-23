@@ -206,7 +206,7 @@ describe("Protocol facts the fake server relies on (live)", () => {
     });
     expect(status).toBe("accepted");
 
-    // Only recorded: what such a socket is told is unknown
+    // Only recorded, not asserted: one run got the whole trip back
     const wait = async (done: () => boolean) => {
       for (let waited = 0; waited < 3_000 && !done(); waited += 25) await sleep(25);
     };
