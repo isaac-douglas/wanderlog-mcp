@@ -52,13 +52,13 @@ to the default "Places to visit" list.
 Returns a confirmation including the checklist title and item count.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   items: string[];
-  title?: string;
-  day?: string;
-  section?: string;
-};
+  title?: string | undefined;
+  day?: string | undefined;
+  section?: string | undefined;
+}
 
 export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -78,7 +78,7 @@ export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolRes
     });
 
     const titlePart = args.title ? `"${args.title}" ` : "";
-    const text = `Added checklist ${titlePart}(${args.items.length} items) to ${result.targetLabel} in "${result.tripTitle}".`;
+    const text = `Added checklist ${titlePart}(${String(args.items.length)} items) to ${result.targetLabel} in "${result.tripTitle}".`;
     return textResult(text);
   });
 }

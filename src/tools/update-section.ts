@@ -32,11 +32,11 @@ The current heading must identify exactly one section and the new heading must n
 another undated section.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   section: string;
   heading: string;
-};
+}
 
 export async function updateSection(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -51,7 +51,7 @@ export async function updateSection(ctx: AppContext, args: Args): Promise<ToolRe
       }
       if (resolved.kind === "ambiguous") {
         throw new WanderlogValidationError(
-          `Section reference "${args.section}" is ambiguous: ${resolved.candidates.length} sections have that heading. Rename the duplicates in Wanderlog before retrying.`,
+          `Section reference "${args.section}" is ambiguous: ${String(resolved.candidates.length)} sections have that heading. Rename the duplicates in Wanderlog before retrying.`,
         );
       }
       const found = resolved.match;
@@ -98,7 +98,7 @@ export async function updateSection(ctx: AppContext, args: Args): Promise<ToolRe
       await submit(ops);
       return { oldHeading, tripTitle: trip.title };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
 
     const oldLabel = result.oldHeading || "(untitled)";
     const newLabel = newHeading || "(untitled)";

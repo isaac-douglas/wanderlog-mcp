@@ -38,13 +38,13 @@ expense to pass to wanderlog_remove_expense or wanderlog_edit_expense when sever
 Returns a friendly message when the trip has no matching expenses.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
-  description?: string;
-  date?: string;
-  amount?: number;
-  currency?: string;
-};
+  description?: string | undefined;
+  date?: string | undefined;
+  amount?: number | undefined;
+  currency?: string | undefined;
+}
 
 export async function listExpenses(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -57,15 +57,18 @@ export async function listExpenses(ctx: AppContext, args: Args): Promise<ToolRes
     });
 
     if (matches.length === 0) {
-      const filtered = args.description || args.date || args.amount !== undefined || args.currency;
+      const filtered =
+        [args.description, args.date, args.currency].some(Boolean) || args.amount !== undefined;
       const text = filtered
         ? `No expenses match those filters in "${trip.title}".`
         : `No expenses logged in "${trip.title}" yet. Add one with wanderlog_add_expense.`;
       return textResult(text);
     }
 
-    const lines = matches.map((m, i) => `  ${i + 1}. ${formatExpense(m.expense)}`).join("\n");
+    const lines = matches
+      .map((m, i) => `  ${String(i + 1)}. ${formatExpense(m.expense)}`)
+      .join("\n");
     const noun = matches.length === 1 ? "expense" : "expenses";
-    return textResult(`${matches.length} ${noun} in "${trip.title}":\n${lines}`);
+    return textResult(`${String(matches.length)} ${noun} in "${trip.title}":\n${lines}`);
   });
 }

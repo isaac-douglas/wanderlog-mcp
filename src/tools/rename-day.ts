@@ -28,11 +28,11 @@ Day headings appear in the itinerary as the title for each day section (e.g. "Ba
 Pass an empty string for "heading" to reset the day back to Wanderlog's auto-generated heading.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   day: string;
   heading: string;
-};
+}
 
 export async function renameDay(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -40,7 +40,7 @@ export async function renameDay(ctx: AppContext, args: Args): Promise<ToolResult
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const daySection = resolveDay(trip, args.day);
-      const found = findDaySectionByDate(trip, daySection.date!);
+      const found = findDaySectionByDate(trip, daySection.date);
       if (!found) {
         throw new WanderlogValidationError(`Day ${args.day} not found in trip`);
       }
@@ -62,7 +62,7 @@ export async function renameDay(ctx: AppContext, args: Args): Promise<ToolResult
       await submit(ops);
       return { date: daySection.date, oldHeading, tripTitle: trip.title };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
 
     const oldLabel = result.oldHeading || "(auto-generated)";
     const newLabel = newHeading || "(auto-generated)";

@@ -25,7 +25,9 @@ response_format='detailed'. The forwarding email can be used to import
 reservation confirmations into the trip; see also wanderlog_get_trip_forwarding_email.
 `.trim();
 
-type Args = { response_format?: "concise" | "detailed" };
+interface Args {
+  response_format?: "concise" | "detailed" | undefined;
+}
 
 export async function listTrips(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {

@@ -2,7 +2,8 @@ import type { AppContext } from "../context.js";
 import type { CacheEntry } from "../cache/trip-cache.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { resolveDay } from "../resolvers/day.js";
+import { type DaySection, resolveDay } from "../resolvers/day.js";
+import { defined } from "../guards.js";
 import { type DeltaOp, LINE_FORMATS, markdownToDelta } from "../rich-text.js";
 import type {
   AirportEndpoint,
@@ -35,7 +36,7 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
   // onto it safely. Dead promises are negligible; the map is keyed by trip.
   submitLocks.set(
     tripKey,
-    next.catch(() => {}),
+    next.catch(() => undefined),
   );
   return next;
 }
@@ -159,7 +160,10 @@ export function findSectionByRef(
   return resolved.kind === "unique" ? resolved.match : null;
 }
 
-export type SectionMatch = { index: number; section: Section };
+export interface SectionMatch {
+  index: number;
+  section: Section;
+}
 
 export type SectionRefResult =
   | { kind: "unique"; match: SectionMatch }
@@ -180,14 +184,14 @@ export function resolveSectionRef(trip: TripPlan, ref: string): SectionRefResult
   }
 
   const candidates: SectionMatch[] = [];
-  for (let i = 0; i < trip.itinerary.sections.length; i++) {
-    const section = trip.itinerary.sections[i]!;
+  for (const [i, section] of trip.itinerary.sections.entries()) {
     if (section.heading.trim().toLowerCase() === normalized) {
       candidates.push({ index: i, section });
     }
   }
-  if (candidates.length === 0) return { kind: "none" };
-  if (candidates.length === 1) return { kind: "unique", match: candidates[0]! };
+  const [first, ...others] = candidates;
+  if (!first) return { kind: "none" };
+  if (others.length === 0) return { kind: "unique", match: first };
   return { kind: "ambiguous", candidates };
 }
 
@@ -213,15 +217,14 @@ export function findBlockById(
   trip: TripPlan,
   blockId: number,
 ): { sectionIndex: number; blockIndex: number; section: Section; block: Block } | null {
-  for (let sectionIndex = 0; sectionIndex < trip.itinerary.sections.length; sectionIndex++) {
-    const section = trip.itinerary.sections[sectionIndex]!;
+  for (const [sectionIndex, section] of trip.itinerary.sections.entries()) {
     const blockIndex = section.blocks.findIndex((block) => block.id === blockId);
     if (blockIndex >= 0) {
       return {
         sectionIndex,
         blockIndex,
         section,
-        block: section.blocks[blockIndex]!,
+        block: defined(section.blocks[blockIndex], "block"),
       };
     }
   }
@@ -235,8 +238,11 @@ export function assertBlockAtPath(
   blockId: number,
 ): Block {
   const block = trip.itinerary.sections[sectionIndex]?.blocks[blockIndex];
-  if (!block || block.id !== blockId) {
-    throw new WanderlogError(`Block ${blockId} moved while preparing the mutation`, "stale_target");
+  if (block?.id !== blockId) {
+    throw new WanderlogError(
+      `Block ${String(blockId)} moved while preparing the mutation`,
+      "stale_target",
+    );
   }
   return block;
 }
@@ -278,15 +284,15 @@ export function buildPlaceBlock(
     attachments: [],
   };
   if (extras.hotel) {
-    base.hotel = {
+    base["hotel"] = {
       checkIn: extras.hotel.checkIn,
       checkOut: extras.hotel.checkOut,
       travelerNames: extras.hotel.travelerNames ?? [],
       confirmationNumber: extras.hotel.confirmationNumber ?? null,
     };
   }
-  if (extras.startTime) base.startTime = extras.startTime;
-  if (extras.endTime) base.endTime = extras.endTime;
+  if (extras.startTime) base["startTime"] = extras.startTime;
+  if (extras.endTime) base["endTime"] = extras.endTime;
   return base as unknown as Block;
 }
 
@@ -298,8 +304,7 @@ export function findPlacesToVisitSection(trip: TripPlan): {
   index: number;
   section: Section;
 } | null {
-  for (let i = 0; i < trip.itinerary.sections.length; i++) {
-    const s = trip.itinerary.sections[i]!;
+  for (const [i, s] of trip.itinerary.sections.entries()) {
     if (
       s.type === "normal" &&
       s.mode === "placeList" &&
@@ -316,8 +321,7 @@ export function findHotelsSection(trip: TripPlan): {
   index: number;
   section: Section;
 } | null {
-  for (let i = 0; i < trip.itinerary.sections.length; i++) {
-    const s = trip.itinerary.sections[i]!;
+  for (const [i, s] of trip.itinerary.sections.entries()) {
     if (s.type === "hotels") return { index: i, section: s };
   }
   return null;
@@ -330,14 +334,15 @@ export function findHotelsSection(trip: TripPlan): {
 export function findDaySectionByDate(
   trip: TripPlan,
   isoDate: string,
-): { index: number; section: Section } | null {
-  for (let i = 0; i < trip.itinerary.sections.length; i++) {
-    const s = trip.itinerary.sections[i]!;
-    if (s.mode === "dayPlan" && s.date === isoDate) {
-      return { index: i, section: s };
-    }
+): { index: number; section: DaySection } | null {
+  for (const [i, s] of trip.itinerary.sections.entries()) {
+    if (isDaySectionOn(s, isoDate)) return { index: i, section: s };
   }
   return null;
+}
+
+function isDaySectionOn(section: Section, isoDate: string): section is DaySection {
+  return section.mode === "dayPlan" && section.date === isoDate;
 }
 
 /**
@@ -363,16 +368,16 @@ export function findTripCenter(trip: TripPlan, geos?: Geo[]): { lat: number; lng
  * Resolves the target section for adding a block — either a specific day
  * or the "Places to visit" list. Shared by add-place, add-note, add-checklist.
  */
-export type TargetSection = {
+export interface TargetSection {
   index: number;
   section: Section;
   label: string;
-};
+}
 
 export function findTargetSection(trip: TripPlan, day?: string): TargetSection {
   if (day) {
     const daySection = resolveDay(trip, day);
-    const found = findDaySectionByDate(trip, daySection.date!);
+    const found = findDaySectionByDate(trip, daySection.date);
     if (!found) {
       throw new WanderlogValidationError(`Day ${day} not found in trip`);
     }
@@ -396,7 +401,7 @@ export function findTargetSection(trip: TripPlan, day?: string): TargetSection {
  */
 export function findBlockTargetSection(
   trip: TripPlan,
-  target: { day?: string; section?: string },
+  target: { day?: string | undefined; section?: string | undefined },
   blockLabel: string,
 ): TargetSection {
   if (target.section !== undefined) {
@@ -439,9 +444,9 @@ export function buildTransitBlock(
     carrier: string;
     depart: TransitEndpoint;
     arrive: TransitEndpoint;
-    confirmationNumber?: string;
-    travelerNames?: string[];
-    notes?: string;
+    confirmationNumber?: string | undefined;
+    travelerNames?: string[] | undefined;
+    notes?: string | undefined;
   },
 ): Block {
   const block: Record<string, unknown> = {
@@ -454,9 +459,9 @@ export function buildTransitBlock(
     text: buildNoteDelta(args.notes),
     attachments: [],
   };
-  if (args.confirmationNumber) block.confirmationNumber = args.confirmationNumber;
+  if (args.confirmationNumber) block["confirmationNumber"] = args.confirmationNumber;
   if (args.travelerNames && args.travelerNames.length > 0) {
-    block.travelerNames = args.travelerNames;
+    block["travelerNames"] = args.travelerNames;
   }
   return block as unknown as Block;
 }
@@ -466,9 +471,9 @@ export function buildRentalCarBlock(
   args: {
     pickUp: RentalCarEndpoint;
     dropOff: RentalCarEndpoint;
-    confirmationNumber?: string;
-    travelerNames?: string[];
-    notes?: string;
+    confirmationNumber?: string | undefined;
+    travelerNames?: string[] | undefined;
+    notes?: string | undefined;
   },
 ): Block {
   const block: Record<string, unknown> = {
@@ -480,9 +485,9 @@ export function buildRentalCarBlock(
     text: buildNoteDelta(args.notes),
     attachments: [],
   };
-  if (args.confirmationNumber) block.confirmationNumber = args.confirmationNumber;
+  if (args.confirmationNumber) block["confirmationNumber"] = args.confirmationNumber;
   if (args.travelerNames && args.travelerNames.length > 0) {
-    block.travelerNames = args.travelerNames;
+    block["travelerNames"] = args.travelerNames;
   }
   return block as unknown as Block;
 }
@@ -494,9 +499,9 @@ export function buildFlightBlock(
     number: number | string;
     depart: AirportEndpoint;
     arrive: AirportEndpoint;
-    confirmationNumber?: string;
-    travelerNames?: string[];
-    notes?: string;
+    confirmationNumber?: string | undefined;
+    travelerNames?: string[] | undefined;
+    notes?: string | undefined;
   },
 ): Block {
   const block: Record<string, unknown> = {
@@ -509,9 +514,9 @@ export function buildFlightBlock(
     text: buildNoteDelta(args.notes),
     attachments: [],
   };
-  if (args.confirmationNumber) block.confirmationNumber = args.confirmationNumber;
+  if (args.confirmationNumber) block["confirmationNumber"] = args.confirmationNumber;
   if (args.travelerNames && args.travelerNames.length > 0) {
-    block.travelerNames = args.travelerNames;
+    block["travelerNames"] = args.travelerNames;
   }
   return block as unknown as Block;
 }
@@ -546,7 +551,13 @@ export function sectionInsertOp(
   const index = sections.findIndex((s) => s.type === sectionType);
   if (index >= 0) {
     return {
-      p: ["itinerary", "sections", index, "blocks", sections[index]!.blocks.length],
+      p: [
+        "itinerary",
+        "sections",
+        index,
+        "blocks",
+        defined(sections[index], "section").blocks.length,
+      ],
       li: block,
     };
   }
@@ -625,7 +636,7 @@ export async function resolveEndpointPlace(
       "Try a more specific name or check the spelling.",
     );
   }
-  return ctx.rest.getPlaceDetails(predictions[0]!.place_id);
+  return ctx.rest.getPlaceDetails(defined(predictions[0], "prediction").place_id);
 }
 
 /** Build a checklist block with pre-populated items. */
@@ -676,10 +687,12 @@ const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 export function isValidDate(dateStr: string): boolean {
   if (!DATE_REGEX.test(dateStr)) return false;
 
-  const [year, month, day] = dateStr.split("-").map((s) => parseInt(s, 10));
-  const date = new Date(Date.UTC(year!, month! - 1, day!));
+  const year = Number(dateStr.slice(0, 4));
+  const month = Number(dateStr.slice(5, 7));
+  const day = Number(dateStr.slice(8, 10));
+  const date = new Date(Date.UTC(year, month - 1, day));
   return (
-    date.getUTCFullYear() === year && date.getUTCMonth() === month! - 1 && date.getUTCDate() === day
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
   );
 }
 
@@ -714,10 +727,7 @@ export function normalizeNote(note: string): string {
  * and the replacement goes in ahead of it; since that newline holds the last
  * line's list format, it is retained with the new line's format.
  */
-export function buildNoteReplaceDelta(
-  existing: QuillDelta | undefined,
-  note: string,
-): Array<Record<string, unknown>> {
+export function buildNoteReplaceDelta(existing: QuillDelta | undefined, note: string): DeltaOp[] {
   const lastOp = existing?.ops?.at(-1);
   const keepsTerminator = typeof lastOp?.insert === "string" && lastOp.insert.endsWith("\n");
   const deleteLen = quillLength(existing) - (keepsTerminator ? 1 : 0);
@@ -726,14 +736,14 @@ export function buildNoteReplaceDelta(
   if (deleteLen > 0) ops.unshift({ delete: deleteLen });
   if (!keepsTerminator) return ops;
 
-  const terminator = ops.pop()!;
+  const terminator = defined(ops.pop(), "note terminator");
   const text = terminator.insert as string;
   if (text.length > 1) ops.push({ ...terminator, insert: text.slice(0, -1) });
 
   const format: Record<string, unknown> = {};
   for (const key of LINE_FORMATS) {
     const next = terminator.attributes?.[key] ?? null;
-    if ((lastOp?.attributes?.[key] ?? null) !== next) format[key] = next;
+    if ((lastOp.attributes?.[key] ?? null) !== next) format[key] = next;
   }
   if (Object.keys(format).length > 0) ops.push({ retain: 1, attributes: format });
   return ops;

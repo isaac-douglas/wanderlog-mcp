@@ -27,10 +27,10 @@ Returns a confirmation with the deleted section's heading.
 If the heading matches more than one section, the tool fails without deleting either one.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   section: string;
-};
+}
 
 export async function deleteSection(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -44,7 +44,7 @@ export async function deleteSection(ctx: AppContext, args: Args): Promise<ToolRe
       }
       if (resolved.kind === "ambiguous") {
         throw new WanderlogValidationError(
-          `Section reference "${args.section}" is ambiguous: ${resolved.candidates.length} sections have that heading. Rename the duplicates in Wanderlog before deleting either list.`,
+          `Section reference "${args.section}" is ambiguous: ${String(resolved.candidates.length)} sections have that heading. Rename the duplicates in Wanderlog before deleting either list.`,
         );
       }
       const found = resolved.match;

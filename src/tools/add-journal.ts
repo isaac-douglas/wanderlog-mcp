@@ -6,6 +6,7 @@ import type { JournalStop, PlaceData } from "../types.js";
 import { findTripCenter, generateBlockId, submitOp } from "./shared.js";
 import { findTripPlaces, getJournalStops, placeItineraryDate } from "./journal-shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const addJournalInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the journal stop to."),
@@ -48,15 +49,15 @@ add it silently — it returns a prompt suggesting you add it to the itinerary f
 (wanderlog_add_place), or re-call with allow_new_place: true to journal it as a new place.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   place: string;
-  title?: string;
-  text?: string;
-  date?: string;
-  time?: string;
-  allow_new_place?: boolean;
-};
+  title?: string | undefined;
+  text?: string | undefined;
+  date?: string | undefined;
+  time?: string | undefined;
+  allow_new_place?: boolean | undefined;
+}
 
 /**
  * Wanderlog stores each stop's dateTime with a destination timezone offset
@@ -67,7 +68,7 @@ type Args = {
 function existingStopOffset(stops: JournalStop[]): string {
   for (const s of stops) {
     const m = typeof s.dateTime === "string" ? /([+-]\d{2}:\d{2})$/.exec(s.dateTime) : null;
-    if (m) return m[1]!;
+    if (m) return defined(m[1], "offset");
   }
   return "";
 }
@@ -104,7 +105,9 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
           },
         );
       }
-      searchedPlace = await ctx.rest.getPlaceDetails(predictions[0]!.place_id);
+      searchedPlace = await ctx.rest.getPlaceDetails(
+        defined(predictions[0], "prediction").place_id,
+      );
     }
 
     const result = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {
@@ -113,11 +116,11 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
       if (existing.length > 1) {
         const lines = existing
           .slice(0, 10)
-          .map((place, index) => `  ${index + 1}. ${place.name}`)
+          .map((place, index) => `  ${String(index + 1)}. ${place.name}`)
           .join("\n");
         return {
           response: errorResult(
-            `"${args.place}" matches ${existing.length} places already in "${trip.title}":\n${lines}\n\nRe-call with a more specific name.`,
+            `"${args.place}" matches ${String(existing.length)} places already in "${trip.title}":\n${lines}\n\nRe-call with a more specific name.`,
           ),
         };
       }
@@ -148,7 +151,7 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
         place,
         media: [],
       };
-      if (args.text) stop.text = { ops: [{ insert: args.text }] };
+      if (args.text) stop["text"] = { ops: [{ insert: args.text }] };
       const ops: Json0Op[] = [
         {
           p: ["itinerary", "journal", "stops", stops.length],
@@ -158,7 +161,7 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
       await submit(ops);
       return { date, linkedToTrip, place, tripTitle: trip.title };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
     const titleLabel = args.title ?? result.place.name;
     const suffix = result.linkedToTrip
       ? " (reused a place already in your trip)"

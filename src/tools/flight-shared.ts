@@ -59,7 +59,10 @@ export function validateFlightChronology(
   }
 }
 
-type Airline = { iata?: string; name?: string };
+interface Airline {
+  iata?: string;
+  name?: string;
+}
 type Airport = NonNullable<AirportEndpoint["airport"]>;
 
 /**
@@ -100,7 +103,8 @@ export function resolveFlightIdentity(
     const name = known.find((a) => a.iata === airline.iata)?.name;
     if (name) airline.name = name;
   } else if (airline.name && !airline.iata) {
-    const iata = known.find((a) => a.name?.toLowerCase() === airline.name!.toLowerCase())?.iata;
+    const wanted = airline.name.toLowerCase();
+    const iata = known.find((a) => a.name?.toLowerCase() === wanted)?.iata;
     if (iata) airline.iata = iata;
   }
 
