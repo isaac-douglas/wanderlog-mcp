@@ -117,3 +117,9 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
 - tools/create-trip.ts: a geo with a state but no country is labelled "Town, State, null" (or "undefined").
 - formatters/trip-summary.ts: a hotel with no check-out prints "null" (the "out null" bug above).
+
+## Bugs found while covering bookings, budget and journal tools (marked `it.fails`)
+
+- tools/journal-shared.ts `findTripPlaces` matches by substring only: with "Castle" and "Castle Cafe" in a trip, `add_journal` can never pick "Castle" (it has no other filter)
+- tools/edit-expense.ts `new_amount` / `new_currency` on an expense with no `amount` object fails: the op reaches into the missing object (hypothetical data, `types.ts` says it is optional)
+- tools/edit-flight.ts a stored `depart` / `arrive` that is a string is spread into `{"0": …}` and written back, even by an edit that leaves it alone (hypothetical data)
