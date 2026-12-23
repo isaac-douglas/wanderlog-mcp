@@ -3,10 +3,11 @@ import { WanderlogValidationError } from "../../src/errors.ts";
 import { getDaySections, resolveDay } from "../../src/resolvers/day.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
+import { must } from "../support/must.ts";
 
 const days = (...dates: string[]): TripPlan => ({
   ...queenstownTrip,
-  startDate: dates[0]!,
+  startDate: must(dates[0]),
   itinerary: {
     sections: dates.map((date, id) => ({
       id,
@@ -36,7 +37,7 @@ describe("resolveDay", () => {
   });
 
   it("reads a bare two-digit day number", () => {
-    const trip = days(...Array.from({ length: 10 }, (_, i) => `2027-01-${10 + i}`));
+    const trip = days(...Array.from({ length: 10 }, (_, i) => `2027-01-${String(10 + i)}`));
     expect(resolveDay(trip, "10").date).toBe("2027-01-19");
   });
 
@@ -141,7 +142,7 @@ describe("resolveDay", () => {
 describe("getDaySections", () => {
   it("returns only the dated dayPlan sections, in order", () => {
     const trip = days("2026-05-03", "", "2026-05-04");
-    trip.itinerary.sections.push({ ...trip.itinerary.sections[0]!, id: 9, mode: "placeList" });
+    trip.itinerary.sections.push({ ...must(trip.itinerary.sections[0]), id: 9, mode: "placeList" });
     expect(getDaySections(trip).map((s) => s.id)).toEqual([0, 2]);
   });
 });

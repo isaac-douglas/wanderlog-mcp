@@ -6,6 +6,7 @@ import { WanderlogError } from "../../src/errors.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
 import type { PlaceBlock, Section, TripPlan } from "../../src/types.ts";
+import { must } from "../support/must.ts";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);
@@ -24,7 +25,7 @@ describe("applyOp – list insert (li)", () => {
     };
     const ops: Json0Op[] = [{ p: ["itinerary", "sections", 2, "blocks", 0], li: newBlock }];
     const next = applyOp(doc, ops);
-    const placesSection = next.itinerary.sections[2]!;
+    const placesSection = must(next.itinerary.sections[2]);
     expect(placesSection.blocks).toHaveLength(2);
     expect(placesSection.blocks[0]).toEqual(newBlock);
     // existing block was preserved at index 1
@@ -33,8 +34,8 @@ describe("applyOp – list insert (li)", () => {
 
   it("inserts a brand-new section at sections[1] and shifts subsequent sections right", () => {
     const doc = fresh(queenstownTrip);
-    const originalSection1Id = doc.itinerary.sections[1]!.id;
-    const originalSection2Id = doc.itinerary.sections[2]!.id;
+    const originalSection1Id = must(doc.itinerary.sections[1]).id;
+    const originalSection2Id = must(doc.itinerary.sections[2]).id;
 
     const newSection: Section = {
       id: 12345,
@@ -49,18 +50,18 @@ describe("applyOp – list insert (li)", () => {
     const next = applyOp(doc, ops);
 
     expect(next.itinerary.sections).toHaveLength(queenstownTrip.itinerary.sections.length + 1);
-    expect(next.itinerary.sections[1]!.id).toBe(12345);
-    expect(next.itinerary.sections[2]!.id).toBe(originalSection1Id);
-    expect(next.itinerary.sections[3]!.id).toBe(originalSection2Id);
+    expect(must(next.itinerary.sections[1]).id).toBe(12345);
+    expect(must(next.itinerary.sections[2]).id).toBe(originalSection1Id);
+    expect(must(next.itinerary.sections[3]).id).toBe(originalSection2Id);
   });
 });
 
 describe("applyOp – list delete (ld)", () => {
   it("removes a block and leaves neighbors intact", () => {
     const doc = fresh(mixedBlocksTrip);
-    const daySection = doc.itinerary.sections[4]!;
+    const daySection = must(doc.itinerary.sections[4]);
     expect(daySection.blocks).toHaveLength(2);
-    const placeBlock = daySection.blocks[0]!;
+    const placeBlock = must(daySection.blocks[0]);
 
     const ops: Json0Op[] = [
       {
@@ -69,14 +70,14 @@ describe("applyOp – list delete (ld)", () => {
       },
     ];
     const next = applyOp(doc, ops);
-    const updatedSection = next.itinerary.sections[4]!;
+    const updatedSection = must(next.itinerary.sections[4]);
     expect(updatedSection.blocks).toHaveLength(1);
-    expect(updatedSection.blocks[0]!.type).toBe("note");
+    expect(must(updatedSection.blocks[0]).type).toBe("note");
   });
 
   it("ld + li together replaces an element in place", () => {
     const doc = fresh(queenstownTrip);
-    const original = doc.itinerary.sections[2]!.blocks[0]!;
+    const original = must(doc.itinerary.sections[2]?.blocks[0]);
     const replacement: PlaceBlock = {
       id: 555,
       type: "place",
@@ -90,8 +91,8 @@ describe("applyOp – list delete (ld)", () => {
       },
     ];
     const next = applyOp(doc, ops);
-    expect(next.itinerary.sections[2]!.blocks).toHaveLength(1);
-    expect(next.itinerary.sections[2]!.blocks[0]).toEqual(replacement);
+    expect(must(next.itinerary.sections[2]).blocks).toHaveLength(1);
+    expect(must(next.itinerary.sections[2]).blocks[0]).toEqual(replacement);
   });
 
   it("ld with mismatched value throws ot_path_invalid", () => {
@@ -102,7 +103,7 @@ describe("applyOp – list delete (ld)", () => {
         ld: { id: 1, type: "place", place: { name: "wrong", place_id: "x" } },
       },
     ];
-    expect(() => applyOp(doc, ops)).toThrowError(WanderlogError);
+    expect(() => applyOp(doc, ops)).toThrow(WanderlogError);
     try {
       applyOp(doc, ops);
     } catch (err) {
@@ -132,7 +133,7 @@ describe("applyOp – list delete (ld)", () => {
       },
     ];
     const next = applyOp(doc, ops);
-    expect(next.itinerary.sections[2]!.blocks).toHaveLength(0);
+    expect(must(next.itinerary.sections[2]).blocks).toHaveLength(0);
   });
 });
 
@@ -146,13 +147,13 @@ describe("applyOp – object insert (oi)", () => {
       },
     ];
     const next = applyOp(doc, ops);
-    const hotelBlock = next.itinerary.sections[1]!.blocks[0] as PlaceBlock;
+    const hotelBlock = must(next.itinerary.sections[1]).blocks[0] as PlaceBlock;
     expect(hotelBlock.hotel?.checkIn).toBe("2026-05-04");
   });
 
   it("adds a brand-new field via oi", () => {
     const doc = fresh(queenstownTrip);
-    const placeBlock = doc.itinerary.sections[2]!.blocks[0] as PlaceBlock;
+    const placeBlock = must(doc.itinerary.sections[2]).blocks[0] as PlaceBlock;
     expect(placeBlock.startTime).toBeUndefined();
 
     const ops: Json0Op[] = [
@@ -162,7 +163,7 @@ describe("applyOp – object insert (oi)", () => {
       },
     ];
     const next = applyOp(doc, ops);
-    const updated = next.itinerary.sections[2]!.blocks[0] as PlaceBlock;
+    const updated = must(next.itinerary.sections[2]).blocks[0] as PlaceBlock;
     expect(updated.startTime).toBe("10:00");
   });
 });
@@ -177,7 +178,7 @@ describe("applyOp – object delete (od)", () => {
       },
     ];
     const next = applyOp(doc, ops);
-    const hotelBlock = next.itinerary.sections[1]!.blocks[0] as PlaceBlock;
+    const hotelBlock = must(next.itinerary.sections[1]).blocks[0] as PlaceBlock;
     expect(hotelBlock.hotel).toBeDefined();
     expect("checkIn" in (hotelBlock.hotel as object)).toBe(false);
   });
@@ -192,7 +193,7 @@ describe("applyOp – object delete (od)", () => {
       },
     ];
     const next = applyOp(doc, ops);
-    const hotelBlock = next.itinerary.sections[1]!.blocks[0] as PlaceBlock;
+    const hotelBlock = must(next.itinerary.sections[1]).blocks[0] as PlaceBlock;
     expect(hotelBlock.hotel?.checkOut).toBe("2026-05-07");
   });
 });
@@ -200,13 +201,13 @@ describe("applyOp – object delete (od)", () => {
 describe("applyOp – list move (lm)", () => {
   it("reorders two blocks within the same parent array", () => {
     const doc = fresh(mixedBlocksTrip);
-    const daySection = doc.itinerary.sections[4]!;
+    const daySection = must(doc.itinerary.sections[4]);
     const before = daySection.blocks.map((b) => b.id);
     expect(before).toEqual([10001, 10002]);
 
     const ops: Json0Op[] = [{ p: ["itinerary", "sections", 4, "blocks", 0], lm: 1 }];
     const next = applyOp(doc, ops);
-    const after = next.itinerary.sections[4]!.blocks.map((b) => b.id);
+    const after = must(next.itinerary.sections[4]).blocks.map((b) => b.id);
     expect(after).toEqual([10002, 10001]);
   });
 });
@@ -228,7 +229,7 @@ describe("applyOp – replace (r)", () => {
     };
     const ops: Json0Op[] = [{ p: ["itinerary", "sections", 2, "blocks", 0, "place"], r: newPlace }];
     const next = applyOp(doc, ops);
-    const updated = next.itinerary.sections[2]!.blocks[0] as PlaceBlock;
+    const updated = must(next.itinerary.sections[2]).blocks[0] as PlaceBlock;
     expect(updated.place).toEqual(newPlace);
   });
 });
@@ -271,7 +272,7 @@ describe("applyOp – string insert/delete (si/sd)", () => {
   it("sd verification fails when substring does not match", () => {
     const doc = fresh(queenstownTrip);
     const ops: Json0Op[] = [{ p: ["title", 0], sd: "Voyage" }];
-    expect(() => applyOp(doc, ops)).toThrowError(WanderlogError);
+    expect(() => applyOp(doc, ops)).toThrow(WanderlogError);
   });
 
   it("si on a deeply-nested string field", () => {
@@ -283,7 +284,7 @@ describe("applyOp – string insert/delete (si/sd)", () => {
       },
     ];
     const next = applyOp(doc, ops);
-    const updated = next.itinerary.sections[2]!.blocks[0] as PlaceBlock;
+    const updated = must(next.itinerary.sections[2]).blocks[0] as PlaceBlock;
     expect(updated.place.name).toBe("Beautiful Queenstown Gardens");
   });
 });
@@ -303,7 +304,7 @@ describe("applyOp – multiple ops in one call", () => {
     const next = applyOp(doc, ops);
     expect(next.title).toBe("Adventure in NZ");
     expect(next.placeCount).toBe(queenstownTrip.placeCount + 5);
-    const block = next.itinerary.sections[2]!.blocks[0] as PlaceBlock;
+    const block = must(next.itinerary.sections[2]).blocks[0] as PlaceBlock;
     expect(block.startTime).toBe("09:00");
   });
 });
@@ -317,7 +318,7 @@ describe("applyOp – invalid path", () => {
         li: { id: 1, type: "place" },
       },
     ];
-    expect(() => applyOp(doc, ops)).toThrowError(WanderlogError);
+    expect(() => applyOp(doc, ops)).toThrow(WanderlogError);
     try {
       applyOp(doc, ops);
     } catch (err) {
@@ -335,12 +336,12 @@ describe("applyOp – invalid path", () => {
         od: "value",
       },
     ];
-    expect(() => applyOp(doc, ops)).toThrowError(WanderlogError);
+    expect(() => applyOp(doc, ops)).toThrow(WanderlogError);
   });
 
   it("throws ot_path_invalid for an empty path", () => {
     const doc = fresh(queenstownTrip);
-    expect(() => applyOp(doc, [{ p: [], r: {} }])).toThrowError(WanderlogError);
+    expect(() => applyOp(doc, [{ p: [], r: {} }])).toThrow(WanderlogError);
   });
 });
 
@@ -599,7 +600,12 @@ describe("applyOp – matches the reference OT types", () => {
       return (((t ^ (t >>> 14)) >>> 0) % below) | 0;
     };
   }
-  const pick = <T>(random: Random, items: T[]): T => items[random(items.length)]!;
+  // Not `must`: null is one of the values being picked
+  const pick = <T>(random: Random, items: T[]): T => {
+    const chosen = random(items.length);
+    for (const [index, item] of items.entries()) if (index === chosen) return item;
+    throw new Error("Nothing to pick from");
+  };
 
   const KEYS = ["a", "b", "c", "d"];
   const text = (random: Random) =>
@@ -642,7 +648,7 @@ describe("applyOp – matches the reference OT types", () => {
   }
 
   type Path = (string | number)[];
-  function nodes(node: unknown, path: Path = []): Array<{ path: Path; node: unknown }> {
+  function nodes(node: unknown, path: Path = []): { path: Path; node: unknown }[] {
     const children =
       typeof node === "object" && node !== null && !("ops" in node)
         ? Object.entries(node).flatMap(([key, child]) =>
@@ -652,7 +658,7 @@ describe("applyOp – matches the reference OT types", () => {
     return [{ path, node }, ...children];
   }
 
-  function change(random: Random, doc: { ops: Array<{ insert: unknown }> }): unknown[] {
+  function change(random: Random, doc: { ops: { insert: unknown }[] }): unknown[] {
     let left = doc.ops.reduce(
       (n, op) => n + (typeof op.insert === "string" ? op.insert.length : 1),
       0,
@@ -689,7 +695,7 @@ describe("applyOp – matches the reference OT types", () => {
         options.push({ p: [...path, i], lm: random(node.length) });
       }
     } else if (typeof node === "object" && node !== null && "ops" in node) {
-      const delta = node as { ops: Array<{ insert: unknown }> };
+      const delta = node as { ops: { insert: unknown }[] };
       options.push({ p: path, t: "rich-text", o: change(random, delta) });
     } else if (typeof node === "object" && node !== null) {
       const object = node as Record<string, unknown>;
@@ -732,7 +738,7 @@ describe("applyOp – matches the reference OT types", () => {
       }
       expect(
         copy(applyOp(asDoc(start), copy(ops))),
-        `seed ${seed}: ${JSON.stringify(ops)}`,
+        `seed ${String(seed)}: ${JSON.stringify(ops)}`,
       ).toEqual(expected);
       expect(start).toEqual(original);
     }
