@@ -6,6 +6,7 @@ import {
   deltaPlainText,
   deltaToMarkdown,
   markdownToDelta,
+  NOTE_MARKDOWN_HINT,
 } from "../../src/rich-text.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { must } from "../support/must.ts";
@@ -463,5 +464,16 @@ describe("markers inside a span of the same format, and other literals", () => {
 
   it.each([undefined, null, {}])("reads no ops from %j", (value) => {
     expect(deltaOps(value)).toEqual([]);
+  });
+});
+
+describe("the Markdown hint given to agents", () => {
+  it.each(["bold", "italic", "strike", "underline"])("shows %s as it is read", (format) => {
+    const example = new RegExp(`(\\*\\*|_|~~|<u>)${format}(\\*\\*|_|~~|</u>)`).exec(
+      NOTE_MARKDOWN_HINT,
+    );
+    expect(markdownToDelta(must(example)[0])).toEqual([
+      { insert: format, attributes: { [format]: true } },
+    ]);
   });
 });

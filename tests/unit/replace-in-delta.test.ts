@@ -378,3 +378,91 @@ describe("replaceInDelta – which line a new line break ends like", () => {
     expect(edit(items, "a\nb", markdown)).toEqual(expected);
   });
 });
+
+describe("replaceInDelta – links that are not a bare URL's", () => {
+  const a = "https://a.example/tram";
+  const b = "https://b.example";
+
+  it.each<[string, DeltaOp[], string, string, DeltaOp[]]>([
+    [
+      "a mail link written as its own address",
+      [link("mailto:a@b.co", "mailto:a@b.co"), t("\n")],
+      "b.co",
+      "c.co",
+      [link("mailto:a@c.co", "mailto:a@b.co"), t("\n")],
+    ],
+    [
+      "a label that is a URL other than its target",
+      [link("https://a.io"), t("\n")],
+      "a.io",
+      "b.io",
+      [link("https://b.io"), t("\n")],
+    ],
+    [
+      "a labelled link between two URLs",
+      [url(a), t(" "), link("museum"), t(" "), url(b), t("\n")],
+      "museum",
+      "tower",
+      [url(a), t(" "), link("tower"), t(" "), url(b), t("\n")],
+    ],
+    [
+      "a labelled link directly after a URL",
+      [url(a), link("museum"), t("\n")],
+      "museum",
+      "tower",
+      [url(a), link("tower"), t("\n")],
+    ],
+    [
+      "a label whose text runs on into a URL",
+      [link("Tate"), t(" "), url(a), t("\n")],
+      "Tate htt",
+      "Louvre x",
+      [link("Louvre x"), t("ps://a.example/tram\n")],
+    ],
+  ])("leaves %s as a label", (_what, document, old, markdown, expected) => {
+    expect(edit(document, old, markdown)).toEqual(expected);
+  });
+
+  it("keeps a typed label apart from a typed URL", () => {
+    expect(edit([url(a), t("\n")], "tram", `[x](https://n.example) ${b}`)).toEqual([
+      url("https://a.example/"),
+      link("x", "https://n.example"),
+      t(" "),
+      url(b),
+      t("\n"),
+    ]);
+  });
+});
+
+describe("replaceInDelta – the ops for a URL that changes", () => {
+  const menu = "http://foo.com/menu";
+  const next = "https://foo.com/menu";
+
+  it("retargets what is kept in one op each side, and stops there", () => {
+    expect(
+      replaceInDelta([t("at "), url(menu), t(" daily\n")], 3, 14, "https://foo.com"),
+    ).toStrictEqual([
+      { retain: 3 },
+      { delete: 14 },
+      { insert: "https://foo.com", attributes: { link: next } },
+      { retain: 5, attributes: { link: next } },
+    ]);
+  });
+
+  it("writes no retain before a change at the start", () => {
+    expect(replaceInDelta([url(menu)], 7, 3, "bar")).toStrictEqual([
+      { retain: 7, attributes: { link: "http://bar.com/menu" } },
+      { delete: 3 },
+      { insert: "bar", attributes: { link: "http://bar.com/menu" } },
+      { retain: 9, attributes: { link: "http://bar.com/menu" } },
+    ]);
+  });
+
+  it("removes a link with null, and leaves text that had none alone", () => {
+    expect(replaceInDelta([url(menu), t(" x\n")], 0, 5, "see ")).toStrictEqual([
+      { delete: 5 },
+      { insert: "see " },
+      { retain: 14, attributes: { link: null } },
+    ]);
+  });
+});

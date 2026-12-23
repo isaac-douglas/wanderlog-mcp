@@ -483,9 +483,7 @@ function keeps(old: Unit | undefined, next: Unit | undefined): boolean {
   if (!next || old?.text !== next.text) return false;
   return Object.entries(next.attributes).every(
     // A bare URL as typed asks for no more than a target that differs by a slash
-    ([key, value]) =>
-      old.attributes[key] === value ||
-      (key === "link" && old.attributes[key] === `${String(value)}/`),
+    ([key, value]) => old.attributes[key] === value || old.attributes[key] === `${String(value)}/`,
   );
 }
 
@@ -512,11 +510,7 @@ function urlRuns(list: Unit[]): UrlRun[] {
     if (list[index + 1]?.attributes["link"] === link) return;
     const end = index + 1;
     const text = textOf(list.slice(start, end));
-    if (
-      typeof link === "string" &&
-      (link === text || link === `${text}/`) &&
-      BARE_URL.exec(text)?.[0] === text
-    ) {
+    if ((link === text || link === `${text}/`) && BARE_URL.exec(text)?.[0] === text) {
       runs.push({ start, end, text, link });
     }
     start = end;
@@ -578,73 +572,76 @@ export function replaceInDelta(
   const replacement = next.slice(head, next.length - tail);
   if (from === to && replacement.length === 0) return [];
 
-  // The URLs of which the edit leaves a part before it, and after it
   const runs = urlRuns(all);
-  const before = runs.find((run) => run.start < from && from <= run.end);
-  const after = runs.find((run) => run.start < to && to < run.end);
+  const inUrl = (index: number) => runs.some((run) => run.start <= index && index < run.end);
 
   // A pure insertion has nothing it replaces, so it continues what is before it
   const source = from === to && from > first ? from - 1 : from;
   const inherited = inheritedFormats(all, source, first, from);
-  if (runs.some((run) => run.start <= source && source < run.end)) delete inherited["link"];
+  if (inUrl(source)) delete inherited["link"];
 
   // A new line break ends a line like the one it splits, as Enter does in the editor
   const lineFormats = all.slice(from).find((unit) => unit.text === "\n")?.attributes ?? {};
-  // Added text whose link was asked for by label, which no URL rule overrides
+  // Units under a link given by label, which no URL rule overrides
   const labelled = new Set<Unit>();
   const typed = new Set(urlRuns(next).flatMap((run) => next.slice(run.start, run.end)));
   const asked = (unit: Unit | undefined) => !!unit && "link" in unit.attributes && !typed.has(unit);
-  old.forEach((unit, index) => {
-    const fromEnd = old.length - index;
-    if (index < head && asked(next[index])) labelled.add(unit);
-    if (fromEnd <= tail && asked(next[next.length - fromEnd])) labelled.add(unit);
+  old.slice(0, head).forEach((unit, index) => {
+    if (asked(next[index])) labelled.add(unit);
+  });
+  old.slice(old.length - tail).forEach((unit, index) => {
+    if (asked(next[next.length - tail + index])) labelled.add(unit);
   });
   const added = replacement.map((unit) => {
     if (unit.text === "\n") return { text: unit.text, attributes: lineFormats };
     const merged = { text: unit.text, attributes: { ...inherited, ...unit.attributes } };
-    if (asked(unit)) labelled.add(merged);
+    if ("link" in merged.attributes && !typed.has(unit)) labelled.add(merged);
     return merged;
   });
 
-  // The kept text to read along with the new: what is left of those URLs, and the
-  // rest of the match, so that what was quoted after the change can join them
-  const headStart = before?.start ?? from;
-  const reach = Math.max(after?.end ?? to, first + old.length);
-  // Never part of a second URL: what is left of it would lose its link
-  const cut = runs.find((run) => run.start < reach && reach < run.end);
-  const tailEnd = before || after ? (cut?.end ?? reach) : to;
-  const inUrl = (index: number) => runs.some((run) => run.start <= index && index < run.end);
-  const kept = all.slice(to, tailEnd);
+  // Read along with the new text: what is left of a URL on either side, and the
+  // rest of the match, so that what was quoted after the change can join it
+  const runAt = (at: number) => runs.find((run) => run.start < at && at <= run.end);
+  const headStart = runAt(from)?.start ?? from;
+  const reach = first + old.length;
+  const kept = all.slice(to, runAt(reach)?.end ?? reach);
   kept.forEach((unit, index) => {
     if ("link" in unit.attributes && !inUrl(to + index)) labelled.add(unit);
   });
-  const segment = [...all.slice(headStart, from), ...added, ...kept];
-  const linked =
-    before || after ? linkUrls(segment, labelled, runs) : segment.map((unit) => unit.attributes);
+  const linked = linkUrls([...all.slice(headStart, from), ...added, ...kept], labelled, runs);
 
   const change: DeltaOp[] = [];
-  // Retains text, changing its link where `link` is given: null removes it
-  const retain = (count: number, link?: unknown) => {
+  // Text passed over unchanged, not yet written: at the end it needs no op
+  let skipped = textOf(all.slice(0, headStart)).length;
+  const flush = () => {
+    if (skipped > 0) change.push({ retain: skipped });
+    skipped = 0;
+  };
+  // Keeps a unit, giving it the link it should now have: null removes one
+  const keep = (unit: Unit, attributes: Attributes) => {
+    const link = attributes["link"] ?? null;
+    if (link === (unit.attributes["link"] ?? null)) {
+      skipped += unit.text.length;
+      return;
+    }
     const last = change.at(-1);
-    if (count === 0) return;
-    if (last?.retain !== undefined && last.attributes?.["link"] === link) last.retain += count;
-    else
-      change.push(link === undefined ? { retain: count } : { retain: count, attributes: { link } });
+    if (skipped === 0 && last?.retain !== undefined && last.attributes?.["link"] === link) {
+      last.retain += unit.text.length;
+      return;
+    }
+    flush();
+    change.push({ retain: unit.text.length, attributes: { link } });
   };
-  const keep = (unit: Unit, attributes: Attributes | undefined) => {
-    const link = attributes?.["link"] ?? null;
-    retain(unit.text.length, link === (unit.attributes["link"] ?? null) ? undefined : link);
-  };
-  retain(textOf(all.slice(0, headStart)).length);
   all.slice(headStart, from).forEach((unit, index) => {
-    keep(unit, linked[index]);
+    keep(unit, defined(linked[index]));
   });
+  flush();
   if (to > from) change.push({ delete: textOf(all.slice(from, to)).length });
   added.forEach((unit, index) => {
     pushInsert(change, unit.text, defined(linked[from - headStart + index]));
   });
   kept.forEach((unit, index) => {
-    keep(unit, linked[from - headStart + added.length + index]);
+    keep(unit, defined(linked[from - headStart + added.length + index]));
   });
   return change;
 }
