@@ -3,9 +3,9 @@ import type { AppContext } from "../context.js";
 import { WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
-import type { NoteBlock, QuillDelta, TripPlan } from "../types.js";
+import type { NoteBlock, RichText, TripPlan } from "../types.js";
 import { isChecklistBlock, isPlaceBlock } from "../types.js";
-import { type DeltaOp, markdownToDelta } from "../rich-text.js";
+import { type DeltaOp, deltaOps, markdownToDelta, richTextEdit } from "../rich-text.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { extractDeltaText } from "./remove-note.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
@@ -57,6 +57,7 @@ interface RichTextTarget {
   sectionIndex: number;
   blockIndex: number;
   fieldPath: (string | number)[];
+  stored: RichText | undefined;
   offset: number;
   matchedLen: number;
   crossesBoundary: boolean;
@@ -82,10 +83,10 @@ function previewText(text: string): string {
 }
 
 function matchInDelta(
-  delta: QuillDelta | undefined,
+  delta: RichText | undefined,
   query: string,
 ): { offset: number; matchedLen: number; crossesBoundary: boolean } | null {
-  const ops = delta?.ops ?? [];
+  const ops = deltaOps(delta);
   const lowerQuery = query.toLowerCase();
   const boundaries: number[] = [];
   let plainText = "";
@@ -132,6 +133,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
             sectionIndex: si,
             blockIndex: bi,
             fieldPath: [...blockBase, "text"],
+            stored: delta,
             offset: m.offset,
             matchedLen: m.matchedLen,
             crossesBoundary: m.crossesBoundary,
@@ -149,6 +151,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
               sectionIndex: si,
               blockIndex: bi,
               fieldPath: [...blockBase, "text"],
+              stored: delta,
               offset: m.offset,
               matchedLen: m.matchedLen,
               crossesBoundary: m.crossesBoundary,
@@ -184,6 +187,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
               sectionIndex: si,
               blockIndex: bi,
               fieldPath: [...blockBase, "items", ii, "text"],
+              stored: item.text,
               offset: m.offset,
               matchedLen: m.matchedLen,
               crossesBoundary: m.crossesBoundary,
@@ -227,11 +231,11 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
       }
       let ops: Json0Op[];
       if (target.kind === "rich-text") {
-        const deltaOps: DeltaOp[] = [];
-        if (target.offset > 0) deltaOps.push({ retain: target.offset });
-        deltaOps.push({ delete: target.matchedLen });
-        if (args.new_text) deltaOps.push(...markdownToDelta(args.new_text, { blocks: false }));
-        ops = [{ p: target.fieldPath, t: "rich-text", o: deltaOps }];
+        const change: DeltaOp[] = [];
+        if (target.offset > 0) change.push({ retain: target.offset });
+        change.push({ delete: target.matchedLen });
+        if (args.new_text) change.push(...markdownToDelta(args.new_text, { blocks: false }));
+        ops = [richTextEdit(target.fieldPath, target.stored, change)];
       } else {
         const newValue =
           target.oldValue.slice(0, target.offset) +

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import type { QuillDelta } from "./types.js";
+import type { Json0Op } from "./ot/apply.js";
+import type { QuillDelta, RichText } from "./types.js";
 import { defined } from "./guards.js";
 
 export interface DeltaOp {
@@ -213,9 +214,45 @@ function pushOp(ops: DeltaOp[], op: DeltaOp): void {
   ops.push(op.attributes ? { ...op, attributes: { ...op.attributes } } : { ...op });
 }
 
-export function deltaPlainText(delta: QuillDelta | DeltaOp[] | undefined): string {
-  const ops = Array.isArray(delta) ? delta : (delta?.ops ?? []);
-  return ops.map((op) => (typeof op.insert === "string" ? op.insert : "")).join("");
+/**
+ * The ops of stored rich text or of a rich-text payload, which come as a bare
+ * array or as `{ops: [...]}`. Everything that reads either goes through here.
+ */
+export function deltaOps(value: unknown): DeltaOp[] {
+  if (Array.isArray(value)) return value as DeltaOp[];
+  // Junk under `ops` is passed on, so that the formatter still reports the block as malformed
+  return (value as { ops?: DeltaOp[] } | null | undefined)?.ops ?? [];
+}
+
+export function isRichText(value: unknown): boolean {
+  return (
+    Array.isArray(value) || Array.isArray((value as { ops?: unknown } | null | undefined)?.ops)
+  );
+}
+
+export function toDelta(value: unknown): QuillDelta {
+  return { ops: deltaOps(value) };
+}
+
+/** `ops` wrapped the way `stored` is, so that writing it back keeps the field's shape. */
+export function inShapeOf(stored: unknown, ops: DeltaOp[]): RichText {
+  return Array.isArray(stored) ? ops : { ops };
+}
+
+/**
+ * The op that applies `change` to the rich text at `path`. A rich-text subtype
+ * op leaves `{ops}` behind, so a field stored as a bare array is replaced whole.
+ */
+export function richTextEdit(path: Json0Op["p"], stored: unknown, change: DeltaOp[]): Json0Op {
+  return Array.isArray(stored)
+    ? { p: path, od: stored, oi: composeDelta(deltaOps(stored), change) }
+    : { p: path, t: "rich-text", o: change };
+}
+
+export function deltaPlainText(delta: RichText | DeltaOp[] | undefined): string {
+  return deltaOps(delta)
+    .map((op) => (typeof op.insert === "string" ? op.insert : ""))
+    .join("");
 }
 
 interface Segment {
@@ -232,9 +269,9 @@ interface Line {
  * edited and written back without losing its formatting. Embeds, and indents
  * on lines that aren't list items, have no Markdown form and are dropped.
  */
-export function deltaToMarkdown(delta: QuillDelta | undefined): string {
+export function deltaToMarkdown(delta: RichText | undefined): string {
   const lines: Line[] = [{ segments: [] }];
-  for (const op of delta?.ops ?? []) {
+  for (const op of deltaOps(delta)) {
     if (typeof op.insert !== "string") continue;
     const attributes = op.attributes ?? {};
     op.insert.split("\n").forEach((part, index) => {

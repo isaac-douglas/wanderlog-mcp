@@ -3,9 +3,14 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
-import { deltaPlainText, markdownToDelta, NOTE_MARKDOWN_HINT } from "../rich-text.js";
-import { isPlaceBlock, type PlaceBlock, type QuillDelta } from "../types.js";
-import { extractDeltaText } from "./remove-note.js";
+import {
+  deltaPlainText,
+  markdownToDelta,
+  NOTE_MARKDOWN_HINT,
+  richTextEdit,
+  toDelta,
+} from "../rich-text.js";
+import { isPlaceBlock, type PlaceBlock, type RichText } from "../types.js";
 import {
   assertBlockAtPath,
   buildNoteReplaceDelta,
@@ -14,6 +19,7 @@ import {
   submitOp,
   validateTimeInputs,
 } from "./shared.js";
+import { extractDeltaText } from "./remove-note.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const annotatePlaceInputSchema = {
@@ -111,20 +117,17 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
           current.blockIndex,
           blockId,
         );
-        const textOps: Json0Op[] = [
-          {
-            p: [
-              "itinerary",
-              "sections",
-              current.sectionIndex,
-              "blocks",
-              current.blockIndex,
-              "text",
-            ],
-            t: "rich-text",
-            o: buildNoteReplaceDelta((target as { text?: QuillDelta }).text, args.note),
-          },
+        const path = [
+          "itinerary",
+          "sections",
+          current.sectionIndex,
+          "blocks",
+          current.blockIndex,
+          "text",
         ];
+        const stored = (target as { text?: RichText }).text;
+        const change = buildNoteReplaceDelta(toDelta(stored), args.note);
+        const textOps: Json0Op[] = [richTextEdit(path, stored, change)];
         await submit(textOps);
       }
 

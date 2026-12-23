@@ -3,7 +3,8 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
-import type { NoteBlock, QuillDelta, TripPlan } from "../types.js";
+import { deltaPlainText } from "../rich-text.js";
+import type { NoteBlock, RichText, TripPlan } from "../types.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
@@ -42,9 +43,8 @@ export interface NoteMatch {
   block: NoteBlock;
 }
 
-export function extractDeltaText(delta: QuillDelta | undefined): string {
-  const ops = delta?.ops ?? [];
-  return ops.map((op) => (typeof op.insert === "string" ? op.insert : "")).join("");
+export function extractDeltaText(delta: RichText | undefined): string {
+  return deltaPlainText(delta);
 }
 
 export function extractPlainText(block: NoteBlock): string {
