@@ -514,6 +514,12 @@ describe("findTripPlaces", () => {
     expect(findTripPlaces(trip, "").map((p) => p.place_id)).not.toContain("nameless");
   });
 
+  it("keeps the itinerary's copy of a place over the journal's", () => {
+    const trip = withStops(bare(1, { place: place("Castle", { rating: 1 }) }));
+
+    expect(findTripPlaces(trip, "castle")).toStrictEqual([place("Castle")]);
+  });
+
   it("takes places from place blocks only, ignoring accents", () => {
     const trip = withStops();
     // An unknown block type that happens to carry a place
