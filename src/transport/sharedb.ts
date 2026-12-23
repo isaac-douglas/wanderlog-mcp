@@ -38,7 +38,41 @@ interface OpFrame {
   op?: Json0Op[];
 }
 
-type Frame = InitFrame | HandshakeAckFrame | SubscribeAckFrame | OpFrame;
+/** Ends the answer to a fetch: with a `v`, the ops since it came first, each in its own frame. */
+interface FetchAckFrame {
+  a: "f";
+  c: string;
+  d: string;
+  data?: unknown;
+}
+
+type Frame = InitFrame | HandshakeAckFrame | SubscribeAckFrame | OpFrame | FetchAckFrame;
+
+/** Who committed the op that took version `v`, as the server's op log tells it. */
+export interface LogEntry {
+  v: number;
+  src: string | undefined;
+  seq: number | undefined;
+}
+
+/** What identifies an op we sent: enough to find it in the log, or to send it again. */
+export interface SentOp {
+  v: number;
+  seq: number;
+  src: string | undefined;
+}
+
+/**
+ * Wanderlog has not been seen to answer a fetch. After this many in a row go unanswered or are
+ * refused, we stop asking rather than make every write wait.
+ */
+const MAX_UNANSWERED_FETCHES = 3;
+const FETCH_TIMEOUT_MS = 3_000;
+
+/** Shared by the clients of a pool, since it is a fact about the server, not about one trip. */
+export interface FetchRecord {
+  unanswered: number;
+}
 
 export interface ShareDBClientEvents {
   /** A remote op (not one we submitted) was received. */
@@ -72,10 +106,15 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         timer: NodeJS.Timeout;
       }
     | undefined;
+  private pendingFetch:
+    { from: number; log: Map<number, LogEntry>; finish: (answered: boolean) => void } | undefined;
+  private lastSentOp: SentOp | undefined;
   private readonly pendingOps = new Map<
     number,
     {
       sentVersion: number;
+      /** Set when resending: the session that first sent the op, which the ack then names. */
+      resentFor: string | undefined;
       resolve: () => void;
       reject: (err: Error) => void;
       timer: NodeJS.Timeout;
@@ -88,6 +127,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   constructor(
     private readonly config: Config,
     private readonly tripKey: string,
+    private readonly fetches: FetchRecord = { unanswered: 0 },
   ) {
     super();
   }
@@ -105,7 +145,12 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
    * Held back while a write is in flight, since dropping this client would fail the write.
    */
   get needsRefetch(): boolean {
-    return this.diverged && this.pendingOps.size === 0;
+    return this.diverged && this.pendingOps.size === 0 && !this.pendingFetch;
+  }
+
+  /** The op most recently handed to the socket, whether or not it was ever answered. */
+  get lastSent(): SentOp | undefined {
+    return this.lastSentOp;
   }
 
   private url(): string {
@@ -248,6 +293,13 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     // this branch they fall through silently and the submit dies as an opaque
     // 10s timeout. No seq means we can't attribute it — fail everything.
     const bare = frame as { a?: string; code?: number; message?: string };
+    // Ahead of the error handling below: a server that refuses a fetch must not fail writes
+    if (frame.a === "f") {
+      // One that carries a snapshot ignored our `v`, so its log cannot be had this way
+      this.pendingFetch?.finish(!frame.error && !("data" in frame));
+      return;
+    }
+
     if (bare.a === undefined && typeof bare.code === "number") {
       const code = bare.code === 4001 ? "rate_limited" : "ws_rejected";
       const err = new WanderlogError(
@@ -317,9 +369,14 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   }
 
   private handleOpFrame(frame: OpFrame): void {
-    const { seq } = frame;
-    const pending =
-      frame.src === this.sessionId && seq !== undefined ? this.pendingOps.get(seq) : undefined;
+    const { v, src, seq } = frame;
+    if (this.pendingFetch && v >= this.pendingFetch.from) {
+      this.pendingFetch.log.set(v, { v, src, seq });
+    }
+    const sent = seq === undefined ? undefined : this.pendingOps.get(seq);
+    const ours =
+      src === this.sessionId || (sent?.resentFor !== undefined && src === sent.resentFor);
+    const pending = ours ? sent : undefined;
 
     if (seq !== undefined && pending) {
       this.pendingOps.delete(seq);
@@ -353,6 +410,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   }
 
   private failAllPending(err: Error): void {
+    this.pendingFetch?.finish(false);
     const subscribe = this.subscribePending;
     if (subscribe) {
       this.subscribePending = undefined;
@@ -461,12 +519,13 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   /**
    * Submit a JSON0 op array to the server. Resolves when the server acks.
    * `atVersion` is the version the ops were written for; the server moves them past anything
-   * newer.
+   * newer. `resendOf` sends an op again under its first identity, as ShareDB's own client does
+   * after a reconnect, so that a ShareDB server can tell it already has it.
    * Throws if not subscribed, if the WebSocket is closed, or on ack timeout.
    *
    * On successful ack, the local version is bumped to `frame.v + 1`.
    */
-  async submit(ops: Json0Op[], atVersion = this._version): Promise<void> {
+  async submit(ops: Json0Op[], atVersion = this._version, resendOf?: SentOp): Promise<void> {
     if (!this.subscribed) {
       throw new WanderlogError("Cannot submit op before subscribing to the trip", "not_subscribed");
     }
@@ -474,14 +533,16 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       throw new WanderlogError("Cannot submit an empty op array", "empty_op");
     }
 
-    this.seqCounter += 1;
-    const seq = this.seqCounter;
+    const seq = resendOf?.seq ?? (this.seqCounter += 1);
+    const resentFor = resendOf?.src;
+    this.lastSentOp = { v: atVersion, seq, src: resentFor ?? this.sessionId };
     const frame = {
       a: "op",
       c: "TripPlans",
       d: this.tripKey,
       v: atVersion,
       seq,
+      ...(resentFor === undefined ? {} : { src: resentFor }),
       x: {},
       op: ops,
     };
@@ -491,7 +552,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         this.pendingOps.delete(seq);
         reject(new WanderlogError("Submit op timeout", "submit_timeout"));
       }, 10_000);
-      this.pendingOps.set(seq, { sentVersion: atVersion, resolve, reject, timer });
+      this.pendingOps.set(seq, { sentVersion: atVersion, resentFor, resolve, reject, timer });
       try {
         this.send(frame);
       } catch (err) {
@@ -501,6 +562,33 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         this.pendingOps.delete(seq);
         clearTimeout(timer);
         throw err;
+      }
+    });
+  }
+
+  /**
+   * The server's log from version `from` up to now. Undefined when it cannot be had, which
+   * says nothing about what the log holds.
+   */
+  async fetchLog(from: number): Promise<LogEntry[] | undefined> {
+    if (this.fetches.unanswered >= MAX_UNANSWERED_FETCHES || !this.subscribed) return undefined;
+    return new Promise((resolve) => {
+      const log = new Map<number, LogEntry>();
+      const finish = (answered: boolean) => {
+        clearTimeout(timer);
+        this.pendingFetch = undefined;
+        this.fetches.unanswered = answered ? 0 : this.fetches.unanswered + 1;
+        // A broadcast can arrive ahead of the answer, so the versions are not in order
+        resolve(answered ? [...log.values()].sort((a, b) => a.v - b.v) : undefined);
+      };
+      const timer = setTimeout(() => {
+        finish(false);
+      }, FETCH_TIMEOUT_MS);
+      this.pendingFetch = { from, log, finish };
+      try {
+        this.send({ a: "f", c: "TripPlans", d: this.tripKey, v: from });
+      } catch {
+        finish(false);
       }
     });
   }
@@ -524,13 +612,14 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
  */
 export class ShareDBPool {
   private readonly clients = new Map<string, ShareDBClient>();
+  private readonly fetches: FetchRecord = { unanswered: 0 };
 
   constructor(private readonly config: Config) {}
 
   get(tripKey: string): ShareDBClient {
     let client = this.clients.get(tripKey);
     if (!client) {
-      client = new ShareDBClient(this.config, tripKey);
+      client = new ShareDBClient(this.config, tripKey, this.fetches);
       this.clients.set(tripKey, client);
     }
     return client;
