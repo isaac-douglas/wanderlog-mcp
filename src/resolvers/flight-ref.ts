@@ -50,7 +50,7 @@ export function resolveFlightRef(trip: TripPlan, ref: string): FlightRefResult {
     const dates = contextDates(trip, context);
     candidates = candidates.filter((c) => {
       const date = c.block.depart?.date;
-      return date !== undefined && date !== null && dates.includes(date);
+      return date !== undefined && dates.includes(date);
     });
   }
 
@@ -85,7 +85,10 @@ function allFlights(trip: TripPlan): FlightRefMatch[] {
     });
   });
   // Stable sort: flights without a departure sort after dated ones, in document order.
-  return flights.sort((a, b) => departKey(a.block).localeCompare(departKey(b.block)));
+  return flights.sort((a, b) => {
+    const [x, y] = [departKey(a.block), departKey(b.block)];
+    return x < y ? -1 : x > y ? 1 : 0;
+  });
 }
 
 function departKey(block: FlightBlock): string {
@@ -111,7 +114,9 @@ function matchLeft(flights: FlightRefMatch[], left: string): FlightRefMatch[] {
   if (!code) return [];
   return flights.filter((f) => {
     const number = f.block.flightInfo?.number;
-    if (number == null || String(number).toLowerCase() !== code.number) return false;
+    if (number == null || withoutLeadingZeros(String(number).toLowerCase()) !== code.number) {
+      return false;
+    }
     if (!code.airline) return true;
     return f.block.flightInfo?.airline?.iata?.toLowerCase() === code.airline;
   });
@@ -123,12 +128,16 @@ function matchLeft(flights: FlightRefMatch[], left: string): FlightRefMatch[] {
  */
 export function parseFlightCode(input: string): { airline?: string; number: string } | null {
   const compact = input.replace(/[\s-]/g, "").toLowerCase();
-  if (/^\d{1,4}[a-z]?$/.test(compact)) return { number: compact.replace(/^0+(?=\d)/, "") };
+  if (/^\d{1,4}[a-z]?$/.test(compact)) return { number: withoutLeadingZeros(compact) };
   const match = /^([a-z0-9]{2})(\d{1,4}[a-z]?)$/.exec(compact);
   if (!match) return null;
   const airline = defined(match[1]);
   if (!/[a-z]/.test(airline)) return null;
-  return { airline, number: defined(match[2]).replace(/^0+(?=\d)/, "") };
+  return { airline, number: withoutLeadingZeros(defined(match[2])) };
+}
+
+function withoutLeadingZeros(number: string): string {
+  return number.replace(/^0+(?=\d)/, "");
 }
 
 // A day that can mean two dates matches either, leaving the flights ambiguous

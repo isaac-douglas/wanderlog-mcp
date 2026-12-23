@@ -495,15 +495,27 @@ describe("resolveFlightRef – matching", () => {
     expect(resolveFlightRef(long, "UA1 on May 4")).toMatchObject({ kind: "ambiguous" });
   });
 
-  it.fails("sorts flights without a departure date after dated ones", () => {
-    // BUG: localeCompare puts the "~" sentinel before digits, so undated flights come first.
+  it("sorts flights without a departure date after dated ones", () => {
     const mixed = tripWithFlights(leg(1, {}), flight(2, "UA", 1, "2027-01-28"));
     expect(ids(mixed, "1st flight")).toEqual([2]);
   });
 
-  it.fails("matches a flight number stored with leading zeros", () => {
-    // BUG: zeros are stripped from the reference but not from the stored number.
-    const padded = tripWithFlights(leg(1, { flightInfo: { number: "0042" } }));
-    expect(ids(padded, "0042")).toEqual([1]);
+  it("keeps undated flights in document order, after every dated one", () => {
+    const mixed = tripWithFlights(
+      leg(1, {}),
+      flight(2, "UA", 1, "2027-01-28"),
+      leg(3, { depart: {} }),
+      flight(4, "UA", 1, "2026-12-31"),
+    );
+    expect(ids(mixed, "flight")).toEqual([4, 2, 1, 3]);
+    expect(ids(mixed, "last flight")).toEqual([3]);
   });
+
+  it.each(["0042", "42", "042"])(
+    "matches a flight number stored as 0042 when asked for %s",
+    (ref) => {
+      const padded = tripWithFlights(leg(1, { flightInfo: { number: "0042" } }));
+      expect(ids(padded, ref)).toEqual([1]);
+    },
+  );
 });
