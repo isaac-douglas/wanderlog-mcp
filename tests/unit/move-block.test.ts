@@ -3,8 +3,10 @@ import type { CacheEntry } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { moveBlock, moveBlockInputSchema } from "../../src/tools/move-block.ts";
-import type { PlaceBlock, TripPlan } from "../../src/types.ts";
+import type { Block, PlaceBlock, TripPlan } from "../../src/types.ts";
 import { must } from "../support/must.ts";
+import { failure, reply, success, toolContext } from "../support/tool-context.ts";
+import { blocksOf, lisbonTrip, noteBlock, placeBlock, S } from "../support/trips.ts";
 
 function place(id: number, name: string): PlaceBlock {
   return {
@@ -392,5 +394,170 @@ describe("moveBlock reference and safety errors", () => {
     expect(must(result.content[0]).text).toContain("may have been applied");
     expect(fake.submittedOps).toHaveLength(1);
     expect(fake.invalidations()).toBe(1);
+  });
+});
+
+const DAY1 = ["itinerary", "sections", S.day1, "blocks"];
+const NOT_VERIFIED =
+  'The move was accepted but could not be verified. It may have been applied; refresh "Lisbon Getaway" before retrying.\n\nUse wanderlog_get_trip to inspect the current itinerary order before making another move.';
+
+describe("moveBlock replies", () => {
+  const move = async (
+    args: { block: string; position?: number; before?: string; after?: string },
+    trip = lisbonTrip(),
+  ) => {
+    const world = toolContext(trip);
+    const result = await moveBlock(world.ctx, { trip_key: "trip", ...args });
+    return { ...world, result: reply(result) };
+  };
+
+  it("says where the block went and sends one list move", async () => {
+    const { result, submitted } = await move({ block: "Belem Tower", position: 3 });
+
+    expect(result).toEqual(
+      success(
+        'Moved Belem Tower from position 1 to position 3 in day 2026-05-03 of "Lisbon Getaway".',
+      ),
+    );
+    expect(submitted).toEqual([[{ p: [...DAY1, 0], lm: 2 }]]);
+  });
+
+  it("says nothing changed and sends nothing when already in place", async () => {
+    const { result, submitted } = await move({ block: "Castle", position: 1 });
+
+    expect(result).toEqual(
+      success(
+        'Castle is already at position 1 in "Places to visit" of "Lisbon Getaway". No changes made.',
+      ),
+    );
+    expect(submitted).toEqual([]);
+  });
+
+  it.each([
+    [
+      "a missing block",
+      { block: "Nowhere", position: 1 },
+      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.',
+    ],
+    [
+      "a missing target",
+      { block: "Castle", after: "Nowhere" },
+      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.',
+    ],
+    [
+      "an ambiguous source",
+      { block: "st", position: 1 },
+      'The block reference "st" is ambiguous:\n  1. Castle — "Places to visit"\n  2. Jeronimos Monastery — day 2026-05-03\n\nRetry with an ordinal prefix such as "1st st" or add a day filter.',
+    ],
+    [
+      "an ambiguous after target",
+      { block: "Castle", after: "st" },
+      'The after target reference "st" is ambiguous:\n  1. Castle — "Places to visit"\n  2. Jeronimos Monastery — day 2026-05-03\n\nRetry with an ordinal prefix such as "1st st" or add a day filter.',
+    ],
+    [
+      "a target in another section",
+      { block: "Castle", after: "Belem Tower" },
+      "Cannot move Castle after Belem Tower because they are in different sections.\n\nCross-section moves are not supported. Choose a target in the same day or section.",
+    ],
+    ["itself as target", { block: "Castle", after: "Castle" }, "Cannot move Castle after itself."],
+    [
+      "a position past the end",
+      { block: "Castle", position: 3 },
+      'Position 3 is outside "Places to visit", which has 2 blocks.\n\nUse a position from 1 to 2, or use before/after with another block in the section.',
+    ],
+    [
+      "two destinations",
+      { block: "Castle", position: 1, before: "Aquarium" },
+      "Provide exactly one of position, before, or after.",
+    ],
+  ])("refuses %s", async (_case, args, message) => {
+    const { result, submitted } = await move(args);
+
+    expect(result).toEqual(failure(message));
+    expect(submitted).toEqual([]);
+  });
+
+  // The section a role reference picks, the block it finds there, and what the reply calls it
+  it.each<[string, string, Partial<Block> & Record<string, unknown>, string]>([
+    ["hotels", "the hotel", { type: "note" }, "note block"],
+    ["flights", "the flight", { type: "flight", flightInfo: { number: 12 } }, "12 flight"],
+    [
+      "flights",
+      "the flight",
+      { type: "flight", flightInfo: { airline: { iata: "UA" } } },
+      "UA flight",
+    ],
+    ["flights", "the flight", { type: "flight", flightInfo: {} }, "flight"],
+  ])("names a block in the %s section: %s %o", async (type, ref, block, name) => {
+    const trip = lisbonTrip();
+    const section = must(trip.itinerary.sections.find((candidate) => candidate.type === type));
+    section.blocks = [{ id: 900, ...block } as Block, noteBlock(901, "x\n")];
+
+    const { result } = await move({ block: ref, position: 2 }, trip);
+
+    expect(result).toEqual(
+      success(
+        `Moved ${name} from position 1 to position 2 in "${section.heading}" of "Lisbon Getaway".`,
+      ),
+    );
+  });
+
+  it.each([
+    [
+      "a day section with no date",
+      { mode: "dayPlan", date: null, heading: "Someday" },
+      '"Someday"',
+    ],
+    ["a list that carries a date", { mode: "placeList", date: "2026-05-03" }, '"Places to visit"'],
+  ])("names %s", async (_case, change, label) => {
+    const trip = lisbonTrip();
+    Object.assign(must(trip.itinerary.sections[S.places]), change);
+
+    const { result } = await move({ block: "Castle", position: 2 }, trip);
+
+    expect(result).toEqual(
+      success(`Moved Castle from position 1 to position 2 in ${label} of "Lisbon Getaway".`),
+    );
+  });
+});
+
+// Known bug (docs/findings.md): a list with no heading is named by its type, "normal"
+describe("moveBlock in a list with no heading", () => {
+  it.fails("calls it untitled", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.places]).heading = "";
+    const world = toolContext(trip);
+
+    const result = await moveBlock(world.ctx, { trip_key: "T", block: "Castle", position: 2 });
+
+    expect(reply(result)).toEqual(
+      success('Moved Castle from position 1 to position 2 in "(untitled)" of "Lisbon Getaway".'),
+    );
+  });
+});
+
+describe("moveBlock verification", () => {
+  it.each<[string, (trip: TripPlan) => void]>([
+    ["the section is gone", (trip) => trip.itinerary.sections.splice(S.places, 1)],
+    ["the section got shorter", (trip) => blocksOf(trip, S.places).pop()],
+    [
+      "the block at the destination lost content",
+      (trip) => {
+        blocksOf(trip, S.places)[1] = { ...placeBlock(131, "Castle"), text: { ops: [] } } as Block;
+      },
+    ],
+  ])("reports an unverified move and drops the cache when %s", async (_case, damage) => {
+    const world = toolContext(lisbonTrip(), {
+      apply: (snapshot, ops) => {
+        const after = applyOp(snapshot, ops);
+        damage(after);
+        return after;
+      },
+    });
+
+    const result = await moveBlock(world.ctx, { trip_key: "trip", block: "Castle", position: 2 });
+
+    expect(reply(result)).toEqual(failure(NOT_VERIFIED));
+    expect(world.invalidated).toEqual(["trip"]);
   });
 });

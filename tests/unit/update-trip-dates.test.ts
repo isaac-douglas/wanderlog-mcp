@@ -7,10 +7,13 @@ import {
   diffDays,
   enumerateDates,
   findDayInsertIndex,
+  updateTripDates,
 } from "../../src/tools/update-trip-dates.ts";
 import type { Section, TripPlan } from "../../src/types.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { must } from "../support/must.ts";
+import { failure, reply, success, toolContext } from "../support/tool-context.ts";
+import { anyId, blocksOf, lisbonTrip, noteBlock, S, text } from "../support/trips.ts";
 
 describe("enumerateDates", () => {
   it("handles a single-day range", () => {
@@ -278,5 +281,191 @@ describe("buildEmptyDaySection", () => {
     expect(section.blocks).toEqual([]);
     expect(section.heading).toBe("");
     expect(typeof section.id).toBe("number");
+  });
+});
+
+const emptyDay = (date: string) => ({
+  id: anyId,
+  type: "normal",
+  mode: "dayPlan",
+  heading: "",
+  text: text("\n"),
+  date,
+  blocks: [],
+  placeMarkerColor: "#3498db",
+  placeMarkerIcon: "map-marker",
+});
+
+const SECTIONS = ["itinerary", "sections"];
+
+describe("update_trip_dates handler", () => {
+  const update = async (
+    start_date: string,
+    end_date: string,
+    options: { force?: boolean; trip?: TripPlan } = {},
+  ) => {
+    const world = toolContext(options.trip ?? lisbonTrip());
+    const result = await updateTripDates(world.ctx, {
+      trip_key: "T",
+      start_date,
+      end_date,
+      force: options.force,
+    });
+    return { ...world, result: reply(result) };
+  };
+
+  it("adds days either side and sends the sections before the trip fields", async () => {
+    const { result, submitted } = await update("2026-05-01", "2026-05-06");
+
+    expect(result).toEqual(
+      success(
+        'Updated "Lisbon Getaway" to 2026-05-01 → 2026-05-06.\n  Added 3 day(s): 2026-05-01, 2026-05-02, 2026-05-06',
+      ),
+    );
+    expect(submitted).toEqual([
+      [
+        { p: [...SECTIONS, 6], li: emptyDay("2026-05-01") },
+        { p: [...SECTIONS, 7], li: emptyDay("2026-05-02") },
+        { p: [...SECTIONS, 11], li: emptyDay("2026-05-06") },
+        { p: ["startDate"], od: "2026-05-03", oi: "2026-05-01" },
+        { p: ["endDate"], od: "2026-05-05", oi: "2026-05-06" },
+        { p: ["days"], od: 3, oi: 6 },
+      ],
+    ]);
+  });
+
+  it("removes empty days from the back without force", async () => {
+    const trip = lisbonTrip();
+    const [may4, may5] = [S.day2, S.day3].map((i) => must(trip.itinerary.sections[i]));
+
+    const { result, submitted } = await update("2026-05-03", "2026-05-03", { trip });
+
+    expect(result).toEqual(
+      success(
+        'Updated "Lisbon Getaway" to 2026-05-03 → 2026-05-03.\n  Removed 2 day(s): 2026-05-04, 2026-05-05',
+      ),
+    );
+    expect(submitted).toEqual([
+      [
+        { p: [...SECTIONS, S.day3], ld: may5 },
+        { p: [...SECTIONS, S.day2], ld: may4 },
+        { p: ["endDate"], od: "2026-05-05", oi: "2026-05-03" },
+        { p: ["days"], od: 3, oi: 1 },
+      ],
+    ]);
+  });
+
+  it("removes days with content when forced", async () => {
+    const trip = lisbonTrip();
+    const may3 = must(trip.itinerary.sections[S.day1]);
+
+    const { result, submitted } = await update("2026-05-04", "2026-05-05", { force: true, trip });
+
+    expect(result).toEqual(
+      success(
+        'Updated "Lisbon Getaway" to 2026-05-04 → 2026-05-05.\n  Removed 1 day(s): 2026-05-03',
+      ),
+    );
+    expect(submitted).toEqual([
+      [
+        { p: [...SECTIONS, S.day1], ld: may3 },
+        { p: ["startDate"], od: "2026-05-03", oi: "2026-05-04" },
+        { p: ["days"], od: 3, oi: 2 },
+      ],
+    ]);
+  });
+
+  it("lists every day that would lose content, oldest first, and sends nothing", async () => {
+    const trip = lisbonTrip();
+    const sections = trip.itinerary.sections;
+    blocksOf(trip, S.day2).push(noteBlock(900, "x\n"));
+    // Stored out of date order
+    sections.splice(S.day1, 2, must(sections[S.day2]), must(sections[S.day1]));
+
+    const { result, submitted } = await update("2026-05-05", "2026-05-05", { trip });
+
+    expect(result).toEqual(
+      failure(
+        'Shortening "Lisbon Getaway" (2026-05-03 → 2026-05-05) to 2026-05-05 → 2026-05-05 would delete content from 2 day(s):\n  2026-05-03: 4 block(s)\n  2026-05-04: 1 block(s)\n\nPass force: true to delete anyway, or move the content to other days first.\n\nNext steps:\n• Retry wanderlog_update_trip_dates with force: true if the user confirms the deletions are OK.\n• Or call wanderlog_remove_place to clear the affected days before shortening.',
+      ),
+    );
+    expect(submitted).toEqual([]);
+  });
+
+  it("treats a day that arrived without blocks as empty", async () => {
+    const trip = lisbonTrip();
+    delete (must(trip.itinerary.sections[S.day3]) as Partial<Section>).blocks;
+
+    const { result } = await update("2026-05-03", "2026-05-04", { trip });
+
+    expect(result).toEqual(
+      success(
+        'Updated "Lisbon Getaway" to 2026-05-03 → 2026-05-04.\n  Removed 1 day(s): 2026-05-05',
+      ),
+    );
+  });
+
+  it("says nothing changed when the dates are the same", async () => {
+    const { result, submitted } = await update("2026-05-03", "2026-05-05");
+
+    expect(result).toEqual(
+      success('"Lisbon Getaway" already has dates 2026-05-03 → 2026-05-05. No changes made.'),
+    );
+    expect(submitted).toEqual([]);
+  });
+
+  it.each([
+    [
+      "2026-02-30",
+      "2026-05-05",
+      'Invalid start_date: "2026-02-30". Must be a valid calendar date.',
+    ],
+    ["2026-05-03", "2026-13-01", 'Invalid end_date: "2026-13-01". Must be a valid calendar date.'],
+    [
+      "2026-05-05",
+      "2026-05-03",
+      "end_date (2026-05-03) must be on or after start_date (2026-05-05).",
+    ],
+  ])("refuses %s to %s", async (start, end, message) => {
+    const { result, submitted } = await update(start, end);
+
+    expect(result).toEqual(failure(message));
+    expect(submitted).toEqual([]);
+  });
+
+  it("reports a removed day that is still there afterwards", async () => {
+    const world = toolContext(lisbonTrip(), { apply: (snapshot) => snapshot });
+
+    const result = await updateTripDates(world.ctx, {
+      trip_key: "T",
+      start_date: "2026-05-03",
+      end_date: "2026-05-04",
+    });
+
+    expect(reply(result)).toEqual(failure("A removed day section is still present"));
+  });
+});
+
+describe("day helpers", () => {
+  it("names the reversed range when building ops", () => {
+    expect(() => buildUpdateDatesOps(lisbonTrip(), "2026-05-05", "2026-05-03", false)).toThrow(
+      "end_date (2026-05-03) is before start_date (2026-05-05)",
+    );
+  });
+
+  it("builds ops for a single day", () => {
+    expect(buildUpdateDatesOps(lisbonTrip(), "2026-05-04", "2026-05-04", true)).toHaveLength(5);
+  });
+
+  it("does not treat dated lists or undated days as day sections", () => {
+    const sections: Section[] = [
+      { id: 1, type: "normal", mode: "placeList", heading: "", date: "2026-09-01", blocks: [] },
+      { id: 2, type: "normal", mode: "dayPlan", heading: "", date: null, blocks: [] },
+      { id: 3, type: "normal", mode: "dayPlan", heading: "", date: "2026-05-01", blocks: [] },
+    ];
+    const trip = { ...lisbonTrip(), itinerary: { sections } };
+
+    expect(findDayInsertIndex(sections, "2026-05-01")).toBe(3);
+    expect(diffDays(trip, "2026-05-01", "2026-05-01")).toEqual({ toAdd: [], toRemove: [] });
   });
 });

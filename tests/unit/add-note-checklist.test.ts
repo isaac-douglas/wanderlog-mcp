@@ -1,3 +1,5 @@
+import { addedBy, anyId, KEY, noteOps, S } from "../support/trips.ts";
+import { blockPath, ok, sentOps, toolWorld } from "../support/tool-world.ts";
 import { describe, expect, it } from "vitest";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { formatBlockLine } from "../../src/formatters/trip-summary.ts";
@@ -306,5 +308,83 @@ describe("formatBlockLine – note with addedBy", () => {
     const result = must(formatBlockLine(block, "concise"));
     expect(result).toContain("📝");
     expect(result).toContain("Remember to check opening hours");
+  });
+});
+
+describe("addChecklist through the server", () => {
+  const block = (title: string, ...items: string[]) => ({
+    id: anyId,
+    type: "checklist",
+    title,
+    items: items.map((value) => ({ id: anyId, checked: false, text: { ops: noteOps(value) } })),
+    addedBy,
+    attachments: [],
+  });
+
+  it.each<[string, Record<string, unknown>, string, number, number, string]>([
+    [
+      "a titled list on a day",
+      { title: "Pack", day: "day 2" },
+      '"Pack" (2 items) to day 2026-05-04',
+      S.day2,
+      0,
+      "Pack",
+    ],
+    ["an untitled one in Places to visit", {}, "(2 items) to places to visit", S.places, 2, ""],
+    [
+      "one in a section, which wins over the day",
+      { section: "food", day: "day 1" },
+      '(2 items) to section "Food"',
+      S.food,
+      0,
+      "",
+    ],
+  ])("adds %s", async (_what, args, where, section, index, title) => {
+    const w = await toolWorld();
+
+    const result = await w.call("wanderlog_add_checklist", {
+      trip_key: KEY,
+      items: ["Socks", "Hat"],
+      ...args,
+    });
+
+    expect(result).toEqual(ok(`Added checklist ${where} in "Lisbon Getaway".`));
+    expect(sentOps(w)).toEqual([
+      [{ p: blockPath(section, index), li: block(title, "Socks", "Hat") }],
+    ]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["an empty trip_key", { trip_key: "" }],
+    ["no items", { items: [] }],
+    ["an empty item", { items: [""] }],
+    ["an empty section", { section: "" }],
+  ])("refuses %s", async (_what, args) => {
+    const w = await toolWorld();
+    const result = await w.call("wanderlog_add_checklist", {
+      trip_key: KEY,
+      items: ["Socks"],
+      ...args,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Input validation error");
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it("names the checklist in a dated-section refusal", async () => {
+    const w = await toolWorld();
+    const { snapshot } = await w.ctx.tripCache.getEntry(KEY);
+    must(snapshot.itinerary.sections[S.day1]).heading = "Arrival";
+
+    const result = await w.call("wanderlog_add_checklist", {
+      trip_key: KEY,
+      items: ["Socks"],
+      section: "Arrival",
+    });
+
+    expect(result).toEqual({
+      isError: true,
+      text: 'Section "Arrival" is a dated section. Use the "day" parameter to add a checklist to an itinerary day.',
+    });
   });
 });
