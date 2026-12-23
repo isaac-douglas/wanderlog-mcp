@@ -283,7 +283,8 @@ export const TOOL_CASES: Record<string, ToolCase> = {
 
   wanderlog_delete_trip: {
     args: { trip_key, confirm_title: "Lisbon Getaway" },
-    reply: 'Deleted trip "Lisbon Getaway" (key lisbontripkey). This cannot be undone.',
+    reply:
+      'Deleted trip "Lisbon Getaway" (key lisbontripkey). This server cannot undo it; wanderlog.com may keep it recoverable for a limited time.',
     check: async (w) => {
       w.expectProblem(/^unknown trip GET \/api\/tripPlans\/lisbontripkey$/);
       expect(w.fake.deletedTrips).toEqual([KEY]);

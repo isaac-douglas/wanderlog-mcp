@@ -266,11 +266,14 @@ describe("concurrent writes", () => {
 });
 
 describe("rejected writes", () => {
+  // The server's own words are not repeated, only its error code
+  const rejected = { isError: true, text: "Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)" };
+
   it("leaves no phantom state after the server rejects an op", async () => {
     const w = await world();
     w.fake.rejectNextOp("Nope");
 
-    expect(await addNote(w, "Ghost")).toEqual({ isError: true, text: "Nope" });
+    expect(await addNote(w, "Ghost")).toEqual(rejected);
 
     w.expectTrip(untouched);
     await expectReadable(w);
@@ -285,12 +288,12 @@ describe("rejected writes", () => {
 
     const results = await Promise.all([addNote(w, "first"), addNote(w, "second")]);
 
-    expect(results).toEqual([{ isError: true, text: "Nope" }, added("second")]);
+    expect(results).toEqual([rejected, added("second")]);
     w.expectTrip(untouched, day2Notes("second"));
     await expectReadable(w);
   });
 
-  const conflict = { isError: true, text: "Conflict from simultaneous commit" };
+  const conflict = { isError: true, text: "Wanderlog rejected the edit (ERR_UNKNOWN_ERROR)" };
 
   it("reports a simultaneous-commit conflict that did not apply", async () => {
     const w = await world();
@@ -448,7 +451,7 @@ describe("rejected writes", () => {
 
     expect(await addNote(w, "Never")).toEqual({
       isError: true,
-      text: "Wanderlog rejected the request (4001): Too many requests",
+      text: "Wanderlog rejected the request (4001): too many requests",
     });
 
     expect(delays).toEqual([2_000, 4_000, 8_000]);
@@ -515,9 +518,8 @@ describe("authentication and upstream failures", () => {
     });
   });
 
-  // BUG: rest.ts never checks `success`. A lapsed login gets 200 {success: false}, so the trip
-  // list reads as empty and a trip as not found, instead of asking for a new cookie
-  it.fails.each([
+  // A lapsed login gets 200 {success: false}; refusals.test.ts covers every tool
+  it.each([
     ["wanderlog_list_trips", {}],
     ["wanderlog_get_trip", { trip_key }],
     ["wanderlog_add_note", { trip_key, text: "x" }],
@@ -536,8 +538,7 @@ describe("authentication and upstream failures", () => {
     expect(w.fake.ops).toEqual([]);
   });
 
-  // BUG: same; the refetch after the drop reads the refusal as an unknown trip
-  it.fails("explains an expired cookie on a write after the connection drops", async () => {
+  it("explains an expired cookie on a write after the connection drops", async () => {
     const w = await world();
     await addNote(w, "fine");
     w.fake.expireAuth();
@@ -548,7 +549,7 @@ describe("authentication and upstream failures", () => {
   });
 
   it.each([
-    [500, /^Wanderlog server error 500 on \/api\/tripPlans\/home\n/],
+    [500, /^Wanderlog server error 500 on GET \/api\/tripPlans\/home\n/],
     [429, /^Unexpected response 429 on GET \/api\/tripPlans\/home$/],
   ])("reports a REST %i and recovers on the next call", async (status, message) => {
     const w = await world();

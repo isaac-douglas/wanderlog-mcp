@@ -71,14 +71,19 @@ export class WanderlogNotFoundError extends WanderlogError {
                 "Retry this tool with a more specific place name (include the city or neighborhood).",
               ],
             }
-          : res === "guide"
+          : res === "guide" || res === "guides"
             ? {
                 hint: "Use wanderlog_search_guides to find a valid guide_key for a destination.",
                 followUps: [
                   "Call wanderlog_search_guides with a destination to discover available guides.",
                 ],
               }
-            : {};
+            : res === "geo"
+              ? {
+                  hint: "Name the destination instead of passing its geo id.",
+                  followUps: ["Retry this tool with a destination name."],
+                }
+              : {};
     super(`${resource}${id} not found`, "not_found", options);
     this.name = "WanderlogNotFoundError";
   }
@@ -102,13 +107,30 @@ export class WanderlogNetworkError extends WanderlogError {
 }
 
 /**
- * Status for a failed login in the HTTP transport. A Wanderlog 5xx or an
- * unreachable wanderlog.com is a 502, so clients can tell "try again in a
- * moment" from "refresh the cookie"; everything else stays a 403.
+ * Status for a failed login. A Wanderlog 5xx or an unreachable wanderlog.com
+ * is a 502, so the HTTP transport's clients, and requireAuth, can tell "try
+ * again in a moment" from "refresh the cookie"; everything else stays a 403.
  */
 export function loginFailureStatus(err: unknown): 403 | 502 {
   const wanderlogDown =
     err instanceof WanderlogNetworkError ||
     (err instanceof WanderlogError && err.code === "upstream_error");
   return wanderlogDown ? 502 : 403;
+}
+
+// Upper case only, which no cookie value is
+const SAFE_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/**
+ * The error code of a transport failure, as " (CODE)", or "". Nothing else of such an error is
+ * passed on: its message can quote request headers, the cookie among them.
+ */
+export function codeSuffix(err: unknown): string {
+  const { code, cause } = (err ?? {}) as { code?: unknown; cause?: { code?: unknown } | null };
+  const safe = [code, cause?.code].find(
+    // A whole number is a ShareDB or close code; no cookie is one
+    (value): value is string | number =>
+      Number.isSafeInteger(value) || (typeof value === "string" && SAFE_CODE.test(value)),
+  );
+  return safe === undefined ? "" : ` (${String(safe)})`;
 }

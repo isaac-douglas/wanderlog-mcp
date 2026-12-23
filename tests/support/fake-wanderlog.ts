@@ -13,7 +13,9 @@
 // without `od`, and a delta past the end of a text are rejected (live accepts a wrong od silently);
 // a frame sent before `init` is ignored and reported (live answered an early `hs` in one run and
 // not in another, so it is undefined); a subscribe with a bad cookie is refused (live returned the
-// whole trip in one run).
+// whole trip in one run); a DELETE of a trip the user does not own is reported as a problem.
+// Observed live: such a DELETE only removes the user from the trip. From the site's code, not
+// observed: that a deleted trip stays recoverable for a while (not modelled).
 // Unknown: the wording of any refusal (random here, so nothing can match on it), what a subscribe
 // returns for an unknown trip (answered here with an error), how a delete answers a refused session or unknown trip (given the same 200
 // here), whether a placeCount change is pushed to subscribers (here it is not), and the first
@@ -93,6 +95,8 @@ export class FakeWanderlog {
   readonly ops: ReceivedOp[] = [];
   readonly requests: ReceivedRequest[] = [];
   readonly deletedTrips: string[] = [];
+  /** Trips the user was removed from by a DELETE on someone else's trip. */
+  readonly leftTrips: string[] = [];
   places: PlaceData[] = [];
   geos: Geo[] = [];
   guides = new Map<number, GuidesForGeoResponse>();
@@ -252,6 +256,7 @@ export class FakeWanderlog {
     this.opFaults.length = 0;
   }
 
+  /** A status of 200 is a refusal although signed in: {success: false, error}. */
   failNextRequest(path: string, status: number): void {
     this.requestFaults.push({ path, status });
   }
@@ -488,7 +493,8 @@ export class FakeWanderlog {
     const fault = this.requestFaults.findIndex((f) => url.pathname.startsWith(f.path));
     if (fault >= 0) {
       const { status } = must(this.requestFaults.splice(fault, 1)[0]);
-      respond(status, { success: false });
+      // At 200 this is how live refuses, so it carries an error text like any refusal
+      respond(status, { success: false, error: unknownWording() });
       return;
     }
     const body = this.route(request);
@@ -555,8 +561,15 @@ export class FakeWanderlog {
     }
     if (match(/^POST \/api\/placePhotos\/(.+)$/)) return { data: [`photo-${param()}`] };
     if (match(/^DELETE \/api\/tripPlans\/([^/]+)$/)) {
-      if (!this.trips.delete(param())) return undefined;
-      this.deletedTrips.push(param());
+      const trip = this.trips.get(param());
+      if (!trip) return undefined;
+      this.trips.delete(param());
+      if (trip.doc.userId === this.user.id) this.deletedTrips.push(param());
+      else {
+        // Stricter: the client may only send this for a trip the user owns
+        this.problems.push(`delete of another user's trip ${param()}`);
+        this.leftTrips.push(param());
+      }
       return {};
     }
     if (match(/^GET \/api\/tripPlans\/([^/]+)$/)) {

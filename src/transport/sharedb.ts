@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import WebSocket from "ws";
 import type { Config } from "../config.js";
-import { WanderlogAuthError, WanderlogError } from "../errors.js";
+import { codeSuffix, WanderlogAuthError, WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { TripPlan } from "../types.js";
 
@@ -46,6 +46,10 @@ export interface ShareDBClientEvents {
   reconnected: [];
   closed: [code: number];
 }
+
+/** In our own words: the error of `ws` itself can quote a request header. */
+const socketError = (err: unknown) =>
+  new WanderlogError(`WebSocket connection failed${codeSuffix(err)}`, "ws_error");
 
 /**
  * ShareDB JSONv0 client bound to a single trip key.
@@ -112,13 +116,19 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
 
   private doConnect(): Promise<void> {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(this.url(), {
-        headers: {
-          Cookie: this.config.cookieHeader,
-          Origin: this.config.baseUrl,
-          "User-Agent": this.config.userAgent,
-        },
-      });
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(this.url(), {
+          headers: {
+            Cookie: this.config.cookieHeader,
+            Origin: this.config.baseUrl,
+            "User-Agent": this.config.userAgent,
+          },
+        });
+      } catch (err) {
+        reject(socketError(err));
+        return;
+      }
       this.retireSocket();
       this.ws = ws;
       this.handshakeComplete = false;
@@ -162,7 +172,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
           try {
             ws.send(JSON.stringify({ a: "hs", id: null, protocol: 1, protocolMinor: 2 }));
           } catch (err) {
-            fail(err as Error);
+            fail(socketError(err));
             return;
           }
         }
@@ -203,7 +213,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
 
       ws.on("error", (err: Error) => {
         clearTimeout(handshakeTimeout);
-        fail(err);
+        fail(socketError(err));
       });
     });
   }
@@ -223,7 +233,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   }
 
   private handleFrame(
-    frame: Frame & { error?: unknown; seq?: number; code?: number; message?: string },
+    frame: Frame & { error?: unknown; seq?: number; code?: number },
     handshakeTimeout: NodeJS.Timeout,
     connectResolve: () => void,
     connectReject: (err: Error) => void,
@@ -232,12 +242,12 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     // no `seq` (observed: {code: 4001, message: "Too many requests"}). Without
     // this branch they fall through silently and the submit dies as an opaque
     // 10s timeout. No seq means we can't attribute it — fail everything.
-    const bare = frame as { a?: string; code?: number; message?: string };
+    const bare = frame as { a?: string; code?: unknown };
     if (bare.a === undefined && typeof bare.code === "number") {
-      const code = bare.code === 4001 ? "rate_limited" : "ws_rejected";
+      const limited = bare.code === 4001;
       const err = new WanderlogError(
-        `Wanderlog rejected the request (${String(bare.code)}): ${bare.message ?? "unknown"}`,
-        code,
+        `Wanderlog rejected the request (${String(bare.code)})${limited ? ": too many requests" : ""}`,
+        limited ? "rate_limited" : "ws_rejected",
       );
       if (this.handshakeComplete) this.failAllPending(err);
       else connectReject(err);
@@ -245,11 +255,13 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     }
 
     if (frame.error) {
-      const err = frame.error as string | { message?: string };
-      const errMsg = typeof err === "string" ? err : (err.message ?? "unknown");
+      // The server's text is not repeated: it is unchecked and can name internal paths
+      const suffix = codeSuffix(frame.error);
+      const unattributable = () =>
+        new WanderlogError(`Wanderlog reported a WebSocket error${suffix}`, "ws_error");
 
       if (!this.handshakeComplete) {
-        connectReject(new WanderlogError(errMsg, "ws_error"));
+        connectReject(unattributable());
         return;
       }
 
@@ -261,13 +273,15 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         const pending = attributed;
         this.pendingOps.delete(frame.seq);
         clearTimeout(pending.timer);
-        pending.reject(new WanderlogError(errMsg, "ws_op_rejected"));
+        pending.reject(
+          new WanderlogError(`Wanderlog rejected the edit${suffix}`, "ws_op_rejected"),
+        );
         return;
       }
 
       // No seq, or unknown seq — fall back to failing everything, since we
       // can't safely attribute the error.
-      this.failAllPending(new WanderlogError(errMsg, "ws_error"));
+      this.failAllPending(unattributable());
       return;
     }
 
@@ -379,7 +393,11 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     if (this.ws?.readyState !== WebSocket.OPEN) {
       throw new WanderlogError("WebSocket is not open — cannot send frame", "ws_not_open");
     }
-    this.ws.send(JSON.stringify(obj));
+    try {
+      this.ws.send(JSON.stringify(obj));
+    } catch (err) {
+      throw new WanderlogError(`WebSocket send failed${codeSuffix(err)}`, "ws_send_failed");
+    }
   }
 
   async subscribe(): Promise<TripPlan> {
