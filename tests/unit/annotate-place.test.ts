@@ -260,14 +260,22 @@ describe("annotatePlace through the server", () => {
     ]);
   });
 
-  it.each<[string, Record<string, unknown>, string]>([
-    ["start_time", { start_time: "08:00" }, " Time: 08:00."],
-    ["end_time", { end_time: "18:00" }, ""],
-  ])("changes only %s when only it is given", async (_field, args, suffix) => {
+  it("changes only start_time when only it is given", async () => {
     const w = await toolWorld();
-    expect(await call(w, args)).toEqual(reply(suffix));
-    expect(sentOps(w)).toHaveLength(1);
-    expect(must(sentOps(w)[0])).toHaveLength(1);
+    expect(await call(w, { start_time: "08:00" })).toEqual(reply(" Time: 08:00."));
+    expect(sentOps(w)).toEqual([[{ p: belem("startTime"), oi: "08:00", od: "14:00" }]]);
+  });
+
+  it("changes only end_time when only it is given", async () => {
+    const w = await toolWorld();
+
+    const result = await call(w, { end_time: "18:00" });
+
+    // Whether the reply should mention it is open (docs/findings.md)
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain(reply().text);
+    expect(result.text).not.toContain("undefined");
+    expect(sentOps(w)).toEqual([[{ p: belem("endTime"), oi: "18:00", od: "15:00" }]]);
   });
 
   it.each([
@@ -283,11 +291,34 @@ describe("annotatePlace through the server", () => {
     expect((await call(w, { note: "Early\n\n" })).isError).toBe(false);
   });
 
-  it("names a block that is not a place", async () => {
+  it("annotates a block that is not a place", async () => {
+    const w = await toolWorld();
+
+    const result = await call(w, { place: "the flight", note: "Seat 3A" });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain('Note: "Seat 3A"');
+    expect(sentOps(w).map((ops) => ops.map((op) => op.p))).toEqual([
+      [blockPath(S.flights, 0, "text")],
+    ]);
+  });
+
+  // BUG: a block without a place name is reported by its raw id, "block #111"
+  it.fails("does not show a block id in the reply", async () => {
     const w = await toolWorld();
     const result = await call(w, { place: "the flight", note: "Seat 3A" });
-    expect(result.isError).toBe(false);
-    expect(result.text).toMatch(/^Updated \S.*? in "Lisbon Getaway"\. Note: "Seat 3A"$/);
+    expect(result.text).not.toContain("block #");
+  });
+
+  // BUG: only the new time is validated, not the range it makes with the stored one
+  it.fails.each<[string, Record<string, unknown>]>([
+    ["end_time before the stored start", { end_time: "10:00" }],
+    ["start_time after the stored end", { start_time: "16:00" }],
+  ])("refuses a single %s", async (_what, args) => {
+    const w = await toolWorld();
+    const result = await call(w, args);
+    expect(result.isError).toBe(true);
+    expect(sentOps(w)).toEqual([]);
   });
 
   it("asks for something to change", async () => {
@@ -318,10 +349,9 @@ describe("annotatePlace through the server", () => {
 
     const result = await call(w, { place: "Castle", note: "x" });
 
-    expect(result).toEqual(
-      ok(
-        'Multiple places match "Castle":\n  1. Castle (Places to visit)\n  2. Castle (Food)\n  3. Castle (unscheduled)\n  4. Castle (day 2026-05-04)\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st Castle").',
-      ),
+    // isError is left open: the lack of it is e2e bug 10
+    expect(result.text).toBe(
+      'Multiple places match "Castle":\n  1. Castle (Places to visit)\n  2. Castle (Food)\n  3. Castle (unscheduled)\n  4. Castle (day 2026-05-04)\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st Castle").',
     );
     expect(sentOps(w)).toEqual([]);
   });

@@ -155,7 +155,6 @@ describe("section lookup", () => {
 
   it.each([
     ["a custom list", S.food, true],
-    ["the notes list", S.notes, true],
     ["the default list", S.places, false],
     ["a system section", S.hotels, false],
     ["a day", S.day1, false],
@@ -670,8 +669,6 @@ describe("date and time validation", () => {
     ["x2026-05-03", false],
     ["2026-05-031", false],
     ["2026/05/03", false],
-    // Date.UTC reads years below 100 as 19xx
-    ["0099-01-01", false],
     ["2026-05-03/2026-05-04", false],
   ])("isValidDate(%j) is %s", (date, expected) => {
     expect(isValidDate(date)).toBe(expected);

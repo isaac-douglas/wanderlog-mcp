@@ -1,4 +1,4 @@
-import { addedNote, KEY, S } from "../support/trips.ts";
+import { addedNote, KEY, lisbonTrip, S } from "../support/trips.ts";
 import { blockPath, ok, sentOps, toolWorld } from "../support/tool-world.ts";
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
@@ -254,5 +254,21 @@ describe("addNote through the server", () => {
       isError: true,
       text: 'Section "Arrival" is a dated section. Use the "day" parameter to add a note to an itinerary day.',
     });
+  });
+
+  // BUG: findBlockTargetSection treats an ambiguous heading as an unknown one
+  it.fails("does not call a heading two lists share missing", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.sights]).heading = "Food";
+    const w = await toolWorld(trip);
+
+    const result = await w.call("wanderlog_add_note", {
+      trip_key: KEY,
+      text: "x",
+      section: "Food",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).not.toContain("not found");
   });
 });

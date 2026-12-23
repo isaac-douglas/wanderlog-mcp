@@ -554,10 +554,16 @@ describe("editNote through the server", () => {
     );
   });
 
+  const bolded = [
+    { insert: "see " },
+    { insert: "map", attributes: { bold: true } },
+    { insert: "\n" },
+  ];
+
   it.each<[string, object[], string, boolean]>([
-    ["ends where bold begins", [{ insert: "see " }, { insert: "map\n" }], "see ", false],
-    ["starts where bold begins", [{ insert: "see " }, { insert: "map\n" }], "map", false],
-    ["spans the start of bold", [{ insert: "see " }, { insert: "map\n" }], "e map", true],
+    ["ends where bold begins", bolded, "see ", false],
+    ["starts where bold begins", bolded, "map", false],
+    ["spans the start of bold", bolded, "e map", true],
     ["follows an embed", [{ insert: { image: "k" } }, { insert: "see map\n" }], "see map", false],
   ])("knows whether a match that %s crosses a run", (_what, ops, query, crosses) => {
     const trip = lisbonTrip();
@@ -594,6 +600,19 @@ describe("editNote through the server", () => {
     expect(sentOps(w)).toEqual([
       [delta(S.day1, 1, [{ retain: 5 }, { delete: 7 }, { insert: "- metro\nor bus" }])],
     ]);
+  });
+
+  // BUG: matchInDelta stops at the first match in a note, so the second is neither edited nor
+  // reported, though the tool promises to act only on a single match
+  it.fails("does not pick one of two matches in the same note", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, "zz then zz\n"));
+    const w = await toolWorld(trip);
+
+    const result = await edit(w, "zz", "x");
+
+    expect(result.isError).toBe(true);
+    expect(sentOps(w)).toEqual([]);
   });
 
   // BUG: matchInDelta finds the offset in a lower-cased copy, and "İ" lower-cases to two units,
