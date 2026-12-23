@@ -42,6 +42,10 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 The client now follows it for remote ops: below our version is a redelivery (ignored), above it is a gap. Upstream fetches the missed ops; we have never seen Wanderlog answer a fetch, so we drop the trip and subscribe afresh on a new socket, on the next use and never while a write is in flight. An op frame with an empty `op` still takes a version.
 
+Our own op is applied to the cache as sent only if the ack's `v` is the version it was written for and nothing else had arrived; otherwise the trip is fetched afresh (upstream transforms its in-flight op instead; a new snapshot needs no json0 transform in `src` and no assumption that Wanderlog transforms as we would). A rate-limited op is resent at the version it was written for, so that the server moves it past edits made during the backoff.
+
+Not confirmed live: that Wanderlog's ack `v` for a transformed op is the version it was applied at (the protocol test checks one case), and that missed ops always precede the ack (if not, we see a gap and refetch).
+
 ## Decided 2026-12-22: guard against Wanderlog's own flakiness (build in the fix phase)
 
 - After each write, check it against a fresh read from Wanderlog, not our cache.
@@ -55,7 +59,6 @@ The client now follows it for remote ops: below our version is a redelivery (ign
 
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
 
-2. tools/shared.ts:76 racing writes leave cache wrong (own op applied unrebased)
 3. tools/shared.ts:91 conflict that did apply isn't invalidated; stale read
 4. tools/add-place.ts:199-241 failure between ops leaves a half-written place
 5. tools/add-place.ts:206 extra newline in note

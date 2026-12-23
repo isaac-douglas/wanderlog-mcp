@@ -77,7 +77,8 @@ type OpFault =
   | { kind: "conflict"; applied: boolean; winner?: Component[] }
   | { kind: "lose" }
   | { kind: "silent"; applied: boolean }
-  | { kind: "store_twice" };
+  | { kind: "store_twice" }
+  | { kind: "then"; ops: Component[] };
 
 interface Frame {
   a?: string;
@@ -245,6 +246,14 @@ export class FakeWanderlog {
   /** Acks the next op once but stores it twice. */
   storeNextOpTwice(): void {
     this.opFaults.push({ kind: "store_twice" });
+  }
+
+  /**
+   * Another collaborator's edit that commits just after the next op, its frame sent straight
+   * behind our ack so that both reach the client at once.
+   */
+  editAfterNextAck(ops: Component[]): void {
+    this.opFaults.push({ kind: "then", ops });
   }
 
   /** For tests where a correct client may never send the op a fault is waiting for. */
@@ -431,6 +440,7 @@ export class FakeWanderlog {
       }
       for (const [v, { src, seq, ops: op }] of missed) send({ ...header, v, src, seq, op });
       send({ a: "op", v: version, seq: frame.seq, src: session });
+      if (fault?.kind === "then") this.editAsOtherClient(tripKey, fault.ops);
     } catch (err) {
       this.problems.push(`rejected op: ${(err as Error).message}`);
       refuse("ERR_OT_OP_NOT_APPLIED", (err as Error).message);

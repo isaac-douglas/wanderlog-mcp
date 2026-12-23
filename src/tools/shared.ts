@@ -48,7 +48,8 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
  *
  * Rules:
  * - Per-trip mutex: concurrent calls on the same trip serialize automatically.
- * - Each successful batch is applied to the stable entry before `submit` returns.
+ * - When `submit` returns, the stable entry holds the server's document: our batch applied to
+ *   it, or a new snapshot if anything else was committed around the batch.
  * - Ambiguous submit failures and local apply failures invalidate the cache.
  * - Confirmed server rejections and callback errors leave the cache intact.
  */
@@ -59,7 +60,7 @@ export async function submitOp<T>(
 ): Promise<T> {
   return withSubmitLock(tripKey, async () => {
     const entry = await ctx.tripCache.getEntry(tripKey);
-    const client = ctx.pool.get(tripKey);
+    let client = ctx.pool.get(tripKey);
     const submit = async (ops: Json0Op[]): Promise<void> => {
       try {
         if (!client.isSubscribed) {
@@ -79,6 +80,19 @@ export async function submitOp<T>(
         ctx.tripCache.invalidate(tripKey);
         throw err;
       }
+      if (!entry.outOfDate) return;
+
+      try {
+        await ctx.tripCache.refresh(tripKey, entry);
+      } catch {
+        // The cause may carry transport details; all the caller needs is that the write landed
+        throw new WanderlogError(
+          "Wanderlog accepted the change, but the trip could not be re-read afterwards.",
+          "reread_failed",
+          "Check the trip with wanderlog_get_trip before trying again, so the change is not made twice.",
+        );
+      }
+      client = entry.client;
     };
 
     return mutate(entry, submit);
@@ -103,13 +117,15 @@ const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
 // version is safe. Burst mutations (e.g. an LLM building a full itinerary)
 // hit the limit routinely; waiting out the window beats surfacing an error.
 async function submitWithRateLimitRetry(
-  client: { submit(ops: Json0Op[]): Promise<void> },
+  client: { version: number; submit(ops: Json0Op[], atVersion: number): Promise<void> },
   ops: Json0Op[],
 ): Promise<void> {
+  // Edits that arrive during a backoff move the client on, but not the paths in these ops
+  const writtenFor = client.version;
   let attempt = 0;
   for (;;) {
     try {
-      await client.submit(ops);
+      await client.submit(ops, writtenFor);
       return;
     } catch (err) {
       const isRateLimit = err instanceof WanderlogError && err.code === "rate_limited";

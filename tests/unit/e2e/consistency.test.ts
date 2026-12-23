@@ -281,8 +281,7 @@ describe("concurrent writes", () => {
     await w.expectInSync(KEY);
   });
 
-  // BUG: sharedb.ts/trip-cache.ts also apply our own op as sent, not as the server rebased it.
-  it.fails("keeps the cache in order when a remote insert races ours in one list", async () => {
+  it("keeps the cache in order when a remote insert races ours in one list", async () => {
     const w = await world();
     w.fake.beforeNextOp(() => {
       w.fake.editAsOtherClient(KEY, insertNote(S.places, "Theirs"));
@@ -291,6 +290,98 @@ describe("concurrent writes", () => {
     // Appends after the two places; the server moves it to index 3, the client keeps index 2.
     await w.call("wanderlog_add_note", { trip_key, text: "Ours" });
 
+    await w.expectInSync(KEY);
+  });
+
+  it("keeps the cache in order when a remote insert lands right behind our ack", async () => {
+    const w = await world();
+    w.fake.editAfterNextAck(insertNote(S.day2, "Theirs"));
+
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+    await w.fake.flush();
+
+    await w.expectInSync(KEY);
+  });
+
+  it("writes a place's note on that place after the server moved our insert", async () => {
+    const w = await world();
+    w.fake.beforeNextOp(() => {
+      w.fake.editAsOtherClient(KEY, insertNote(S.places, "Theirs"));
+    });
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      note: "Go hungry",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    w.expectTrip(untouched, (t) => {
+      list(t, S.places).unshift(noteBlock(900, "Theirs\n"));
+      // The doubled newline is a separate bug
+      list(t, S.places).push(
+        newPlaceBlock("Time Out Market", { text: { ops: [{ insert: "Go hungry\n\n" }] } }),
+      );
+    });
+    // One refetch for the race; the note's own write needed none
+    expect(w.fake.subscribeCount).toBe(2);
+    await w.expectInSync(KEY);
+  });
+
+  // Their edit names our new place before the cache holds it, so the cache is dropped mid-write
+  it("finishes a place whose insert another edit built on before our ack was handled", async () => {
+    const w = await world();
+    w.fake.editAfterNextAck([{ p: [...notePath(S.places, 2), "startTime"], oi: "09:00" }]);
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      note: "Go hungry",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    await w.expectInSync(KEY);
+  });
+
+  it("says a write was accepted when the trip cannot be re-read after a race", async () => {
+    const w = await world();
+    await readTrip(w);
+    w.fake.beforeNextOp(() => {
+      w.fake.editAsOtherClient(KEY, insertNote(S.food, "Theirs"));
+      w.fake.expireAuth();
+    });
+
+    expect(await addNote(w, "Ours")).toEqual({
+      isError: true,
+      text: "Wanderlog accepted the change, but the trip could not be re-read afterwards.\n\nCheck the trip with wanderlog_get_trip before trying again, so the change is not made twice.",
+    });
+    w.expectTrip(untouched, (t) => {
+      day2Notes("Ours")(t);
+      list(t, S.food).push(noteBlock(900, "Theirs\n"));
+    });
+    expect(w.ctx.pool.has(KEY)).toBe(false);
+  });
+
+  // Resent at the newer version, the server would not move our insert past theirs
+  it("resends a rate-limited op at the version it was written for", async () => {
+    const w = await world();
+    await readTrip(w);
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
+      if (ms !== 2_000) return real(fn, ms);
+      w.fake.editAsOtherClient(KEY, insertNote(S.places, "Theirs"));
+      void w.fake.flush().then(fn);
+      return real(() => undefined, 0);
+    });
+    w.fake.rateLimitNextOps(1);
+
+    const result = await w.call("wanderlog_add_note", { trip_key, text: "Ours" });
+
+    expect(result.isError, result.text).toBe(false);
+    w.expectTrip(untouched, (t) => {
+      list(t, S.places).unshift(noteBlock(900, "Theirs\n"));
+      list(t, S.places).push(addedNote("Ours"));
+    });
     await w.expectInSync(KEY);
   });
 });

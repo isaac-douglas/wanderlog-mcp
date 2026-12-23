@@ -12,6 +12,8 @@ export interface CacheEntry {
   version: number;
   geos: Geo[];
   client: ShareDBClient;
+  /** `snapshot` no longer follows the server; whoever still holds the entry must `refresh` it. */
+  outOfDate?: boolean;
   remoteOpListener: (ops: Json0Op[], version: number) => void;
   closedListener: (code: number) => void;
 }
@@ -78,7 +80,7 @@ export class TripCache {
     return this.ensureEntry(tripKey);
   }
 
-  private async ensureEntry(tripKey: string): Promise<CacheEntry> {
+  private async ensureEntry(tripKey: string, knownGeos?: Geo[]): Promise<CacheEntry> {
     const existing = this.entries.get(tripKey);
     if (existing) {
       if (isLive(existing)) return existing;
@@ -88,7 +90,7 @@ export class TripCache {
     const pending = this.subscribing.get(tripKey);
     if (pending) return pending;
 
-    const promise = this.subscribeAndCache(tripKey);
+    const promise = this.subscribeAndCache(tripKey, knownGeos);
     this.subscribing.set(tripKey, promise);
     try {
       return await promise;
@@ -97,12 +99,12 @@ export class TripCache {
     }
   }
 
-  private async subscribeAndCache(tripKey: string): Promise<CacheEntry> {
+  private async subscribeAndCache(tripKey: string, knownGeos?: Geo[]): Promise<CacheEntry> {
     // REST pre-check: fails fast with 404 → WanderlogNotFoundError.
     // Without this, a bogus trip key hangs on the WS subscribe timeout.
     // The response also gives us the trip's associated geos, which the
     // WebSocket snapshot doesn't include — we store them for search biasing.
-    const { geos } = await this.rest.getTripWithResources(tripKey);
+    const geos = knownGeos ?? (await this.rest.getTripWithResources(tripKey)).geos;
 
     const client = this.pool.get(tripKey);
     try {
@@ -155,19 +157,36 @@ export class TripCache {
   }
 
   /**
-   * Called after submitting an op ourselves. Applies the op locally and
-   * bumps the version so the cache matches what the server just accepted.
+   * Called after submitting an op ourselves. Applies the op as sent and bumps the version,
+   * which matches the server only if nothing else was committed around it. Otherwise the
+   * entry is marked `outOfDate` and left as it was.
    */
   applyLocalOp(tripKey: string, ops: Json0Op[], newVersion: number): void {
     const entry = this.entries.get(tripKey);
     if (!entry) return;
+    // A cached version already this new means another edit arrived right behind our ack
+    if (entry.client.needsRefetch || entry.version >= newVersion) {
+      entry.outOfDate = true;
+      return;
+    }
     entry.snapshot = applyOp(entry.snapshot, ops);
     entry.version = newVersion;
+  }
+
+  /**
+   * Replaces what `entry` holds with a new snapshot, for a caller still working from it.
+   * The geos are kept, to spare a REST read (which also counts as a view of the trip).
+   */
+  async refresh(tripKey: string, entry: CacheEntry): Promise<void> {
+    this.invalidate(tripKey);
+    const fresh = await this.ensureEntry(tripKey, entry.geos);
+    this.entries.set(tripKey, Object.assign(entry, fresh, { outOfDate: false }));
   }
 
   private deleteEntry(tripKey: string): void {
     const entry = this.entries.get(tripKey);
     if (!entry) return;
+    entry.outOfDate = true;
     entry.client.off("remoteOp", entry.remoteOpListener);
     entry.client.off("closed", entry.closedListener);
     this.entries.delete(tripKey);

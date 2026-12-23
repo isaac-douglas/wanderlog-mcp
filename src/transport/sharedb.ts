@@ -74,7 +74,12 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     | undefined;
   private readonly pendingOps = new Map<
     number,
-    { resolve: () => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
+    {
+      sentVersion: number;
+      resolve: () => void;
+      reject: (err: Error) => void;
+      timer: NodeJS.Timeout;
+    }
   >();
   private connectPromise: Promise<void> | undefined;
   private subscribePromise: Promise<TripPlan> | undefined;
@@ -319,6 +324,9 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     if (seq !== undefined && pending) {
       this.pendingOps.delete(seq);
       clearTimeout(pending.timer);
+      // Applied at another version than we wrote it for: the server moved it past other
+      // edits, so what we sent is no longer what the document holds.
+      if (frame.v !== pending.sentVersion) this.diverged = true;
       this._version = frame.v + 1;
       pending.resolve();
       return;
@@ -452,11 +460,13 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
 
   /**
    * Submit a JSON0 op array to the server. Resolves when the server acks.
+   * `atVersion` is the version the ops were written for; the server moves them past anything
+   * newer.
    * Throws if not subscribed, if the WebSocket is closed, or on ack timeout.
    *
    * On successful ack, the local version is bumped to `frame.v + 1`.
    */
-  async submit(ops: Json0Op[]): Promise<void> {
+  async submit(ops: Json0Op[], atVersion = this._version): Promise<void> {
     if (!this.subscribed) {
       throw new WanderlogError("Cannot submit op before subscribing to the trip", "not_subscribed");
     }
@@ -470,7 +480,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       a: "op",
       c: "TripPlans",
       d: this.tripKey,
-      v: this._version,
+      v: atVersion,
       seq,
       x: {},
       op: ops,
@@ -481,7 +491,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         this.pendingOps.delete(seq);
         reject(new WanderlogError("Submit op timeout", "submit_timeout"));
       }, 10_000);
-      this.pendingOps.set(seq, { resolve, reject, timer });
+      this.pendingOps.set(seq, { sentVersion: atVersion, resolve, reject, timer });
       try {
         this.send(frame);
       } catch (err) {
