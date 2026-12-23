@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TripCache } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import { WanderlogError } from "../../src/errors.ts";
@@ -8,6 +8,7 @@ import { submitOp } from "../../src/tools/shared.ts";
 import type { RestClient } from "../../src/transport/rest.ts";
 import type { ShareDBPool } from "../../src/transport/sharedb.ts";
 import { must } from "../support/must.ts";
+import { settlesAtOnce } from "../support/settles-at-once.ts";
 
 class FakeShareDBClient extends EventEmitter {
   public isSubscribed = false;
@@ -270,6 +271,14 @@ describe("TripCache subscription lifecycle", () => {
 });
 
 describe("TripCache.read", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   function makeSlowCache(subscribe: () => Promise<unknown>) {
     const restTrip = { title: "rest snapshot", itinerary: { sections: [] } };
     const rest = {
@@ -295,9 +304,22 @@ describe("TripCache.read", () => {
   it("falls back to REST when the cold subscribe outlasts the timeout", async () => {
     const { cache, restTrip } = makeSlowCache(() => new Promise(() => undefined));
 
-    const trip = await cache.read("tripA", 10);
+    const reading = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
 
-    expect(trip).toBe(restTrip);
+    await expect(settlesAtOnce(reading)).resolves.toBe(restTrip);
+  });
+
+  it("waits 5 seconds for the subscribe when no timeout is given", async () => {
+    const { cache, restTrip } = makeSlowCache(() => new Promise(() => undefined));
+    let settled = false;
+
+    const reading = cache.read("tripA").finally(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(settlesAtOnce(reading)).resolves.toBe(restTrip);
   });
 
   it("logs a failure that has no code as unknown", async () => {
@@ -305,7 +327,9 @@ describe("TripCache.read", () => {
     let fail!: (err: Error) => void;
     const { cache } = makeSlowCache(() => new Promise((_resolve, reject) => (fail = reject)));
 
-    await cache.read("tripA", 10);
+    const reading = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
+    await settlesAtOnce(reading);
     fail(new Error("SECRETKEY"));
 
     await vi.waitFor(() => {
@@ -321,7 +345,7 @@ describe("TripCache.read", () => {
       return Promise.reject(new Error("auth expired"));
     });
 
-    await expect(cache.read("tripA", 1000)).rejects.toThrow("auth expired");
+    await expect(settlesAtOnce(cache.read("tripA", 1000))).rejects.toThrow("auth expired");
   });
 
   it("logs, rather than leaks, a subscribe that fails after the REST fallback", async () => {
@@ -331,7 +355,9 @@ describe("TripCache.read", () => {
       () => new Promise((_resolve, reject) => (fail = reject)),
     );
 
-    await expect(cache.read("tripA", 10)).resolves.toBe(restTrip);
+    const reading = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(settlesAtOnce(reading)).resolves.toBe(restTrip);
     fail(new WanderlogError("Trip SECRETKEY subscription closed", "ws_closed"));
 
     await vi.waitFor(() => {
