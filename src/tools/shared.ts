@@ -96,7 +96,13 @@ export async function submitOp<T>(
       client = entry.client;
     };
 
-    return mutate(entry, submit);
+    // Held for the whole call, rate-limit waits included, when no op is pending
+    entry.writing = true;
+    try {
+      return await mutate(entry, submit);
+    } finally {
+      entry.writing = false;
+    }
   });
 }
 

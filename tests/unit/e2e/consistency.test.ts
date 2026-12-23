@@ -718,4 +718,25 @@ describe("frames that arrive together or out of turn", () => {
     expect(w.fake.subscribeCount).toBe(2);
     await w.expectInSync(KEY);
   });
+
+  it("writes after a read that found a gap during a rate-limit wait", async () => {
+    const w = await world();
+    await readTrip(w);
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
+      if (ms !== 2_000) return real(fn, ms);
+      w.fake.editAsOtherClient(KEY, insertNote(S.food, "Unheard"), 0);
+      w.fake.editAsOtherClient(KEY, insertNote(S.sights, "Heard"));
+      void w.fake
+        .flush()
+        .then(() => readTrip(w))
+        .then(fn);
+      return real(() => undefined, 0);
+    });
+    w.fake.rateLimitNextOps(1);
+
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+
+    await w.expectInSync(KEY);
+  });
 });
