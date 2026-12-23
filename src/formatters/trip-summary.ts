@@ -3,16 +3,18 @@ import { deltaToMarkdown } from "../rich-text.js";
 import type {
   Block,
   ChecklistBlock,
+  ChecklistItem,
   FlightBlock,
   NoteBlock,
   PlaceBlock,
+  PlaceData,
   RentalCarBlock,
   Section,
   TransitBlock,
   TripPlan,
   TripPlanSummary,
-  UnknownBlock,
 } from "../types.js";
+import { defined, nonEmpty } from "../guards.js";
 
 export type ResponseFormat = "concise" | "detailed";
 
@@ -23,7 +25,7 @@ export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat)
     return trips
       .map((t) => {
         const dates = t.startDate && t.endDate ? ` · ${t.startDate} → ${t.endDate}` : "";
-        const places = t.placeCount != null ? ` · ${t.placeCount} places` : "";
+        const places = t.placeCount != null ? ` · ${String(t.placeCount)} places` : "";
         return `• ${t.title}${dates}${places} [key: ${t.key}]`;
       })
       .join("\n");
@@ -34,9 +36,9 @@ export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat)
       const lines = [
         `Title:    ${t.title}`,
         `Key:      ${t.key}`,
-        `ID:       ${t.id}`,
+        `ID:       ${String(t.id)}`,
         `Dates:    ${t.startDate ?? "?"} → ${t.endDate ?? "?"}`,
-        `Places:   ${t.placeCount ?? 0}`,
+        `Places:   ${String(t.placeCount ?? 0)}`,
         `Email:    ${tripForwardingEmail(t.id)}`,
       ];
       if (t.user) lines.push(`Owner:    ${t.user.username}`);
@@ -65,14 +67,14 @@ function renderSection(section: Section, format: ResponseFormat): string | null 
   }
 
   const sectionText = section.text ? trimNote(deltaToMarkdown(section.text)) : "";
-  const blockLines = (section.blocks ?? [])
+  const blockLines = blocksOf(section)
     .map((b) => formatBlockLine(b, format))
     .filter(Boolean) as string[];
 
   if (!sectionText && blockLines.length === 0) return null;
 
   const icon = sectionIcon(section);
-  const heading = section.heading?.trim() || sectionDefaultHeading(section);
+  const heading = nonEmpty(headingOf(section)) ?? sectionDefaultHeading(section);
   const parts = [`${icon} ${heading}`];
   if (sectionText) parts.push(sectionText);
   if (blockLines.length > 0) {
@@ -88,6 +90,16 @@ function renderDaySection(section: Section, format: ResponseFormat): string {
   }
   const lines = section.blocks.map((b) => formatBlockLine(b, format)).filter(Boolean) as string[];
   return `📅 ${label}\n${lines.map((l) => `  • ${l}`).join("\n")}`;
+}
+
+// The parameter types below claim less than types.ts does: real trips are not
+// guaranteed to carry every field.
+function blocksOf(section: { blocks?: Block[] }): Block[] {
+  return section.blocks ?? [];
+}
+
+function headingOf(section: { heading?: string }): string {
+  return section.heading?.trim() ?? "";
 }
 
 function sectionIcon(section: Section): string {
@@ -124,13 +136,13 @@ function sectionDefaultHeading(section: Section): string {
 
 function formatTripHeader(trip: TripPlan, format: ResponseFormat): string {
   const dates = `${trip.startDate} → ${trip.endDate}`;
-  const base = `${trip.title} · ${dates} · ${trip.days} days · ${trip.placeCount} places`;
+  const base = `${trip.title} · ${dates} · ${String(trip.days)} days · ${String(trip.placeCount)} places`;
   if (format === "concise") return base;
 
   const extras: string[] = [
     base,
     `Key: ${trip.key}`,
-    `ID: ${trip.id}`,
+    `ID: ${String(trip.id)}`,
     `Privacy: ${trip.privacy}`,
     `Forwarding email: ${tripForwardingEmail(trip.id)}`,
   ];
@@ -171,14 +183,17 @@ export function formatBlockLine(block: Block, format: ResponseFormat): string | 
       case "rentalCar":
         return formatRentalCarBlock(block as RentalCarBlock, format);
       default:
-        return formatUnknownBlock(block as UnknownBlock);
+        return formatUnknownBlock(block);
     }
   } catch {
     return `${block.type} (malformed)`;
   }
 }
 
-function formatPlaceBlock(block: PlaceBlock, format: ResponseFormat): string | null {
+function formatPlaceBlock(
+  block: Omit<PlaceBlock, "place"> & { place?: PlaceData },
+  format: ResponseFormat,
+): string | null {
   const p = block.place;
   if (!p?.name) return null;
 
@@ -191,9 +206,9 @@ function formatPlaceBlock(block: PlaceBlock, format: ResponseFormat): string | n
   const hasNote = inlineNote.length > 0;
 
   if (format === "concise") {
-    const rating = p.rating ? ` ★${p.rating}` : "";
+    const rating = p.rating ? ` ★${String(p.rating)}` : "";
     const hotel = block.hotel?.checkIn
-      ? ` (check-in ${block.hotel.checkIn}, out ${block.hotel.checkOut})`
+      ? ` (check-in ${block.hotel.checkIn}, out ${String(block.hotel.checkOut)})`
       : "";
     const note = hasNote
       ? `\n    📝 ${inlineNote.length > 120 ? `${inlineNote.slice(0, 117)}…` : inlineNote}`
@@ -202,12 +217,12 @@ function formatPlaceBlock(block: PlaceBlock, format: ResponseFormat): string | n
   }
 
   const parts = [`${time}${p.name}`];
-  if (p.rating) parts.push(`★${p.rating} (${p.user_ratings_total ?? 0} reviews)`);
+  if (p.rating) parts.push(`★${String(p.rating)} (${String(p.user_ratings_total ?? 0)} reviews)`);
   if (p.types?.length) parts.push(`[${p.types.slice(0, 3).join(", ")}]`);
   if (p.formatted_address) parts.push(p.formatted_address);
   if (p.international_phone_number) parts.push(p.international_phone_number);
   if (block.hotel?.checkIn)
-    parts.push(`check-in ${block.hotel.checkIn} → check-out ${block.hotel.checkOut}`);
+    parts.push(`check-in ${block.hotel.checkIn} → check-out ${String(block.hotel.checkOut)}`);
   if (block.hotel?.confirmationNumber) parts.push(`conf. ${block.hotel.confirmationNumber}`);
   if (hasNote) {
     parts.push(`📝 ${indentLines(noteMarkdown)}`);
@@ -239,7 +254,10 @@ function indentLines(text: string): string {
   return text.replace(/[ \t]+\n/g, "\n").replace(/\n/g, "\n      ");
 }
 
-function formatChecklistBlock(block: ChecklistBlock, format: ResponseFormat): string | null {
+function formatChecklistBlock(
+  block: Omit<ChecklistBlock, "items"> & { items?: ChecklistItem[] },
+  format: ResponseFormat,
+): string | null {
   const items = block.items ?? [];
   if (items.length === 0 && !block.title) return null;
 
@@ -252,8 +270,8 @@ function formatChecklistBlock(block: ChecklistBlock, format: ResponseFormat): st
       const text = deltaToMarkdown(i.text).replace(/\s+/g, " ").trim();
       return `${mark} ${text || "(empty)"}`;
     });
-    const suffix = items.length > 5 ? ` (+${items.length - 5} more)` : "";
-    const progress = items.length > 0 ? ` [${checked}/${items.length}]` : "";
+    const suffix = items.length > 5 ? ` (+${String(items.length - 5)} more)` : "";
+    const progress = items.length > 0 ? ` [${String(checked)}/${String(items.length)}]` : "";
     return `☑ ${titlePrefix}${itemPreviews.join(", ")}${suffix}${progress}`;
   }
 
@@ -263,13 +281,13 @@ function formatChecklistBlock(block: ChecklistBlock, format: ResponseFormat): st
     return `  ${mark} ${text || "(empty)"}`;
   });
   const checked = items.filter((i) => i.checked).length;
-  const progress = items.length > 0 ? ` [${checked}/${items.length}]` : "";
+  const progress = items.length > 0 ? ` [${String(checked)}/${String(items.length)}]` : "";
   return `☑ ${titlePrefix}${progress}\n${lines.join("\n")}`;
 }
 
 function formatFlightBlock(block: FlightBlock, format: ResponseFormat): string {
   const airline = block.flightInfo?.airline?.iata ?? block.flightInfo?.airline?.name ?? "";
-  const number = block.flightInfo?.number != null ? `${block.flightInfo.number}` : "";
+  const number = block.flightInfo?.number != null ? String(block.flightInfo.number) : "";
   const flightLabel = [airline, number].filter(Boolean).join(" ").trim() || "Flight";
 
   const from = formatAirport(block.depart);
@@ -339,7 +357,7 @@ function formatRentalCarBlock(block: RentalCarBlock, format: ResponseFormat): st
   return parts.join(" · ");
 }
 
-function formatUnknownBlock(block: UnknownBlock): string {
+function formatUnknownBlock(block: { type?: string }): string {
   return `${block.type ?? "block"} (unsupported block type)`;
 }
 
@@ -352,7 +370,7 @@ function formatAirport(endpoint: FlightBlock["depart"]): string {
 function formatTime(iso: string): string {
   // ISO times like "2025-11-13T09:00:00Z" or "09:00" — keep it tolerant.
   const match = /(\d{2}:\d{2})/.exec(iso);
-  return match ? match[1]! : iso;
+  return match ? defined(match[1], "time") : iso;
 }
 
 function formatDayLabel(section: Section): string {
@@ -367,7 +385,6 @@ function formatDayLabel(section: Section): string {
     day: "numeric",
     timeZone: "UTC",
   });
-  return section.heading?.trim()
-    ? `${weekday} ${monthDay} — ${section.heading.trim()}`
-    : `${weekday} ${monthDay}`;
+  const heading = headingOf(section);
+  return heading ? `${weekday} ${monthDay} — ${heading}` : `${weekday} ${monthDay}`;
 }

@@ -2,13 +2,14 @@ import type { FlightBlock, Section, TripPlan } from "../types.js";
 import { isFlightBlock } from "../types.js";
 import { resolveDay } from "./day.js";
 import { parseOrdinal } from "./place-ref.js";
+import { defined } from "../guards.js";
 
-export type FlightRefMatch = {
+export interface FlightRefMatch {
   sectionIndex: number;
   blockIndex: number;
   section: Section;
   block: FlightBlock;
-};
+}
 
 export type FlightRefResult =
   | { kind: "unique"; match: FlightRefMatch }
@@ -56,15 +57,16 @@ export function resolveFlightRef(trip: TripPlan, ref: string): FlightRefResult {
     return match ? { kind: "unique", match } : { kind: "none" };
   }
 
-  if (candidates.length === 0) return { kind: "none" };
-  if (candidates.length === 1) return { kind: "unique", match: candidates[0]! };
+  const [first, ...others] = candidates;
+  if (!first) return { kind: "none" };
+  if (others.length === 0) return { kind: "unique", match: first };
   return { kind: "ambiguous", candidates: candidates.slice(0, MAX_AMBIGUOUS_CANDIDATES) };
 }
 
 /** Human-readable flight label, e.g. "UA 3553 EWR → YYZ 2027-01-28 07:45". */
 export function describeFlight(block: FlightBlock): string {
   const airline = block.flightInfo?.airline?.iata ?? block.flightInfo?.airline?.name ?? "";
-  const number = block.flightInfo?.number != null ? `${block.flightInfo.number}` : "";
+  const number = block.flightInfo?.number != null ? String(block.flightInfo.number) : "";
   const code = [airline, number].filter(Boolean).join(" ") || "flight";
   const from = block.depart?.airport?.iata ?? "?";
   const to = block.arrive?.airport?.iata ?? "?";
@@ -106,7 +108,7 @@ function matchLeft(flights: FlightRefMatch[], left: string): FlightRefMatch[] {
   if (!code) return [];
   return flights.filter((f) => {
     const number = f.block.flightInfo?.number;
-    if (number == null || `${number}`.toLowerCase() !== code.number) return false;
+    if (number == null || String(number).toLowerCase() !== code.number) return false;
     if (!code.airline) return true;
     return f.block.flightInfo?.airline?.iata?.toLowerCase() === code.airline;
   });
@@ -120,8 +122,10 @@ export function parseFlightCode(input: string): { airline?: string; number: stri
   const compact = input.replace(/[\s-]/g, "").toLowerCase();
   if (/^\d{1,4}[a-z]?$/.test(compact)) return { number: compact.replace(/^0+(?=\d)/, "") };
   const match = /^([a-z0-9]{2})(\d{1,4}[a-z]?)$/.exec(compact);
-  if (!match || !/[a-z]/.test(match[1]!)) return null;
-  return { airline: match[1]!, number: match[2]!.replace(/^0+(?=\d)/, "") };
+  if (!match) return null;
+  const airline = defined(match[1], "airline code");
+  if (!/[a-z]/.test(airline)) return null;
+  return { airline, number: defined(match[2], "flight number").replace(/^0+(?=\d)/, "") };
 }
 
 function resolveContextDate(trip: TripPlan, context: string): string | null {

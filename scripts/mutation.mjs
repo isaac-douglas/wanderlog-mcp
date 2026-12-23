@@ -49,7 +49,7 @@ function warnOfRaises(baseline) {
 }
 
 async function mutantsIn(files) {
-  const logger = { isDebugEnabled: () => false, debug() {}, info() {} };
+  const logger = { isDebugEnabled: () => false, debug: () => undefined, info: () => undefined };
   const { mutants } = await new Instrumenter(logger).instrument(
     files.map((name) => ({ name, mutate: true, content: readFileSync(name, "utf8") })),
     { plugins: null, excludedMutations: [], ignorers: [] },
@@ -169,7 +169,7 @@ if (args[0] === "--hash") {
   rmSync(REPORT, { force: true });
   const incremental = `reports/incremental/${key}.json`;
   // Outlive an interrupted Stryker, to discard the partial results it saves
-  process.on("SIGINT", () => {});
+  process.on("SIGINT", () => undefined);
   const { status } = spawnSync(
     process.execPath,
     [

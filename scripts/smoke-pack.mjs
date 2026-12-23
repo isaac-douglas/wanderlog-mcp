@@ -40,7 +40,7 @@ try {
   });
   let stderr = "";
   server.stderr.on("data", (chunk) => (stderr += chunk));
-  server.stdin.on("error", () => {}); // a dead server is reported by the exit below
+  server.stdin.on("error", () => undefined); // a dead server is reported by the exit below
 
   const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
   const send = (message) => server.stdin.write(`${JSON.stringify(message)}\n`);
