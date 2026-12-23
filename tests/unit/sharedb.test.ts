@@ -4,9 +4,11 @@ import { WebSocketServer, type WebSocket as WsSocket } from "ws";
 import { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
 import { WanderlogAuthError, WanderlogError } from "../../src/errors.ts";
 import type { Config } from "../../src/config.ts";
+import { must } from "../support/must.ts";
+import { rawText } from "../support/raw-text.ts";
 
 /** The private members these tests drive directly. */
-type Internals = {
+interface Internals {
   reconnectTimer?: NodeJS.Timeout;
   reconnectAttempts: number;
   subscribePending?: unknown;
@@ -20,14 +22,14 @@ type Internals = {
     resolve: () => void,
     reject: (err: Error) => void,
   ): void;
-};
+}
 const internals = (client: ShareDBClient) => client as unknown as Internals;
 
 describe("ShareDBClient reconnect logic", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -48,7 +50,7 @@ describe("ShareDBClient reconnect logic", () => {
     const doConnectSpy = vi.spyOn(internals(client), "doConnect").mockRejectedValue(rejectErr);
     const failAllPendingSpy = vi
       .spyOn(internals(client), "failAllPending")
-      .mockImplementation(() => {});
+      .mockImplementation(() => undefined);
 
     // Trigger scheduleReconnect
     internals(client).scheduleReconnect(false);
@@ -111,7 +113,7 @@ describe("ShareDBClient reconnect logic", () => {
     expect(internals(client).reconnectAttempts).toBe(0);
   });
 
-  it("logs a warning after N consecutive failures (reconnectAttempts > 5)", async () => {
+  it("logs a warning after N consecutive failures (reconnectAttempts > 5)", () => {
     const config = {
       cookieHeader: "connect.sid=test",
       wsBaseUrl: "wss://test",
@@ -132,7 +134,7 @@ describe("ShareDBClient reconnect logic", () => {
     internals(client).scheduleReconnect(false);
 
     expect(consoleWarnSpy).toHaveBeenCalledTimes(1);
-    expect(consoleWarnSpy.mock.calls[0]![0]).toContain(
+    expect(must(consoleWarnSpy.mock.calls[0])[0]).toContain(
       "Reconnection has failed 6 times consecutively",
     );
   });
@@ -182,7 +184,7 @@ describe("ShareDBClient connect failures against a local server", () => {
     const { port } = server.address() as AddressInfo;
     config = {
       cookieHeader: "connect.sid=test",
-      wsBaseUrl: `ws://127.0.0.1:${port}`,
+      wsBaseUrl: `ws://127.0.0.1:${String(port)}`,
       baseUrl: "https://test",
       userAgent: "test",
     };
@@ -190,7 +192,11 @@ describe("ShareDBClient connect failures against a local server", () => {
 
   afterEach(async () => {
     for (const socket of server.clients) socket.terminate();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+      server.close(() => {
+        resolve();
+      });
+    });
   });
 
   function sendInit(socket: WsSocket): void {
@@ -203,13 +209,15 @@ describe("ShareDBClient connect failures against a local server", () => {
     server.on("connection", (socket) => {
       sendInit(socket);
       socket.on("message", (raw) => {
-        if (JSON.parse(raw.toString()).a === "hs") reply(socket);
+        if ((JSON.parse(rawText(raw)) as { a?: string }).a === "hs") reply(socket);
       });
     });
   }
 
   it("rejects instead of hanging when the server closes before the handshake", async () => {
-    server.on("connection", (socket) => socket.close(4000, "go away"));
+    server.on("connection", (socket) => {
+      socket.close(4000, "go away");
+    });
     const client = new ShareDBClient(config, "tripA");
 
     await expect(client.connect()).rejects.toMatchObject({ code: "ws_closed" });
@@ -227,7 +235,7 @@ describe("ShareDBClient connect failures against a local server", () => {
       }
       sendInit(socket);
       socket.on("message", (raw) => {
-        if (JSON.parse(raw.toString()).a === "hs") {
+        if ((JSON.parse(rawText(raw)) as { a?: string }).a === "hs") {
           socket.send(JSON.stringify({ a: "hs", id: "session-2", protocol: 1, protocolMinor: 2 }));
         }
       });
@@ -240,9 +248,9 @@ describe("ShareDBClient connect failures against a local server", () => {
   });
 
   it("surfaces a bare rejection frame sent in place of the handshake ack", async () => {
-    onHandshake((socket) =>
-      socket.send(JSON.stringify({ code: 4001, message: "Too many requests" })),
-    );
+    onHandshake((socket) => {
+      socket.send(JSON.stringify({ code: 4001, message: "Too many requests" }));
+    });
     const client = new ShareDBClient(config, "tripA");
 
     await expect(client.connect()).rejects.toMatchObject({
@@ -254,9 +262,9 @@ describe("ShareDBClient connect failures against a local server", () => {
   });
 
   it("surfaces an error frame sent in place of the handshake ack", async () => {
-    onHandshake((socket) =>
-      socket.send(JSON.stringify({ a: "hs", error: { message: "Handshake rejected" } })),
-    );
+    onHandshake((socket) => {
+      socket.send(JSON.stringify({ a: "hs", error: { message: "Handshake rejected" } }));
+    });
     const client = new ShareDBClient(config, "tripA");
 
     await expect(client.connect()).rejects.toMatchObject({
@@ -267,9 +275,9 @@ describe("ShareDBClient connect failures against a local server", () => {
   });
 
   it("still reconnects when an established socket drops", async () => {
-    onHandshake((socket) =>
-      socket.send(JSON.stringify({ a: "hs", id: "session-1", protocol: 1, protocolMinor: 2 })),
-    );
+    onHandshake((socket) => {
+      socket.send(JSON.stringify({ a: "hs", id: "session-1", protocol: 1, protocolMinor: 2 }));
+    });
     const client = new ShareDBClient(config, "tripA");
     await client.connect();
 
@@ -298,8 +306,8 @@ describe("ShareDBClient subscribe bookkeeping", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -310,7 +318,7 @@ describe("ShareDBClient subscribe bookkeeping", () => {
   it("does not let an earlier subscribe's timeout reject a later subscribe", async () => {
     const client = new ShareDBClient(config, "tripA");
     vi.spyOn(client, "connect").mockResolvedValue(undefined);
-    vi.spyOn(internals(client), "send").mockImplementation(() => {});
+    vi.spyOn(internals(client), "send").mockImplementation(() => undefined);
 
     const first = client.subscribe();
     await vi.advanceTimersByTimeAsync(5_000);
@@ -324,8 +332,8 @@ describe("ShareDBClient subscribe bookkeeping", () => {
     internals(client).handleFrame(
       subscribeAck(snapshot),
       undefined,
-      () => {},
-      () => {},
+      () => undefined,
+      () => undefined,
     );
 
     await expect(second).resolves.toBe(snapshot);

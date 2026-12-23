@@ -1,5 +1,6 @@
 import { WanderlogValidationError } from "../errors.js";
 import type { Section, TripPlan } from "../types.js";
+import { defined } from "../guards.js";
 
 const MONTHS: Record<string, number> = {
   jan: 1,
@@ -33,7 +34,7 @@ const MONTHS: Record<string, number> = {
  * matching that day. Accepts "day 2", "May 4", "2026-05-04".
  * Throws WanderlogValidationError with helpful message if unresolvable.
  */
-export function resolveDay(trip: TripPlan, ref: string): Section {
+export function resolveDay(trip: TripPlan, ref: string): DaySection {
   const daySections = getDaySections(trip);
   const trimmed = ref.trim().toLowerCase();
 
@@ -56,25 +57,25 @@ export function resolveDay(trip: TripPlan, ref: string): Section {
 
   const dayNumMatch = /^day\s*(\d+)$/.exec(trimmed);
   if (dayNumMatch) {
-    const n = Number.parseInt(dayNumMatch[1]!, 10);
+    const n = Number.parseInt(defined(dayNumMatch[1]), 10);
     if (n < 1 || n > daySections.length) {
-      throw outOfRange(trip, `you asked for day ${n}`);
+      throw outOfRange(trip, `you asked for day ${String(n)}`);
     }
-    return daySections[n - 1]!;
+    return defined(daySections[n - 1]);
   }
 
   const plainNum = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : null;
   if (plainNum !== null) {
     if (plainNum < 1 || plainNum > daySections.length) {
-      throw outOfRange(trip, `you asked for day ${plainNum}`);
+      throw outOfRange(trip, `you asked for day ${String(plainNum)}`);
     }
-    return daySections[plainNum - 1]!;
+    return defined(daySections[plainNum - 1]);
   }
 
   const monthDayMatch = /^([a-z]+)\s+(\d{1,2})$/.exec(trimmed);
   if (monthDayMatch) {
-    const monthName = monthDayMatch[1]!;
-    const day = Number.parseInt(monthDayMatch[2]!, 10);
+    const monthName = defined(monthDayMatch[1]);
+    const day = Number.parseInt(defined(monthDayMatch[2]), 10);
     const month = MONTHS[monthName];
     if (!month) {
       throw new WanderlogValidationError(
@@ -83,10 +84,10 @@ export function resolveDay(trip: TripPlan, ref: string): Section {
       );
     }
     const year = new Date(trip.startDate).getUTCFullYear();
-    const iso = `${year}-${pad(month)}-${pad(day)}`;
+    const iso = `${String(year)}-${pad(month)}-${pad(day)}`;
     const section = daySections.find((s) => s.date === iso);
     if (!section) {
-      throw outOfRange(trip, `${monthName} ${day} is not in this trip`);
+      throw outOfRange(trip, `${monthName} ${String(day)} is not in this trip`);
     }
     return section;
   }
@@ -97,17 +98,22 @@ export function resolveDay(trip: TripPlan, ref: string): Section {
   );
 }
 
-export function getDaySections(trip: TripPlan): Section[] {
-  return trip.itinerary.sections.filter((s) => s.mode === "dayPlan" && s.date);
+/** A day-by-day section, which always carries its date. */
+export type DaySection = Section & { date: string };
+
+export function getDaySections(trip: TripPlan): DaySection[] {
+  return trip.itinerary.sections.filter(
+    (s): s is DaySection => s.mode === "dayPlan" && Boolean(s.date),
+  );
 }
 
 function pad(n: number): string {
-  return n < 10 ? `0${n}` : `${n}`;
+  return n < 10 ? `0${String(n)}` : String(n);
 }
 
 function outOfRange(trip: TripPlan, detail: string): WanderlogValidationError {
   return new WanderlogValidationError(`Day reference out of range: ${detail}`, {
-    hint: `Trip "${trip.title}" runs ${trip.startDate} to ${trip.endDate} (${trip.days} days).`,
+    hint: `Trip "${trip.title}" runs ${trip.startDate} to ${trip.endDate} (${String(trip.days)} days).`,
     followUps: [
       `Call wanderlog_get_trip with trip_key "${trip.key}" (no day filter) to see the available dates, then retry with a valid day.`,
     ],

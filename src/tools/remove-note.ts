@@ -6,6 +6,7 @@ import { resolveDay } from "../resolvers/day.js";
 import type { NoteBlock, QuillDelta, TripPlan } from "../types.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const removeNoteInputSchema = {
   trip_key: z.string().min(1).describe("The trip to remove from."),
@@ -28,18 +29,18 @@ specific substring to narrow to one.
 Use the optional 'day' filter to limit the search to a specific day.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   text: string;
-  day?: string;
-};
+  day?: string | undefined;
+}
 
-export type NoteMatch = {
+export interface NoteMatch {
   sectionIndex: number;
   blockIndex: number;
   plainText: string;
   block: NoteBlock;
-};
+}
 
 export function extractDeltaText(delta: QuillDelta | undefined): string {
   const ops = delta?.ops ?? [];
@@ -58,7 +59,7 @@ export function findNoteMatches(trip: TripPlan, query: string, day?: string): No
   let sectionIndices: number[];
   if (day) {
     const resolved = resolveDay(trip, day);
-    const found = findDaySectionByDate(trip, resolved.date!);
+    const found = findDaySectionByDate(trip, resolved.date);
     if (!found) return [];
     sectionIndices = [found.index];
   } else {
@@ -66,9 +67,8 @@ export function findNoteMatches(trip: TripPlan, query: string, day?: string): No
   }
 
   for (const sectionIndex of sectionIndices) {
-    const section = sections[sectionIndex]!;
-    for (let blockIndex = 0; blockIndex < section.blocks.length; blockIndex++) {
-      const block = section.blocks[blockIndex]!;
+    const section = defined(sections[sectionIndex]);
+    for (const [blockIndex, block] of section.blocks.entries()) {
       if (block.type !== "note") continue;
       const noteBlock = block as NoteBlock;
       const plainText = extractPlainText(noteBlock);
@@ -97,16 +97,16 @@ export async function removeNote(ctx: AppContext, args: Args): Promise<ToolResul
       if (matches.length > 1) {
         const lines = matches
           .slice(0, 5)
-          .map((m, i) => `  ${i + 1}. "${notePreview(m.plainText)}"`)
+          .map((m, i) => `  ${String(i + 1)}. "${notePreview(m.plainText)}"`)
           .join("\n");
-        const suffix = matches.length > 5 ? `\n  (${matches.length - 5} more…)` : "";
+        const suffix = matches.length > 5 ? `\n  (${String(matches.length - 5)} more…)` : "";
         return {
           response: errorResult(
-            `"${args.text}" matches ${matches.length} notes:\n${lines}${suffix}\n\nCall again with a more specific substring to identify the one you want.`,
+            `"${args.text}" matches ${String(matches.length)} notes:\n${lines}${suffix}\n\nCall again with a more specific substring to identify the one you want.`,
           ),
         };
       }
-      const { sectionIndex, blockIndex, block, plainText } = matches[0]!;
+      const { sectionIndex, blockIndex, block, plainText } = defined(matches[0]);
       const blockId = block.id;
       const ops: Json0Op[] = [
         { p: ["itinerary", "sections", sectionIndex, "blocks", blockIndex], ld: block },
@@ -118,7 +118,7 @@ export async function removeNote(ctx: AppContext, args: Args): Promise<ToolResul
       if (remains) throw new WanderlogError("Removed note is still present", "stale_target");
       return { plainText, tripTitle: trip.title };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
     const text = `Removed note "${notePreview(result.plainText)}" from "${result.tripTitle}".`;
     return textResult(text);
   });

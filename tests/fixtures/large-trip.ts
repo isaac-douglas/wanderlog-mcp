@@ -96,8 +96,8 @@ export function buildLargeTrip(placeCount = 134, dayCount = 14): TripPlan {
     const blocks: PlaceBlock[] = [];
     for (let i = 0; i < nOnDay; i++) {
       blocks.push(
-        makePlaceBlock(blockId++, `Place ${blockId} in District ${d + 1}`, {
-          formatted_address: `${100 + i} Main Street, District ${d + 1}, City`,
+        makePlaceBlock(blockId++, `Place ${String(blockId)} in District ${String(d + 1)}`, {
+          formatted_address: `${String(100 + i)} Main Street, District ${String(d + 1)}, City`,
           rating: 4.2 + (i % 8) * 0.1,
           user_ratings_total: 100 + i * 7,
           types: ["tourist_attraction", "point_of_interest"],
@@ -148,7 +148,7 @@ function makePlaceBlock(
     type: "place",
     place: {
       name,
-      place_id: `ChIJsynthetic${id}`,
+      place_id: `ChIJsynthetic${String(id)}`,
       geometry: { location: { lat: 35.68 + id * 0.001, lng: 139.69 + id * 0.001 } },
       ...extras,
     },

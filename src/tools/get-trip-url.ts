@@ -24,10 +24,10 @@ Three link variants are available via the mode parameter:
 If you don't know which mode the user wants, default to edit.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
-  mode?: "edit" | "view" | "suggest";
-};
+  mode?: "edit" | "view" | "suggest" | undefined;
+}
 
 export function pickKey(trip: TripPlan, mode: "edit" | "view" | "suggest"): string {
   if (mode === "view") return trip.viewKey ?? trip.editKey ?? trip.key;

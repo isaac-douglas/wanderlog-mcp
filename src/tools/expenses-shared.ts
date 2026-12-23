@@ -1,18 +1,19 @@
 import type { Expense, TripPlan } from "../types.js";
+import { nonEmpty } from "../guards.js";
 
 /** A located expense: the live array index plus the expense object itself. */
-export type ExpenseMatch = {
+export interface ExpenseMatch {
   index: number;
   expense: Expense;
-};
+}
 
 /** Filters used to narrow expense matches. All are optional except via the caller. */
-export type ExpenseFilters = {
-  description?: string;
-  date?: string;
-  amount?: number;
-  currency?: string;
-};
+export interface ExpenseFilters {
+  description?: string | undefined;
+  date?: string | undefined;
+  amount?: number | undefined;
+  currency?: string | undefined;
+}
 
 /**
  * Reads `trip.itinerary.budget.expenses`, pairing each expense with its array
@@ -57,9 +58,9 @@ export function findExpenseMatches(trip: TripPlan, filters: ExpenseFilters): Exp
 export function formatCandidateList(matches: ExpenseMatch[], limit = 10): string {
   const lines = matches
     .slice(0, limit)
-    .map((m, i) => `  ${i + 1}. ${formatExpense(m.expense)}`)
+    .map((m, i) => `  ${String(i + 1)}. ${formatExpense(m.expense)}`)
     .join("\n");
-  const suffix = matches.length > limit ? `\n  (${matches.length - limit} more…)` : "";
+  const suffix = matches.length > limit ? `\n  (${String(matches.length - limit)} more…)` : "";
   return `${lines}${suffix}`;
 }
 
@@ -67,8 +68,8 @@ export function formatCandidateList(matches: ExpenseMatch[], limit = 10): string
 export function formatExpense(expense: Expense): string {
   const currency = expense.amount?.currencyCode ?? "?";
   const amount = expense.amount?.amount ?? "?";
-  const description = expense.description?.trim() || "(no description)";
+  const description = nonEmpty(expense.description?.trim()) ?? "(no description)";
   const meta = [expense.category, expense.date].filter(Boolean).join(", ");
   const suffix = meta ? ` (${meta})` : "";
-  return `${currency} ${amount} — ${description}${suffix}`;
+  return `${currency} ${String(amount)} — ${description}${suffix}`;
 }

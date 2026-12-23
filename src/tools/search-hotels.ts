@@ -15,6 +15,7 @@ import type {
 import type { RestClient } from "../transport/rest.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SORT_VALUES = ["ratings", "price_low_to_high", "price_high_to_low", "deals"] as const;
@@ -132,40 +133,36 @@ Use response_format='detailed' to include amenities, hotel class, and property t
 offer. The default 'concise' format omits those fields to keep token usage low.
 `.trim();
 
-export type SearchHotelsArgs = {
-  destination?: string;
-  geo_id?: number;
+export interface SearchHotelsArgs {
+  destination?: string | undefined;
+  geo_id?: number | undefined;
   check_in: string;
   check_out: string;
-  adult_count?: number;
-  room_count?: number;
-  children_ages?: number[];
-  sort_by?: (typeof SORT_VALUES)[number];
-  limit?: number;
-  currency?: string;
-  price_range?: [number, number];
-  hotel_classes?: number[];
-  min_guest_rating?: number;
-  lodging_types?: string[];
-  accommodation_types?: string[];
-  hotel_or_vacation_rental?: "hotel" | "rental" | "both";
-  amenities?: string[];
-  min_beds_in_room?: number;
-  property_name?: string;
-  vacation_rental_amenities?: string[];
-  sources?: string[];
-  response_format?: "concise" | "detailed";
-};
+  adult_count?: number | undefined;
+  room_count?: number | undefined;
+  children_ages?: number[] | undefined;
+  sort_by?: (typeof SORT_VALUES)[number] | undefined;
+  limit?: number | undefined;
+  currency?: string | undefined;
+  price_range?: [number, number] | undefined;
+  hotel_classes?: number[] | undefined;
+  min_guest_rating?: number | undefined;
+  lodging_types?: string[] | undefined;
+  accommodation_types?: string[] | undefined;
+  hotel_or_vacation_rental?: "hotel" | "rental" | "both" | undefined;
+  amenities?: string[] | undefined;
+  min_beds_in_room?: number | undefined;
+  property_name?: string | undefined;
+  vacation_rental_amenities?: string[] | undefined;
+  sources?: string[] | undefined;
+  response_format?: "concise" | "detailed" | undefined;
+}
 
-function validateArgs(
-  args: SearchHotelsArgs,
-): Required<
-  Pick<
-    SearchHotelsArgs,
-    "check_in" | "check_out" | "adult_count" | "room_count" | "children_ages" | "sort_by" | "limit"
-  >
-> &
-  SearchHotelsArgs {
+function validateArgs(args: SearchHotelsArgs): SearchHotelsArgs & {
+  [K in "adult_count" | "room_count" | "children_ages" | "sort_by" | "limit"]-?: NonNullable<
+    SearchHotelsArgs[K]
+  >;
+} {
   const modesSet = [args.destination !== undefined, args.geo_id !== undefined].filter(
     Boolean,
   ).length;
@@ -193,7 +190,7 @@ export function buildSearchBody(
 ): Parameters<RestClient["searchLodgings"]>[0] {
   if (!geo.bounds) {
     throw new WanderlogValidationError(
-      `Geo ${geo.geo_id} (${geo.name}) has no bounds; cannot search lodgings.`,
+      `Geo ${String(geo.geo_id)} (${geo.name}) has no bounds; cannot search lodgings.`,
     );
   }
   return {
@@ -280,14 +277,15 @@ function inc(map: Record<string, number>, key: string | undefined): void {
 }
 
 function quartileBuckets(prices: number[]): HotelPriceBucket[] {
-  if (prices.length === 0) return [];
   const sorted = [...prices].sort((a, b) => a - b);
   const n = sorted.length;
-  const min = sorted[0]!;
+  // An amount may be null on the wire, which the buckets pass through
+  const [min] = sorted;
+  if (min === undefined) return [];
   const q1 = sorted[Math.floor(n * 0.25)] ?? min;
   const q2 = sorted[Math.floor(n * 0.5)] ?? min;
   const q3 = sorted[Math.floor(n * 0.75)] ?? min;
-  const ranges: Array<[number, number | null]> = [
+  const ranges: [number, number | null][] = [
     [min, q1],
     [q1, q2],
     [q2, q3],
@@ -368,21 +366,18 @@ export async function resolveGeo(
       alternative_geos: [],
     };
   }
-  const candidates = await ctx.rest.geoAutocomplete(args.destination!);
-  if (candidates.length === 0) {
-    throw new WanderlogError(
-      `No geo found matching "${args.destination}"`,
-      "destination_not_found",
-      {
-        hint: "Try a more specific name (include the country) or pass an explicit geo_id from a prior search.",
-        followUps: [
-          "Retry wanderlog_search_hotels with a more specific destination string (include the country or region).",
-        ],
-      },
-    );
-  }
+  const destination = defined(args.destination);
+  const candidates = await ctx.rest.geoAutocomplete(destination);
   const ranked = [...candidates].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
-  const top = ranked[0]!;
+  const [top] = ranked;
+  if (top === undefined) {
+    throw new WanderlogError(`No geo found matching "${destination}"`, "destination_not_found", {
+      hint: "Try a more specific name (include the country) or pass an explicit geo_id from a prior search.",
+      followUps: [
+        "Retry wanderlog_search_hotels with a more specific destination string (include the country or region).",
+      ],
+    });
+  }
   const alternatives = ranked.slice(1, 3).map((c) => ({
     geo_id: c.id,
     name: c.name,
@@ -431,19 +426,27 @@ function defaultSleep(ms: number): Promise<void> {
 
 function applied(args: SearchHotelsArgs): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  if (args.price_range) out.price_range = args.price_range;
-  if (args.hotel_classes) out.hotel_classes = args.hotel_classes;
-  if (args.min_guest_rating !== undefined) out.min_guest_rating = args.min_guest_rating;
-  if (args.lodging_types) out.lodging_types = args.lodging_types;
-  if (args.accommodation_types) out.accommodation_types = args.accommodation_types;
-  if (args.hotel_or_vacation_rental) out.hotel_or_vacation_rental = args.hotel_or_vacation_rental;
-  if (args.amenities) out.amenities = args.amenities;
-  if (args.min_beds_in_room !== undefined) out.min_beds_in_room = args.min_beds_in_room;
-  if (args.property_name) out.property_name = args.property_name;
+  if (args.price_range) out["price_range"] = args.price_range;
+  if (args.hotel_classes) out["hotel_classes"] = args.hotel_classes;
+  if (args.min_guest_rating !== undefined) out["min_guest_rating"] = args.min_guest_rating;
+  if (args.lodging_types) out["lodging_types"] = args.lodging_types;
+  if (args.accommodation_types) out["accommodation_types"] = args.accommodation_types;
+  if (args.hotel_or_vacation_rental)
+    out["hotel_or_vacation_rental"] = args.hotel_or_vacation_rental;
+  if (args.amenities) out["amenities"] = args.amenities;
+  if (args.min_beds_in_room !== undefined) out["min_beds_in_room"] = args.min_beds_in_room;
+  if (args.property_name) out["property_name"] = args.property_name;
   if (args.vacation_rental_amenities)
-    out.vacation_rental_amenities = args.vacation_rental_amenities;
-  if (args.sources) out.sources = args.sources;
+    out["vacation_rental_amenities"] = args.vacation_rental_amenities;
+  if (args.sources) out["sources"] = args.sources;
   return out;
+}
+
+/** An offer without its metadata fields, to keep concise output small. */
+function conciseOffer(offer: HotelOffer) {
+  const { name, url, rating, rating_count, price_min, price_max, currency, location, deals } =
+    offer;
+  return { name, url, rating, rating_count, price_min, price_max, currency, location, deals };
 }
 
 export async function searchHotels(ctx: AppContext, args: SearchHotelsArgs): Promise<ToolResult> {
@@ -475,19 +478,7 @@ export async function searchHotels(ctx: AppContext, args: SearchHotelsArgs): Pro
     const currency = norm.currency ?? projected[0]?.currency ?? ctx.config.defaultCurrency ?? "USD";
 
     const format = norm.response_format ?? "concise";
-    const offersForWire =
-      format === "concise"
-        ? sliced.map(
-            ({
-              amenities: _a,
-              hotel_class: _hc,
-              lodging_type: _lt,
-              accommodation_type: _at,
-              thumbnail: _t,
-              ...rest
-            }) => rest,
-          )
-        : sliced;
+    const offersForWire = format === "concise" ? sliced.map(conciseOffer) : sliced;
 
     const result: HotelSearchResult = {
       geo,

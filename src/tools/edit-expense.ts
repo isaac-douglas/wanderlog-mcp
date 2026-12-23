@@ -6,6 +6,7 @@ import type { Expense } from "../types.js";
 import { findExpenseMatches, formatCandidateList, formatExpense } from "./expenses-shared.js";
 import { submitOp } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const editExpenseInputSchema = {
   trip_key: z.string().min(1).describe("The trip whose expense to edit."),
@@ -82,18 +83,18 @@ changed — narrow with a more specific description or a date / amount / currenc
 fields you supply via new_* are modified; all other fields on the expense are preserved.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   description: string;
-  date?: string;
-  amount?: number;
-  currency?: string;
-  new_description?: string;
-  new_amount?: number;
-  new_currency?: string;
-  new_category?: string;
-  new_date?: string;
-};
+  date?: string | undefined;
+  amount?: number | undefined;
+  currency?: string | undefined;
+  new_description?: string | undefined;
+  new_amount?: number | undefined;
+  new_currency?: string | undefined;
+  new_category?: string | undefined;
+  new_date?: string | undefined;
+}
 
 /** od+oi replacement for an existing key; oi-only insert when the key is absent. */
 function replaceField(path: (string | number)[], oldValue: unknown, newValue: unknown): Json0Op {
@@ -123,7 +124,7 @@ function buildEditOps(
 
   if (args.new_amount !== undefined && args.new_amount !== expense.amount?.amount) {
     ops.push(replaceField([...base, "amount", "amount"], expense.amount?.amount, args.new_amount));
-    changes.push(`amount → ${args.new_amount}`);
+    changes.push(`amount → ${String(args.new_amount)}`);
   }
 
   if (args.new_currency !== undefined) {
@@ -183,11 +184,11 @@ export async function editExpense(ctx: AppContext, args: Args): Promise<ToolResu
       if (matches.length > 1) {
         return {
           response: errorResult(
-            `"${args.description}" matches ${matches.length} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.`,
+            `"${args.description}" matches ${String(matches.length)} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.`,
           ),
         };
       }
-      const { index, expense } = matches[0]!;
+      const { index, expense } = defined(matches[0]);
       const { ops, changes } = buildEditOps(expense, index, args);
       if (ops.length === 0) {
         return {
@@ -197,7 +198,7 @@ export async function editExpense(ctx: AppContext, args: Args): Promise<ToolResu
       await submit(ops);
       return { changes, expense, tripTitle: trip.title };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
 
     return textResult(
       `Updated expense ${formatExpense(result.expense)} in "${result.tripTitle}": ${result.changes.join(", ")}.`,

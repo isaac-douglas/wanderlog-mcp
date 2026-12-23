@@ -10,6 +10,7 @@ import {
 } from "../../src/tools/update-trip-dates.ts";
 import type { Section, TripPlan } from "../../src/types.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
+import { must } from "../support/must.ts";
 
 describe("enumerateDates", () => {
   it("handles a single-day range", () => {
@@ -138,7 +139,7 @@ describe("buildUpdateDatesOps", () => {
   it("refuses destructive shortening without force", () => {
     const tripWithContent: TripPlan = structuredClone(queenstownTrip);
     // Add a place to the May 7 section (index 8)
-    const day7 = tripWithContent.itinerary.sections[8]!;
+    const day7 = must(tripWithContent.itinerary.sections[8]);
     day7.blocks = [
       {
         id: 999,
@@ -166,7 +167,7 @@ describe("buildUpdateDatesOps", () => {
 
   it("allows destructive shortening with force: true", () => {
     const tripWithContent: TripPlan = structuredClone(queenstownTrip);
-    const day7 = tripWithContent.itinerary.sections[8]!;
+    const day7 = must(tripWithContent.itinerary.sections[8]);
     day7.blocks = [
       {
         id: 999,
@@ -183,10 +184,10 @@ describe("buildUpdateDatesOps", () => {
     const ops = buildUpdateDatesOps(queenstownTrip, "2026-05-03", "2026-05-05", false);
     const ldOps = ops.filter((o) => "ld" in o);
     expect(ldOps).toHaveLength(3);
-    const indices = ldOps.map((o) => (o.p as (string | number)[])[2] as number);
+    const indices = ldOps.map((o) => o.p[2] as number);
     // Indices must be strictly descending so the second ld doesn't hit a shifted array
     for (let i = 1; i < indices.length; i++) {
-      expect(indices[i]!).toBeLessThan(indices[i - 1]!);
+      expect(must(indices[i])).toBeLessThan(must(indices[i - 1]));
     }
   });
 
@@ -224,7 +225,7 @@ describe("buildUpdateDatesOps", () => {
 
   it("round-trips: shortening preserves content on surviving days", () => {
     const tripWithContent: TripPlan = structuredClone(queenstownTrip);
-    const day4 = tripWithContent.itinerary.sections[5]!; // May 4
+    const day4 = must(tripWithContent.itinerary.sections[5]); // May 4
     day4.blocks = [
       {
         id: 42,
@@ -250,7 +251,7 @@ describe("buildUpdateDatesOps", () => {
       (s) => s.mode === "dayPlan" && s.date === "2026-05-04",
     );
     expect(day4After?.blocks).toHaveLength(1);
-    expect((day4After!.blocks[0] as { place: { name: string } }).place.name).toBe("Survivor");
+    expect((must(day4After).blocks[0] as { place: { name: string } }).place.name).toBe("Survivor");
   });
 
   it("round-trips: shift (disjoint range) adds and removes correctly", () => {

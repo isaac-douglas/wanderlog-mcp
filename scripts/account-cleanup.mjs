@@ -28,15 +28,30 @@ const USER_AGENT =
 const TRIP_PATH = /^\/api\/tripPlans\/[A-Za-z0-9_-]+$/;
 let removalAttempted = false;
 
+// Everything read from a response stays unknown until the code has checked it
+/** @typedef {{ id?: unknown, key?: unknown, keyType?: unknown, user?: { id?: unknown } | null }} Entry */
+/** @typedef {Entry & { id: number, key: string }} Listed */
+/** @typedef {{ id?: unknown, userId?: unknown, editors?: unknown, contributors?: unknown, deletedAt?: unknown }} Trip */
+/**
+ * @typedef {{ success?: unknown, tripPlan?: Trip | null,
+ *   user?: { id?: unknown, username?: unknown } | null, [list: string]: unknown }} Body
+ */
+/** @typedef {{ status: number, body: Body | null }} Reply */
+/** @typedef {ReturnType<typeof client>} Api */
+/** @typedef {(line: string) => void} Log */
+
 /** Its message is printed, so it must be a fixed label and at most an HTTP status. */
 class Abort extends Error {}
 
-/** Same forms as `normalizeCookie` in src/config.ts. */
+/**
+ * Same forms as `normalizeCookie` in src/config.ts.
+ * @param {string | undefined} raw
+ */
 function cookieHeader(raw) {
   const cookie = (raw ?? "").trim();
   if (!cookie) throw new Abort("the cookie is not set");
   // fetch would quote a header it rejects in its error
-  if ([...cookie].some((c) => c < " " || c > "~")) {
+  if (Array.from(cookie).some((c) => c < " " || c > "~")) {
     throw new Abort("the cookie has an unprintable character");
   }
   if (cookie.includes("connect.sid=")) return cookie;
@@ -44,7 +59,11 @@ function cookieHeader(raw) {
   throw new Abort("the cookie is not a connect.sid cookie");
 }
 
-/** Exported for tests, as are `baseUrl` and `timeoutMs`: the CLI fixes both. */
+/**
+ * Exported for tests, as are `baseUrl` and `timeoutMs`: the CLI fixes both.
+ * @param {{ cookie: string | undefined, baseUrl?: string | undefined,
+ *   timeoutMs?: number | undefined }} options
+ */
 export function client({ cookie, baseUrl = BASE_URL, timeoutMs = TIMEOUT_MS }) {
   const headers = {
     Accept: "application/json, text/plain, */*",
@@ -54,7 +73,12 @@ export function client({ cookie, baseUrl = BASE_URL, timeoutMs = TIMEOUT_MS }) {
     "User-Agent": USER_AGENT,
   };
 
-  /** `status` is 0 when no response arrived; `body` is null when it was not JSON. */
+  /**
+   * `status` is 0 when no response arrived; `body` is null when it was not JSON.
+   * @param {"GET" | "DELETE"} method
+   * @param {string} path
+   * @returns {Promise<Reply>}
+   */
   async function send(method, path) {
     let status = 0;
     try {
@@ -65,15 +89,18 @@ export function client({ cookie, baseUrl = BASE_URL, timeoutMs = TIMEOUT_MS }) {
         signal: AbortSignal.timeout(timeoutMs),
       });
       status = response.status;
-      return { status, body: await response.json() };
+      return { status, body: /** @type {Body | null} */ (await response.json()) };
     } catch {
       return { status, body: null };
     }
   }
 
   return {
-    get: (path) => send("GET", path),
-    /** The only write. For the owner this same request trashes the trip. */
+    get: (/** @type {string} */ path) => send("GET", path),
+    /**
+     * The only write. For the owner this same request trashes the trip.
+     * @param {{ userId: number, ownerId: number, key: string }} facts
+     */
     // Not async: a refusal throws before the caller can count the request as sent
     leave({ userId, ownerId, key }) {
       const path = `/api/tripPlans/${key}`;
@@ -88,55 +115,72 @@ export function client({ cookie, baseUrl = BASE_URL, timeoutMs = TIMEOUT_MS }) {
   };
 }
 
-const succeeded = ({ status, body }) => status >= 200 && status < 300 && body?.success === true;
+const succeeded = (/** @type {Reply} */ { status, body }) =>
+  status >= 200 && status < 300 && body?.success === true;
 
+/**
+ * @param {Reply} response
+ * @param {string} what
+ */
 function demand(response, what) {
-  if (!succeeded(response)) throw new Abort(`${what} failed (HTTP ${response.status})`);
-  return response.body;
+  if (!succeeded(response)) throw new Abort(`${what} failed (HTTP ${String(response.status)})`);
+  return /** @type {Body} */ (response.body);
 }
 
+/** @param {Api} api */
 async function readUser(api) {
   const { user } = demand(await api.get("/api/user"), "reading the signed-in user");
   if (user?.username !== TEST_USERNAME || !Number.isInteger(user.id)) {
     throw new Abort("the signed-in user is not the test account");
   }
-  return user.id;
+  return /** @type {number} */ (user.id);
 }
 
+/** @param {Api} api */
 async function readLists(api) {
   const body = demand(await api.get("/api/tripPlans/home"), "reading the trip lists");
   const lists = LISTS.map((name) => {
-    const trips = body[name];
-    if (!Array.isArray(trips)) throw new Abort("a trip list is missing");
+    const value = body[name];
+    if (!Array.isArray(value)) throw new Abort("a trip list is missing");
+    const trips = /** @type {(Entry | null)[]} */ (value);
     if (!trips.every((t) => typeof t?.key === "string" && /^[A-Za-z0-9_-]+$/.test(t.key))) {
       throw new Abort("a listed trip has no usable key");
     }
-    if (!trips.every((t) => Number.isInteger(t.id))) throw new Abort("a listed trip has no id");
-    return trips;
+    if (!trips.every((t) => Number.isInteger(t?.id))) throw new Abort("a listed trip has no id");
+    return /** @type {Listed[]} */ (trips);
   });
-  return { own: lists[0], all: lists.flat() };
+  return { own: /** @type {Listed[]} */ (lists[0]), all: lists.flat() };
 }
 
 // No registerView: looking must not change anything
-const readTrip = (api, key) => api.get(`/api/tripPlans/${key}?clientSchemaVersion=2`);
+const readTrip = (/** @type {Api} */ api, /** @type {string} */ key) =>
+  api.get(`/api/tripPlans/${key}?clientSchemaVersion=2`);
 
+/** @param {unknown} [members] */
 function memberIds(members = []) {
-  if (!Array.isArray(members) || !members.every((m) => Number.isInteger(m?.id))) {
+  const list = /** @type {({ id?: unknown } | null)[]} */ (members);
+  if (!Array.isArray(members) || !list.every((m) => Number.isInteger(m?.id))) {
     throw new Abort("a trip has an unexpected member list");
   }
-  return members.map((m) => m.id);
+  return list.map((m) => /** @type {number} */ (m?.id));
 }
 
-function membership(trip, userId) {
-  if (!Number.isInteger(trip?.userId)) throw new Abort("a trip has no owner");
+/**
+ * @param {Trip | null | undefined} value
+ * @param {number} userId
+ */
+function membership(value, userId) {
+  if (!Number.isInteger(value?.userId)) throw new Abort("a trip has no owner");
+  const trip = /** @type {Trip} */ (value);
   const editors = memberIds(trip.editors);
   const contributors = memberIds(trip.contributors);
-  const others = (ids) => [...new Set(ids.filter((id) => id !== userId))].sort();
+  const others = (/** @type {number[]} */ ids) =>
+    [...new Set(ids.filter((id) => id !== userId))].sort();
   return {
-    ownerId: trip.userId,
+    ownerId: /** @type {number} */ (trip.userId),
     member: editors.includes(userId) || contributors.includes(userId),
     editor: editors.includes(userId),
-    ownerIsEditor: editors.includes(trip.userId),
+    ownerIsEditor: editors.includes(/** @type {number} */ (trip.userId)),
     hasEditors: trip.editors !== undefined,
     hasContributors: trip.contributors !== undefined,
     otherIds: others([...editors, ...contributors]),
@@ -144,29 +188,35 @@ function membership(trip, userId) {
   };
 }
 
+/**
+ * @param {Api} api
+ * @param {number} userId
+ * @param {Log} log
+ */
 async function findTrip(api, userId, log) {
   const { own, all } = await readLists(api);
   // By id: one trip can be listed under more than one key
-  const trips = new Map();
+  const trips = /** @type {Map<number, string>} */ (new Map());
   for (const t of all) {
     if (t.user?.id === userId) continue;
     if (!trips.has(t.id) || t.keyType === "edit") trips.set(t.id, t.key);
   }
-  log(`listed trips to check: ${trips.size}`);
+  log(`listed trips to check: ${String(trips.size)}`);
   if (trips.size > MAX_TRIP_READS) throw new Abort("too many trips to check");
 
   const matches = [];
   for (const [id, key] of trips) {
     const { tripPlan } = demand(await readTrip(api, key), "reading a listed trip");
     const found = membership(tripPlan, userId);
-    if (tripPlan.id !== id) throw new Abort("a trip does not have its listed id");
+    if (tripPlan?.id !== id) throw new Abort("a trip does not have its listed id");
     if (found.ownerId !== userId && found.member) matches.push({ id, key });
   }
-  log(`trips owned by others that the account is a member of: ${matches.length}`);
-  if (matches.length !== 1) throw new Abort("expected exactly one such trip");
+  log(`trips owned by others that the account is a member of: ${String(matches.length)}`);
+  const [match] = matches;
+  if (matches.length !== 1 || !match) throw new Abort("expected exactly one such trip");
 
-  const [{ id, key }] = matches;
-  const isMatch = (t) => t.id === id || t.key === key;
+  const { id, key } = match;
+  const isMatch = (/** @type {Listed} */ t) => t.id === id || t.key === key;
   return {
     id,
     key,
@@ -175,19 +225,25 @@ async function findTrip(api, userId, log) {
   };
 }
 
-/** Run last before the write, on fresh reads: everything that shows the account is not the owner. */
+/**
+ * Run last before the write, on fresh reads: everything that shows the account is not the owner.
+ * @param {Api} api
+ * @param {number} firstUserId
+ * @param {Awaited<ReturnType<typeof findTrip>>} match
+ * @param {Log} log
+ */
 async function confirmNotOwner(api, firstUserId, match, log) {
   const userId = await readUser(api);
   const { tripPlan } = demand(await readTrip(api, match.key), "reading the trip again");
   const found = membership(tripPlan, userId);
   const notOwner = found.ownerId !== userId;
   const others = found.otherIds.length > 0;
-  log(`account is not the owner: ${notOwner}`);
-  log(`owner is listed as a member: ${found.ownerIsEditor}`);
-  log(`other members present: ${others}`);
+  log(`account is not the owner: ${String(notOwner)}`);
+  log(`owner is listed as a member: ${String(found.ownerIsEditor)}`);
+  log(`other members present: ${String(others)}`);
 
   if (userId !== firstUserId) throw new Abort("the signed-in user changed");
-  if (tripPlan.id !== match.id) throw new Abort("a trip does not have its listed id");
+  if (tripPlan?.id !== match.id) throw new Abort("a trip does not have its listed id");
   if (!notOwner) throw new Abort("the account owns the trip");
   if (match.listedAsOwn) throw new Abort("the trip is listed as the account's own");
   if (!match.listedOwners.every((id) => id === found.ownerId)) {
@@ -196,52 +252,62 @@ async function confirmNotOwner(api, firstUserId, match, log) {
   if (!found.ownerIsEditor) throw new Abort("the trip's owner is not among its editors");
   if (!found.editor) throw new Abort("the account is not among the trip's editors");
   if (!others) throw new Abort("the trip shows no other members");
-  log(`other members: ${found.otherIds.length}`);
+  log(`other members: ${String(found.otherIds.length)}`);
   return { ...found, ...match, userId };
 }
 
-/** Only fresh reads say what happened: the response to the DELETE is not proof either way. */
+/**
+ * Only fresh reads say what happened: the response to the DELETE is not proof either way.
+ * @param {Api} api
+ * @param {Awaited<ReturnType<typeof confirmNotOwner>>} before
+ * @param {Log} log
+ */
 async function verify(api, before, log) {
   const { userId } = before;
   const listed = (await readLists(api)).all.some((t) => t.id === before.id || t.key === before.key);
   const response = await readTrip(api, before.key);
   // A session that died would show empty lists and refuse the trip, which looks like success
   await readUser(api);
-  log(`trip still listed: ${listed}`);
-  const unknown = (code) => {
+  log(`trip still listed: ${String(listed)}`);
+  const unknown = (/** @type {number} */ code) => {
     log("trip and other members intact: unknown");
     return code;
   };
 
   if (succeeded(response)) {
-    const after = membership(response.body.tripPlan, userId);
+    const { tripPlan } = /** @type {Body} */ (response.body);
+    const after = membership(tripPlan, userId);
     log("trip still readable: true");
-    const trashed = Boolean(response.body.tripPlan.deletedAt);
-    log(`trip marked deleted: ${trashed}`);
+    const trashed = Boolean(tripPlan?.deletedAt);
+    log(`trip marked deleted: ${String(trashed)}`);
     if (trashed) return NOT_VERIFIED;
-    log(`account still a member: ${after.member}`);
+    log(`account still a member: ${String(after.member)}`);
     if (after.member) return NOT_VERIFIED;
     const missing =
       (before.hasEditors && !after.hasEditors) ||
       (before.hasContributors && !after.hasContributors);
-    log(`member lists missing: ${missing}`);
+    log(`member lists missing: ${String(missing)}`);
     if (missing) return unknown(INCONCLUSIVE);
     const unchanged = after.ownerId === before.ownerId && after.others === before.others;
-    log(`owner and other members unchanged: ${unchanged}`);
+    log(`owner and other members unchanged: ${String(unchanged)}`);
     if (!unchanged) return NOT_VERIFIED;
     return listed ? INCONCLUSIVE : 0;
   }
 
   const { status, body } = response;
   const refused = status === 403 || status === 404 || (status === 200 && body?.success === false);
-  if (!refused) throw new Abort(`reading the trip afterwards failed (HTTP ${status})`);
+  if (!refused) throw new Abort(`reading the trip afterwards failed (HTTP ${String(status)})`);
   log("trip still readable: false");
   if (listed) return unknown(INCONCLUSIVE);
   log("account lost access: true");
   return unknown(ACCESS_LOST);
 }
 
-/** Returns the exit code. */
+/**
+ * Returns the exit code.
+ * @param {{ cookie: string | undefined, apply?: boolean, baseUrl?: string | undefined,
+ *   timeoutMs?: number | undefined, log?: Log }} options
+ */
 export async function run({ cookie, apply = false, baseUrl, timeoutMs, log = console.log }) {
   let sent = false;
   try {
@@ -259,14 +325,14 @@ export async function run({ cookie, apply = false, baseUrl, timeoutMs, log = con
     const pending = api.leave(verified);
     sent = true;
     const response = await pending;
-    log(`removal request: HTTP ${response.status}, success ${succeeded(response)}`);
+    log(`removal request: HTTP ${String(response.status)}, success ${String(succeeded(response))}`);
 
     const code = await verify(api, verified, log);
-    log(`removal verified: ${code === 0}`);
+    log(`removal verified: ${String(code === 0)}`);
     return code;
   } catch (err) {
     log(`aborted: ${err instanceof Abort ? err.message : "unexpected error"}`);
-    log(`removal request sent: ${sent}`);
+    log(`removal request sent: ${String(sent)}`);
     return sent ? INCONCLUSIVE : NOT_VERIFIED;
   }
 }
@@ -280,7 +346,7 @@ if (process.argv[1] === import.meta.filename) {
   process.on("uncaughtException", crash);
   process.on("unhandledRejection", crash);
   process.exitCode = await run({
-    cookie: process.env.WANDERLOG_COOKIE,
-    apply: process.env.APPLY === "true",
+    cookie: process.env["WANDERLOG_COOKIE"],
+    apply: process.env["APPLY"] === "true",
   });
 }

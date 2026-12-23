@@ -1,17 +1,18 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
+import { must } from "../support/must.ts";
 
-type RpcResponse = {
+interface RpcResponse {
   id?: number;
   error?: unknown;
   result: {
     serverInfo: { name: string };
-    tools: Array<{ name: string }>;
+    tools: { name: string }[];
     isError?: boolean;
-    content: Array<{ text: string }>;
+    content: { text: string }[];
   };
-};
+}
 
 /**
  * Smoke-tests the compiled stdio server by sending JSON-RPC frames and reading
@@ -19,7 +20,7 @@ type RpcResponse = {
  */
 describe("MCP stdio server (smoke)", () => {
   let proc: ChildProcessWithoutNullStreams | undefined;
-  let session: LiveSession;
+  let session: LiveSession | undefined;
   let tripKey: string;
 
   beforeAll(async () => {
@@ -104,7 +105,9 @@ describe("MCP stdio server (smoke)", () => {
         }
       };
       p.stderr.on("data", onStderr);
-      setTimeout(() => reject(new Error("Server did not become ready")), 10_000);
+      setTimeout(() => {
+        reject(new Error("Server did not become ready"));
+      }, 10_000);
     });
   };
 
@@ -187,7 +190,7 @@ describe("MCP stdio server (smoke)", () => {
     });
     expect(resp.result).toBeDefined();
     expect(resp.result.isError).not.toBe(true);
-    const text = resp.result.content[0]!.text;
+    const text = must(resp.result.content[0]).text;
     expect(text.length).toBeGreaterThan(0);
   });
 
@@ -209,7 +212,7 @@ describe("MCP stdio server (smoke)", () => {
     });
     expect(resp.result).toBeDefined();
     expect(resp.result.isError).not.toBe(true);
-    const text = resp.result.content[0]!.text;
+    const text = must(resp.result.content[0]).text;
     expect(text).toMatch(/2099-07-01\s+→\s+2099-07-03/);
     expect(text).toMatch(/3\s+days/);
   });
@@ -233,7 +236,7 @@ describe("MCP stdio server (smoke)", () => {
     });
     expect(resp.result).toBeDefined();
     expect(resp.result.isError).not.toBe(true);
-    const text = resp.result.content[0]!.text;
+    const text = must(resp.result.content[0]).text;
     expect(text.length).toBeGreaterThan(0);
   });
 
@@ -255,8 +258,8 @@ describe("MCP stdio server (smoke)", () => {
     });
     expect(resp.result).toBeDefined();
     expect(resp.result.isError).not.toBe(true);
-    const text = resp.result.content[0]!.text;
-    expect(text.startsWith(`${session.ctx.config.baseUrl}/plan/`)).toBe(true);
+    const text = must(resp.result.content[0]).text;
+    expect(text.startsWith(`${must(session).ctx.config.baseUrl}/plan/`)).toBe(true);
   });
 
   it("returns structured error for unknown trip_key", async () => {
@@ -274,7 +277,7 @@ describe("MCP stdio server (smoke)", () => {
     });
     expect(resp.result).toBeDefined();
     expect(resp.result.isError).toBe(true);
-    const text = resp.result.content[0]!.text;
+    const text = must(resp.result.content[0]).text;
     expect(text.toLowerCase()).toMatch(/not found|auth/);
   });
 });

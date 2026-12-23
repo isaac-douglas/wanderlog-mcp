@@ -37,11 +37,11 @@ If the user wants to *add* a place to a trip, call this first with concise forma
 options, then call again with detailed format to get place_ids for downstream actions.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   query: string;
-  response_format?: "concise" | "detailed";
-};
+  response_format?: "concise" | "detailed" | undefined;
+}
 
 export async function searchPlaces(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -80,7 +80,7 @@ function formatPredictions(predictions: PlaceSuggestion[], format: "concise" | "
       .map((p, i) => {
         const main = p.structured_formatting?.main_text ?? p.description;
         const sub = p.structured_formatting?.secondary_text ?? "";
-        return `${i + 1}. ${main}${sub ? ` — ${sub}` : ""}`;
+        return `${String(i + 1)}. ${main}${sub ? ` — ${sub}` : ""}`;
       })
       .join("\n");
   }
@@ -88,7 +88,7 @@ function formatPredictions(predictions: PlaceSuggestion[], format: "concise" | "
     .map((p, i) => {
       const main = p.structured_formatting?.main_text ?? p.description;
       const sub = p.structured_formatting?.secondary_text ?? "";
-      return `${i + 1}. ${main}${sub ? ` — ${sub}` : ""}\n   place_id: ${p.place_id}`;
+      return `${String(i + 1)}. ${main}${sub ? ` — ${sub}` : ""}\n   place_id: ${p.place_id}`;
     })
     .join("\n");
 }

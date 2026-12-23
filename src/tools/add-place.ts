@@ -18,6 +18,7 @@ import {
   validateTimeInputs,
 } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const addPlaceInputSchema = {
   trip_key: z
@@ -91,16 +92,16 @@ context, multi-stop transit, day-level tips that aren't about a specific place).
 Returns a confirmation including the resolved place name and where it was added.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
-  place?: string;
-  place_id?: string;
-  day?: string;
-  section?: string;
-  note?: string;
-  start_time?: string;
-  end_time?: string;
-};
+  place?: string | undefined;
+  place_id?: string | undefined;
+  day?: string | undefined;
+  section?: string | undefined;
+  note?: string | undefined;
+  start_time?: string | undefined;
+  end_time?: string | undefined;
+}
 
 export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -122,15 +123,17 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
           "This trip has no associated geo and no existing places. Add a place via the Wanderlog UI first.",
         );
       }
+      const query = defined(args.place);
       const predictions = await ctx.rest.searchPlacesAutocomplete({
-        input: args.place!,
+        input: query,
         sessionToken: crypto.randomUUID(),
         location: { latitude: center.lat, longitude: center.lng },
         radius: 15000,
       });
-      if (predictions.length === 0) {
+      const [topPrediction] = predictions;
+      if (topPrediction === undefined) {
         throw new WanderlogError(
-          `No place found matching "${args.place}" near ${entry.snapshot.title}`,
+          `No place found matching "${query}" near ${entry.snapshot.title}`,
           "place_not_found",
           {
             hint: "Try a more specific name, or widen the search with wanderlog_search_places first.",
@@ -141,19 +144,21 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
           },
         );
       }
-      const topPrediction = predictions[0]!;
       detail = await ctx.rest.getPlaceDetails(topPrediction.place_id);
     }
     const imageKeys = await ctx.rest.getPlacePhotos(detail);
 
     const mutation = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {
       const trip = lockedEntry.snapshot;
-      type Target = { sectionId: number; label: string };
+      interface Target {
+        sectionId: number;
+        label: string;
+      }
       const targets: Target[] = [];
 
       if (args.day) {
         const daySection = resolveDay(trip, args.day);
-        const found = findDaySectionByDate(trip, daySection.date!);
+        const found = findDaySectionByDate(trip, daySection.date);
         if (!found) {
           throw new WanderlogValidationError(`Day ${args.day} not found in trip`);
         }
@@ -187,7 +192,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         if (sectionIndex < 0) {
           throw new WanderlogError("Target section moved or was removed", "stale_target");
         }
-        const section = lockedEntry.snapshot.itinerary.sections[sectionIndex]!;
+        const section = defined(lockedEntry.snapshot.itinerary.sections[sectionIndex]);
         const block = buildPlaceBlock(detail, userId);
         const blockPath = ["itinerary", "sections", sectionIndex, "blocks", section.blocks.length];
         const insertOps: Json0Op[] = [{ p: blockPath, li: block }];
@@ -198,7 +203,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
 
         if (args.note) {
           const inserted = findBlockById(lockedEntry.snapshot, block.id);
-          if (!inserted || inserted.block.type !== "place") {
+          if (inserted?.block.type !== "place") {
             throw new WanderlogError("Inserted place could not be found", "stale_target");
           }
           await submit([
@@ -219,7 +224,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
 
         if (args.start_time || args.end_time) {
           const inserted = findBlockById(lockedEntry.snapshot, block.id);
-          if (!inserted || inserted.block.type !== "place") {
+          if (inserted?.block.type !== "place") {
             throw new WanderlogError("Inserted place could not be found", "stale_target");
           }
           const currentPath = [

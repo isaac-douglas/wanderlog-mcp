@@ -92,7 +92,7 @@ export async function reorderPlaces(ctx: AppContext, args: Args): Promise<ToolRe
     });
 
     return textResult(
-      `Placed ${result.name} at position ${args.position} in ${result.targetLabel} of "${result.tripTitle}".`,
+      `Placed ${result.name} at position ${String(args.position)} in ${result.targetLabel} of "${result.tripTitle}".`,
     );
   });
 }

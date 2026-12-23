@@ -61,15 +61,15 @@ passes, etc. If you link a place, it must already exist in the trip.
 Returns confirmation with the expense amount and description.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   amount: number;
   currency: string;
   category: string;
   description: string;
-  place?: string;
-  date?: string;
-};
+  place?: string | undefined;
+  date?: string | undefined;
+}
 
 export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -83,11 +83,13 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
         const resolved = resolvePlaceRef(trip, args.place);
         if (resolved.kind === "ambiguous") {
           const lines = resolved.candidates.map((c, i) => {
-            const name = isPlaceBlock(c.block) ? c.block.place.name : `block #${c.block.id}`;
+            const name = isPlaceBlock(c.block)
+              ? c.block.place.name
+              : `block #${String(c.block.id)}`;
             const loc = c.section.date
               ? `day ${c.section.date}`
               : c.section.heading || "unscheduled";
-            return `  ${i + 1}. ${name} (${loc})`;
+            return `  ${String(i + 1)}. ${name} (${loc})`;
           });
           return {
             response: textResult(
@@ -125,9 +127,9 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
         blockId,
         associatedDate: associatedDate ?? expenseDate,
       };
-      const budget = (trip.itinerary as Record<string, unknown>).budget as
+      const budget = (trip.itinerary as Record<string, unknown>)["budget"] as
         Record<string, unknown> | undefined;
-      const expenses = (budget?.expenses as unknown[] | undefined) ?? [];
+      const expenses = (budget?.["expenses"] as unknown[] | undefined) ?? [];
       const ops: Json0Op[] = [
         {
           p: ["itinerary", "budget", "expenses", expenses.length],
@@ -137,11 +139,11 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
       await submit(ops);
       return { tripTitle: trip.title };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
 
     const currencyLabel = args.currency.toUpperCase();
     const linkLabel = args.place ? ` (linked to ${args.place})` : "";
-    const text = `Added expense: ${currencyLabel} ${args.amount} for "${args.description}"${linkLabel} in "${result.tripTitle}".`;
+    const text = `Added expense: ${currencyLabel} ${String(args.amount)} for "${args.description}"${linkLabel} in "${result.tripTitle}".`;
     return textResult(text);
   });
 }

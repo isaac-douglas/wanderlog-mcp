@@ -1,7 +1,25 @@
 import { expect } from "vitest";
 import type { Block, Geo, PlaceData, QuillDelta, Section, TripPlan } from "../../src/types.ts";
+import { must } from "./must.ts";
 
 export const KEY = "lisbontripkey";
+
+export const blocksOf = (trip: TripPlan, section: number): Block[] =>
+  must(trip.itinerary.sections[section]).blocks;
+
+/** The block at that position, asserted to be the kind the caller is about to edit. */
+export function blockAt<T extends Block>(
+  trip: TripPlan,
+  section: number,
+  index: number,
+  is: (block: Block) => block is T,
+): T {
+  const block = must(blocksOf(trip, section)[index]);
+  if (!is(block)) throw new Error(`unexpected ${block.type} block at ${String(index)}`);
+  return block;
+}
+
+export const hasText = (block: Block): block is Block & { text: QuillDelta } => "text" in block;
 
 export const LISBON: Geo = {
   id: 55,
@@ -41,12 +59,17 @@ export const noteOps = (value: string) => [{ insert: `${value}\n` }];
 export const anyId = expect.any(Number) as unknown as number;
 export const addedBy = { type: "user", userId: 4242 };
 
-export const addedNote = (value: string): Block =>
-  ({ id: anyId, type: "note", text: { ops: noteOps(value) }, addedBy, attachments: [] }) as Block;
+export const addedNote = (value: string): Block => ({
+  id: anyId,
+  type: "note",
+  text: { ops: noteOps(value) },
+  addedBy,
+  attachments: [],
+});
 
 /** The block add_place and add_hotel write. */
 export const newPlaceBlock = (name: string, extra: object = {}): Block => {
-  const found = CATALOG.find((p) => p.name === name)!;
+  const found = must(CATALOG.find((p) => p.name === name));
   return {
     id: anyId,
     type: "place",
@@ -80,11 +103,19 @@ export const newSection = (
   text: text("\n"),
 });
 
-export const placeBlock = (id: number, name: string, extra: object = {}): Block =>
-  ({ id, type: "place", place: place(name), text: text("\n"), ...extra }) as Block;
+export const placeBlock = (id: number, name: string, extra: object = {}): Block => ({
+  id,
+  type: "place",
+  place: place(name),
+  text: text("\n"),
+  ...extra,
+});
 
-export const noteBlock = (id: number, value: string): Block =>
-  ({ id, type: "note", text: text(value) }) as Block;
+export const noteBlock = (id: number, value: string): Block => ({
+  id,
+  type: "note",
+  text: text(value),
+});
 
 const section = (id: number, heading: string, blocks: Block[], extra: Partial<Section> = {}) => ({
   id,
@@ -143,7 +174,7 @@ export function lisbonTrip(): TripPlan {
               depart: { date: "2026-05-03", time: "08:00", airport: { iata: "EWR" } },
               arrive: { date: "2026-05-03", time: "20:00", airport: { iata: "LIS" } },
               text: text("\n"),
-            } as Block,
+            },
           ],
           { type: "flights" },
         ),
@@ -181,7 +212,7 @@ export function lisbonTrip(): TripPlan {
               { id: 1, checked: false, text: text("Buy transit card\n") },
               { id: 2, checked: true, text: text("Charge camera\n") },
             ],
-          } as Block,
+          },
         ]),
         day(22, "2026-05-04", []),
         day(23, "2026-05-05", []),
