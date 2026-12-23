@@ -204,7 +204,7 @@ export class FakeWanderlog {
     }
   }
 
-  /** Resolves once every client has read all the frames sent to it so far. */
+  /** Resolves once every client has read all the frames sent to it so far, or is gone. */
   async flush(): Promise<void> {
     await Promise.all(
       [...this.sockets.keys()]
@@ -212,7 +212,8 @@ export class FakeWanderlog {
         .map(
           (ws) =>
             new Promise((resolve) => {
-              ws.once("pong", resolve).ping();
+              // A socket the client is closing never answers
+              ws.once("pong", resolve).once("close", resolve).ping();
             }),
         ),
     );
