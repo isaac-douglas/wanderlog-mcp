@@ -27,16 +27,27 @@ Still open:
 - #11 concise cuts notes and shows 5 checklist items (formatters/trip-summary.ts:199,223,250); detailed is complete
 - #12 tick/edit OK; no add/remove item
 - #13 previews cut at 57 chars; no-op edit says "Updated" (tools/edit-note.ts:79,268)
-- #14 phantom duplicates after concurrent writes (transport/sharedb.ts:305-319); add_place notes stored "n\n\n" (tools/add-place.ts:217)
+- #14 add_place notes stored "n\n\n" (tools/add-place.ts:217)
 - #15 URLs ending in ")" lose it (rich-text.ts:21,23)
 
 Serious:
 
-1. After near-simultaneous writes from two processes, one client saw a note twice, then 7 add_notes failed "Referenced element is out of bounds" and it never recovered. Suspects: no version dedupe of remote ops; ws_op_rejected doesn't invalidate the cache (tools/shared.ts:91).
-2. The live service itself can lose acked writes, or store a rejected one, on simultaneous commits. Verify after conflicts.
+1. The live service itself can lose acked writes, or store a rejected one, on simultaneous commits. Verify after conflicts. (A note seen twice and every later write then failing was our own cache; fixed.)
 
 Minor: renaming "Places to visit" fails as a "system section" (update-section.ts:67); "Notes" counts as a custom list when reordering.
 Not tested: website UI edits, rate limiting, socket drop mid-write.
+
+## ShareDB versions (sharedb 9.0.0 client, `lib/client/doc.js`)
+
+The client now follows it for remote ops: below our version is a redelivery (ignored), above it is a gap. Upstream fetches the missed ops; we have never seen Wanderlog answer a fetch, so we drop the trip and subscribe afresh on a new socket, on the next use and never during a `submitOp` call (no op is pending during a rate-limit wait, so the hold is on the whole call). An op frame with an empty `op` still takes a version; one with no `op` at all (create, delete) marks the copy stale.
+
+The snapshot and version are taken from the `s` frame as it is read, not after `await subscribe()`: an edit in the same packet would otherwise be checked against the old version and lost for good. Tests that deliver an op only once `subscribe()` has resolved cannot see this; the fake's `editBehindNextSubscribe` and `editBeforeNextAck` send frames in one packet, and `tests/unit/e2e/random.test.ts` mixes them with other faults.
+
+A write that needs a new snapshot tries twice to read it; if both fail, the error says that later steps of the same call may not have been made.
+
+Our own op is applied to the cache as sent only if the ack's `v` is the version it was written for and nothing else had arrived; otherwise the trip is fetched afresh (upstream transforms its in-flight op instead; a new snapshot needs no json0 transform in `src` and no assumption that Wanderlog transforms as we would). A rate-limited op is resent at the version it was written for, so that the server moves it past edits made during the backoff.
+
+Not confirmed live: that Wanderlog's ack `v` for a transformed op is the version it was applied at (the protocol test checks one case), and that missed ops always precede the ack (if not, we see a gap and refetch).
 
 ## Decided 2026-12-22: guard against Wanderlog's own flakiness (build in the fix phase)
 
@@ -49,11 +60,15 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - move_place, sort_day, reorder_places, reorder_sections, delete_section, update_trip_dates, add_place, annotate_place, remove_place, remove_note, remove_expense, remove_journal and edit_flight check only our local copy after a write, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here. Suggested fix: `submitOp` invalidates whenever the callback throws after a successful submit.
 - Test with the fake server's opt-in lost-ack / applied-but-rejected / stored-twice controls, then live.
 
+Where this stands (2026-12-23): not built. In place beneath it: versions are tracked, a race around a write fetches a new snapshot, and a rejection drops the cache. Still open:
+
+- A lost ack or timeout is reported as a plain failure ("WebSocket closed", "Submit op timeout") although the op may have landed, so a second attempt can duplicate it.
+- After a race, the tools that check their write (move, sort, reorder, remove) now check the server's document, so another editor's change to the same list can make them report failure for a write that landed.
+- Retrying needs the tool's ids to be chosen once: callbacks call `generateBlockId` on each run.
+- Measured against the fake on one machine (200 runs, median / p95): write 0.2 / 0.4 ms, fresh ShareDB snapshot on a new socket 1.0 / 4.4 ms, REST read 0.6 / 2.0 ms. Localhost shows no network cost: live, a new socket is several round trips, and cold loads (REST plus subscribe) took 1.0-1.9 s.
+
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
 
-1. transport/sharedb.ts:305-320 redelivered remote op applied twice; later appends rejected (matches live bug 1)
-2. same + tools/shared.ts:76 racing writes leave cache wrong (own op applied unrebased)
-3. tools/shared.ts:91 conflict that did apply isn't invalidated; stale read
 4. tools/add-place.ts:199-241 failure between ops leaves a half-written place
 5. tools/add-place.ts:206 extra newline in note
 6. tools/annotate-place.ts:177 note ending in a list saved but reported failed
@@ -65,7 +80,6 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 ## Where the code breaks its own invariants (found while writing AGENTS.md)
 
-- tools/shared.ts:69,87 skips cache invalidation for "confirmed" rejections (same as e2e bug 3).
 - index.ts:15 exits on a missing/malformed cookie instead of staying up with a clear error.
 - ot/apply.ts:28 errors expose internal ShareDB paths.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.

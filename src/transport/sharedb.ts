@@ -66,6 +66,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   private seqCounter = 0;
   private snapshot?: TripPlan;
   private _version = 0;
+  /** Our copy of the document is known to have missed something. */
+  private diverged = false;
   private subscribed = false;
   private subscribePending:
     | {
@@ -76,7 +78,12 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     | undefined;
   private readonly pendingOps = new Map<
     number,
-    { resolve: () => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
+    {
+      sentVersion: number;
+      resolve: () => void;
+      reject: (err: Error) => void;
+      timer: NodeJS.Timeout;
+    }
   >();
   private connectPromise: Promise<void> | undefined;
   private subscribePromise: Promise<TripPlan> | undefined;
@@ -95,6 +102,14 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
 
   get isSubscribed(): boolean {
     return this.subscribed;
+  }
+
+  /**
+   * The copy built from our events is behind the server's and only a new snapshot can repair it.
+   * Held back while a write is in flight, since dropping this client would fail the write.
+   */
+  get needsRefetch(): boolean {
+    return this.diverged && this.pendingOps.size === 0;
   }
 
   private url(): string {
@@ -303,6 +318,14 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     if (frame.a === "s") {
       const pending = this.subscribePending;
       if (pending) {
+        // Taken here, not where subscribe() resumes: ws hands over every frame of a packet at
+        // once, so an edit right behind the snapshot is read before any awaiting code runs
+        const { data } = frame as SubscribeAckFrame;
+        if (data) {
+          this.snapshot = data.data;
+          this._version = data.v;
+          this.diverged = false;
+        }
         this.subscribePending = undefined;
         clearTimeout(pending.timer);
         pending.resolve(frame);
@@ -323,15 +346,38 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     if (seq !== undefined && pending) {
       this.pendingOps.delete(seq);
       clearTimeout(pending.timer);
+      // Applied at another version than we wrote it for: the server moved it past other
+      // edits, so what we sent is no longer what the document holds.
+      if (frame.v !== pending.sentVersion) this.diverged = true;
       this._version = frame.v + 1;
       pending.resolve();
       return;
     }
 
-    if (frame.op && frame.op.length > 0) {
-      this._version = frame.v + 1;
-      this.emit("remoteOp", frame.op, this._version);
+    this.receiveRemoteOp(frame);
+  }
+
+  // As ShareDB's own client does (lib/client/doc.js, _handleOp): an op below our version is a
+  // redelivery, one above it means we missed some and must not guess what they were.
+  private receiveRemoteOp({ v, op }: OpFrame): void {
+    if (v < this._version) return;
+    if (v > this._version) {
+      this.diverged = true;
+      return;
     }
+    // A frame with no op creates or deletes the document, or is a late ack: either way our
+    // copy no longer follows
+    if (!op) {
+      this.diverged = true;
+      return;
+    }
+    // An op nobody hears (it can share a packet with the subscribe ack) leaves the version
+    // where the snapshot is, so the server still transforms what we send next.
+    if (op.length > 0 && !this.emit("remoteOp", op, v + 1)) {
+      this.diverged = true;
+      return;
+    }
+    this._version = v + 1;
   }
 
   private failAllPending(err: Error): void {
@@ -437,19 +483,19 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       throw new WanderlogError("Subscribe ack missing snapshot", "subscribe_failed");
     }
 
-    this.snapshot = ack.data.data;
-    this._version = ack.data.v;
     this.subscribed = true;
-    return this.snapshot;
+    return ack.data.data;
   }
 
   /**
    * Submit a JSON0 op array to the server. Resolves when the server acks.
+   * `atVersion` is the version the ops were written for; the server moves them past anything
+   * newer.
    * Throws if not subscribed, if the WebSocket is closed, or on ack timeout.
    *
    * On successful ack, the local version is bumped to `frame.v + 1`.
    */
-  async submit(ops: Json0Op[]): Promise<void> {
+  async submit(ops: Json0Op[], atVersion = this._version): Promise<void> {
     if (!this.subscribed) {
       throw new WanderlogError("Cannot submit op before subscribing to the trip", "not_subscribed");
     }
@@ -463,7 +509,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       a: "op",
       c: "TripPlans",
       d: this.tripKey,
-      v: this._version,
+      v: atVersion,
       seq,
       x: {},
       op: ops,
@@ -474,7 +520,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         this.pendingOps.delete(seq);
         reject(new WanderlogError("Submit op timeout", "submit_timeout"));
       }, 10_000);
-      this.pendingOps.set(seq, { resolve, reject, timer });
+      this.pendingOps.set(seq, { sentVersion: atVersion, resolve, reject, timer });
       try {
         this.send(frame);
       } catch (err) {
