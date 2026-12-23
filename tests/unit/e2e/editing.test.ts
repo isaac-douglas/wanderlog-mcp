@@ -124,7 +124,7 @@ describe("repeated edits never duplicate text", () => {
     });
   });
 
-  it("edit_note refuses an ambiguous or format-crossing match", async () => {
+  it("edit_note refuses an ambiguous match, and edits across formatting", async () => {
     const trip = lisbonTrip();
     must(trip.itinerary.sections[S.day2]).blocks = [
       noteBlock(900, "Lunch early\n"),
@@ -143,12 +143,13 @@ describe("repeated edits never duplicate text", () => {
       isError: true,
       text: '"Lunch" matches 2 notes:\n  1. Note: "Lunch early"\n  2. Note: "Lunch late"\n\nCall again with a more specific substring to identify the one you want.',
     });
-    expect(await edit("see map")).toEqual({
-      isError: true,
-      text: 'Cannot replace "see map": the match crosses a formatting boundary (e.g. a link or bold section). Use a more specific substring that stays within one formatting run.',
-    });
     w.expectTrip(w.before);
     expect(w.fake.ops).toEqual([]);
+
+    expect(await edit("see map")).toMatchObject({ isError: false });
+    w.expectTrip(w.before, (t) => {
+      blockAt(t, S.day2, 2, hasText).text.ops = [{ insert: "x" }];
+    });
   });
 
   it("edit_note replaces the right characters after an embedded image", async () => {

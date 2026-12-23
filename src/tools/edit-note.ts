@@ -5,7 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import type { NoteBlock, RichText, TripPlan } from "../types.js";
 import { isChecklistBlock, isPlaceBlock } from "../types.js";
-import { type DeltaOp, deltaOps, markdownToDelta, richTextEdit } from "../rich-text.js";
+import { deltaOps, quillText, replaceInDelta, richTextEdit } from "../rich-text.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { extractDeltaText } from "./remove-note.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
@@ -22,7 +22,7 @@ export const editNoteInputSchema = {
   new_text: z
     .string()
     .describe(
-      "Replacement text. Supports inline Markdown: **bold**, _italic_, ~~strike~~, <u>underline</u> and [label](https://…) links. To change list formatting, rewrite the whole note instead.",
+      "Replacement text. Supports inline Markdown: **bold**, _italic_, ~~strike~~, <u>underline</u> and [label](https://…) links. Formatting is kept: what you change takes the formatting of the text it replaces, so plain text cannot remove formatting. To change list formatting, rewrite the whole note instead.",
     ),
   day: z
     .string()
@@ -62,7 +62,6 @@ interface RichTextTarget {
   matchedLen: number;
   /** How often the query occurs in this one field; only a single one may be edited. */
   occurrences: number;
-  crossesBoundary: boolean;
 }
 
 interface PlainTarget {
@@ -80,9 +79,6 @@ interface PlainTarget {
 }
 
 export type EditTarget = RichTextTarget | PlainTarget;
-
-/** Stands for an image or other embed: nothing a caller would search for. */
-const EMBED = "\uFFFC";
 
 function previewText(text: string): string {
   const flat = text.replace(/\n/g, " ").trim();
@@ -127,23 +123,8 @@ function findMatch(
   return first ? { ...first, occurrences: matches.length } : null;
 }
 
-function matchInDelta(
-  delta: RichText | undefined,
-  query: string,
-): { offset: number; matchedLen: number; occurrences: number; crossesBoundary: boolean } | null {
-  const boundaries: number[] = [];
-  let plainText = "";
-  for (const op of deltaOps(delta)) {
-    boundaries.push(plainText.length);
-    // An embed takes one Quill position, so it must take one here
-    if (typeof op.insert === "string") plainText += op.insert;
-    else if (op.insert !== undefined) plainText += EMBED;
-  }
-  const match = findMatch(plainText, query);
-  if (!match) return null;
-  const matchEnd = match.offset + match.matchedLen;
-  const crossesBoundary = boundaries.some((b) => b > match.offset && b < matchEnd);
-  return { ...match, crossesBoundary };
+function matchInDelta(delta: RichText | undefined, query: string) {
+  return findMatch(quillText(deltaOps(delta)), query);
 }
 
 export function findEditTargets(trip: TripPlan, query: string, day?: string): EditTarget[] {
@@ -179,7 +160,6 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
             offset: m.offset,
             matchedLen: m.matchedLen,
             occurrences: m.occurrences,
-            crossesBoundary: m.crossesBoundary,
           });
         }
       } else if (isPlaceBlock(block)) {
@@ -198,7 +178,6 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
               offset: m.offset,
               matchedLen: m.matchedLen,
               occurrences: m.occurrences,
-              crossesBoundary: m.crossesBoundary,
             });
           }
         }
@@ -234,7 +213,6 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
               offset: m.offset,
               matchedLen: m.matchedLen,
               occurrences: m.occurrences,
-              crossesBoundary: m.crossesBoundary,
             });
           }
         }
@@ -273,19 +251,14 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
           ),
         };
       }
-      if (target.kind === "rich-text" && target.crossesBoundary) {
-        return {
-          response: errorResult(
-            `Cannot replace "${args.old_text}": the match crosses a formatting boundary (e.g. a link or bold section). Use a more specific substring that stays within one formatting run.`,
-          ),
-        };
-      }
       let ops: Json0Op[];
       if (target.kind === "rich-text") {
-        const change: DeltaOp[] = [];
-        if (target.offset > 0) change.push({ retain: target.offset });
-        change.push({ delete: target.matchedLen });
-        if (args.new_text) change.push(...markdownToDelta(args.new_text, { blocks: false }));
+        const change = replaceInDelta(
+          deltaOps(target.stored),
+          target.offset,
+          target.matchedLen,
+          args.new_text,
+        );
         ops = [richTextEdit(target.fieldPath, target.stored, change)];
       } else {
         const newValue =

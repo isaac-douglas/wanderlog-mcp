@@ -100,25 +100,6 @@ describe("findEditTargets — note blocks", () => {
     expect(target.matchedLen).toBe("Check out the".length);
   });
 
-  it("detects cross-boundary match (span two ops)", () => {
-    const trip = fresh(mixedBlocksTrip);
-    // "Check out the Nakamise" spans op[0] ("Check out the ") and op[1] ("Nakamise...")
-    const results = findEditTargets(trip, "Check out the Nakamise");
-    expect(results).toHaveLength(1);
-    const target = must(results[0]);
-    if (target.kind !== "rich-text") throw new Error("expected rich-text");
-    expect(target.crossesBoundary).toBe(true);
-  });
-
-  it("does not flag as cross-boundary when match is within one op", () => {
-    const trip = fresh(mixedBlocksTrip);
-    const results = findEditTargets(trip, "Nakamise shopping street");
-    expect(results).toHaveLength(1);
-    const target = must(results[0]);
-    if (target.kind !== "rich-text") throw new Error("expected rich-text");
-    expect(target.crossesBoundary).toBe(false);
-  });
-
   it("filters by day", () => {
     const trip = fresh(checklistTrip);
     const onDay1 = findEditTargets(trip, "sunscreen", "day 1");
@@ -308,7 +289,7 @@ describe("editNote", () => {
     expect(op.t).toBe("rich-text");
   });
 
-  it("rejects cross-boundary match with clear error", async () => {
+  it("replaces a match that runs across formatting", async () => {
     const { ctx, submittedOps } = makeFakeContext(mixedBlocksTrip);
     // "Check out the Nakamise" spans two ops
     const result = await editNote(ctx, {
@@ -316,9 +297,8 @@ describe("editNote", () => {
       old_text: "Check out the Nakamise",
       new_text: "Visit the",
     });
-    expect(result.isError).toBe(true);
-    expect(must(result.content[0]).text).toContain("formatting boundary");
-    expect(submittedOps).toHaveLength(0);
+    expect(result.isError).toBeUndefined();
+    expect(submittedOps).toHaveLength(1);
   });
 
   it("respects day filter", async () => {
@@ -554,21 +534,26 @@ describe("editNote through the server", () => {
     );
   });
 
-  const bolded = [
-    { insert: "see " },
-    { insert: "map", attributes: { bold: true } },
-    { insert: "\n" },
-  ];
-
-  it.each<[string, object[], string, boolean]>([
-    ["ends where bold begins", bolded, "see ", false],
-    ["starts where bold begins", bolded, "map", false],
-    ["spans the start of bold", bolded, "e map", true],
-    ["follows an embed", [{ insert: { image: "k" } }, { insert: "see map\n" }], "see map", false],
-  ])("knows whether a match that %s crosses a run", (_what, ops, query, crosses) => {
+  it("keeps the formatting of what an edit inside and across runs leaves", async () => {
     const trip = lisbonTrip();
-    must(trip.itinerary.sections[S.day2]).blocks.push({ id: 900, type: "note", text: { ops } });
-    expect(findEditTargets(trip, query, "day 2")).toMatchObject([{ crossesBoundary: crosses }]);
+    const linked = { insert: "the old map", attributes: { link: "https://m.example" } };
+    must(trip.itinerary.sections[S.day2]).blocks.push({
+      id: 900,
+      type: "note",
+      text: { ops: [{ insert: "see " }, linked, { insert: " today\n" }] },
+    });
+    const w = await toolWorld(trip);
+
+    await edit(w, "old", "new");
+    await edit(w, "map today", "plan now");
+
+    expect(must(w.fake.trip(KEY).itinerary.sections[S.day2]).blocks[0]).toHaveProperty("text", {
+      ops: [
+        { insert: "see " },
+        { insert: "the new plan now", attributes: { link: "https://m.example" } },
+        { insert: "\n" },
+      ],
+    });
   });
 
   it("tolerates text that is missing", () => {

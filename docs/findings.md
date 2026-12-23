@@ -7,7 +7,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline.
 3. Fixes, in this order: cookie leak; `success: false` and expired logins; duplicate and conflicting ops; write verification; the rest.
-4. Remaining gaps (#2-#5, #8, #9, #11-#14).
+4. Remaining gaps (#2-#4, #8, #9, #11-#14).
 5. MCP: annotations on every tool, failed auth probe not cached, exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
@@ -21,7 +21,6 @@ Still open:
 - #2 exact renamed heading works; hyphen for en dash "not found"; default/"Places to visit" adds silently go to the other, untitled list (tools/shared.ts:176,306)
 - #3 notes and checklists can't move: "No itinerary block matching" (resolvers/place-ref.ts:202)
 - #4 no position parameter on add_note/add_place
-- #5 edit across link/bold refused; edit inside a run strips its formatting/link (tools/edit-note.ts:230,248)
 - #8 no custom places
 - #9 lists OK; no way to write a section's own note
 - #11 concise cuts notes and shows 5 checklist items (formatters/trip-summary.ts:199,223,250); detailed is complete

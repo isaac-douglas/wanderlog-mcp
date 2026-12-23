@@ -451,3 +451,139 @@ export function composeDelta(document: DeltaOp[], change: DeltaOp[]): DeltaOp[] 
 
   return result.map((op) => (op.attributes === undefined ? { insert: op.insert } : op));
 }
+
+/** Stands for an image or other embed: nothing a caller would search for. */
+const EMBED = "\uFFFC";
+
+interface Unit {
+  text: string;
+  attributes: Attributes;
+}
+
+/** A document character by character, an embed counting as one. */
+function units(ops: DeltaOp[]): Unit[] {
+  return ops.flatMap((op) => {
+    const attributes = op.attributes ?? {};
+    if (typeof op.insert === "string") {
+      return Array.from(op.insert, (text) => ({ text, attributes }));
+    }
+    return op.insert === undefined ? [] : [{ text: EMBED, attributes }];
+  });
+}
+
+const textOf = (list: Unit[]): string => list.map((unit) => unit.text).join("");
+
+/** The document's text with offsets in Quill units, as a rich-text op counts them. */
+export function quillText(ops: DeltaOp[]): string {
+  return textOf(units(ops));
+}
+
+/** Whether keeping `old` gives the character every format `next` asks for. */
+function keeps(old: Unit | undefined, next: Unit | undefined): boolean {
+  if (!next || old?.text !== next.text) return false;
+  return Object.entries(next.attributes).every(([key, value]) => old.attributes[key] === value);
+}
+
+/** The index of the unit at `offset` of the text. */
+function unitAt(list: Unit[], offset: number): number {
+  let index = 0;
+  for (let at = 0; at < offset; index++) at += defined(list[index]).text.length;
+  return index;
+}
+
+/**
+ * The change that replaces `length` units at `start` with `markdown`. Words
+ * left unchanged at either end are not touched, so they keep their formatting;
+ * what differs takes the formatting of the text where it starts, under any of
+ * its own. A link written as its own URL follows the edited URL. Returns no ops
+ * when nothing would change.
+ */
+export function replaceInDelta(
+  document: DeltaOp[],
+  start: number,
+  length: number,
+  markdown: string,
+): DeltaOp[] {
+  const all = units(document);
+  const first = unitAt(all, start);
+  const old = all.slice(first, unitAt(all, start + length));
+  const next = units(markdownToDelta(markdown, { blocks: false }));
+
+  const shorter = Math.min(old.length, next.length);
+  let head = 0;
+  while (keeps(old[head], next[head])) head++;
+  let tail = 0;
+  while (tail < shorter - head && keeps(old.at(-1 - tail), next.at(-1 - tail))) tail++;
+
+  const from = first + head;
+  const to = first + old.length - tail;
+  const added = next.slice(head, next.length - tail);
+  if (from === to && added.length === 0) return [];
+
+  // A pure insertion has nothing it replaces, so it continues what is before it
+  const source = from === to && from > first ? from - 1 : from;
+  const inherited = inheritedFormats(all, source, first, from);
+  const relinked = followUrl(all, source, from, to, textOf(added), inherited);
+
+  const change: DeltaOp[] = [];
+  const retain = (begin: number, end: number, link?: string) => {
+    const count = textOf(all.slice(begin, end)).length;
+    if (count === 0) return;
+    change.push(link ? { retain: count, attributes: { link } } : { retain: count });
+  };
+  retain(0, relinked?.start ?? from);
+  if (relinked) retain(relinked.start, from, relinked.link);
+  if (to > from) change.push({ delete: textOf(all.slice(from, to)).length });
+
+  // A new line break ends a line like the one it splits, as Enter does in the editor
+  const lineFormats = all.slice(from).find((unit) => unit.text === "\n")?.attributes ?? {};
+  for (const unit of added) {
+    const attributes = unit.text === "\n" ? lineFormats : { ...inherited, ...unit.attributes };
+    pushInsert(change, unit.text, attributes);
+  }
+  if (relinked) retain(to, relinked.end, relinked.link);
+  return change;
+}
+
+/** The formats of `all[source]` that new text continues. */
+function inheritedFormats(all: Unit[], source: number, first: number, from: number): Attributes {
+  const unit = all[source];
+  if (!unit || unit.text === "\n") return {};
+  const inherited = { ...unit.attributes };
+  // A link does not grow past its own end unless the match began inside it
+  const { link } = inherited;
+  if (all[first]?.attributes["link"] !== link && all[from]?.attributes["link"] !== link) {
+    delete inherited["link"];
+  }
+  return inherited;
+}
+
+/**
+ * For an edit starting in a link whose text is its URL: drops the link from the
+ * new text when what results is no longer a URL, and otherwise returns
+ * the URL's extent and its new target, so that the two stay the same.
+ */
+function followUrl(
+  all: Unit[],
+  source: number,
+  from: number,
+  to: number,
+  added: string,
+  inherited: Attributes,
+): { start: number; end: number; link: string } | undefined {
+  const link = all[source]?.attributes["link"];
+  if (typeof link !== "string") return undefined;
+  let start = source;
+  while (all[start - 1]?.attributes["link"] === link) start--;
+  let end = source + 1;
+  while (all[end]?.attributes["link"] === link) end++;
+  if (textOf(all.slice(start, end)) !== link) return undefined;
+
+  const url = textOf(all.slice(start, from)) + added + textOf(all.slice(to, end));
+  if (BARE_URL.exec(url)?.[0] !== url) {
+    delete inherited["link"];
+    return undefined;
+  }
+  inherited["link"] = url;
+  return { start, end, link: url };
+}
