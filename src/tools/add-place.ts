@@ -12,7 +12,8 @@ import {
   findBlockById,
   findDaySectionByDate,
   findPlacesToVisitSection,
-  findSectionByRef,
+  listLabel,
+  requireSectionByRef,
   findTripCenter,
   requireUserId,
   submitOp,
@@ -168,13 +169,9 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         targets.push({ sectionId: found.section.id, label: `day ${daySection.date}` });
       }
       if (args.section) {
-        const found = findSectionByRef(trip, args.section);
-        if (!found) {
-          throw new WanderlogValidationError(
-            `Section "${args.section}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
-          );
-        }
-        targets.push({ sectionId: found.section.id, label: `section "${args.section}"` });
+        const found = requireSectionByRef(trip, args.section);
+        const label = listLabel(found.section, `section "${args.section}"`);
+        targets.push({ sectionId: found.section.id, label });
       }
       if (targets.length === 0) {
         const places = findPlacesToVisitSection(trip);
@@ -185,7 +182,8 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
             "This is unexpected — Wanderlog usually creates one automatically. Try adding to a specific day instead.",
           );
         }
-        targets.push({ sectionId: places.section.id, label: "places to visit" });
+        const label = listLabel(places.section, "places to visit");
+        targets.push({ sectionId: places.section.id, label });
       }
 
       for (const target of targets) {
