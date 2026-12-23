@@ -62,9 +62,9 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
 
       let destinationIndex: number;
       if (args.position <= remainingCustom.length) {
-        destinationIndex = defined(remainingCustom[args.position - 1], "section").index;
+        destinationIndex = defined(remainingCustom[args.position - 1]).index;
       } else if (remainingCustom.length > 0) {
-        destinationIndex = defined(remainingCustom.at(-1), "section").index + 1;
+        destinationIndex = defined(remainingCustom.at(-1)).index + 1;
       } else {
         destinationIndex = Math.min(source.index, remaining.length);
       }

@@ -25,6 +25,13 @@ function note(id: number): Block {
   } as unknown as Block;
 }
 
+/** Real blocks can lack the id that the types promise. */
+function withoutId(block: Block): Block {
+  const bare: Partial<Block> = { ...block };
+  delete bare.id;
+  return bare as Block;
+}
+
 function tripWithDay(blocks: Block[]): TripPlan {
   return {
     id: 1,
@@ -135,6 +142,28 @@ describe("computeMoveOps", () => {
 });
 
 describe("sortDay", () => {
+  it("sorts around a block that has no id", async () => {
+    const blocks = [withoutId(note(0)), place(1, "10:00"), place(2, "09:00")];
+    const { ctx, snapshot, submittedOps } = makeFakeContext(tripWithDay(blocks));
+
+    const result = await sortDay(ctx, { trip_key: "k", day: "day 1" });
+
+    expect(result.isError).toBeUndefined();
+    expect(submittedOps).toEqual([[{ p: ["itinerary", "sections", 1, "blocks", 2], lm: 1 }]]);
+    expect(dayIds(snapshot())).toEqual([undefined, 2, 1]);
+  });
+
+  it("accepts an already sorted day with a block that has no id", async () => {
+    const blocks = [withoutId(note(0)), place(2, "09:00"), place(1, "10:00")];
+    const { ctx, submittedOps } = makeFakeContext(tripWithDay(blocks));
+
+    const result = await sortDay(ctx, { trip_key: "k", day: "day 1" });
+
+    expect(result.isError).toBeUndefined();
+    expect(must(result.content[0]).text).toContain("already in chronological order");
+    expect(submittedOps).toHaveLength(0);
+  });
+
   it("says the day is already in order and submits nothing", async () => {
     const { ctx, submittedOps } = makeFakeContext(
       tripWithDay([note(9), place(1, "08:00"), place(2, "12:00")]),

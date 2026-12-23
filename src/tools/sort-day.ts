@@ -40,20 +40,23 @@ function startMinutes(block: Block): number | null {
   return Number(match[1]) * 60 + Number(match[2]);
 }
 
+/** Real blocks are not guaranteed to carry an id. */
+type BlockId = number | undefined;
+
 /**
  * Block ids in their sorted order. Timed blocks are re-dealt into the slots that timed blocks
  * held before; untimed blocks keep their indices, because day-level notes are often pinned
  * at the top on purpose.
  */
-export function computeSortedOrder(blocks: Block[]): number[] {
+export function computeSortedOrder(blocks: Block[]): BlockId[] {
   const timed = blocks.flatMap((block, index) => {
     const minutes = startMinutes(block);
     return minutes === null ? [] : [{ id: block.id, index, minutes }];
   });
   const sortedTimed = [...timed].sort((a, b) => a.minutes - b.minutes || a.index - b.index);
-  const order = blocks.map((block) => block.id);
+  const order: BlockId[] = blocks.map((block) => block.id);
   timed.forEach((slot, i) => {
-    order[slot.index] = defined(sortedTimed[i], "timed block").id;
+    order[slot.index] = defined(sortedTimed[i]).id;
   });
   return order;
 }
@@ -65,19 +68,19 @@ export function computeSortedOrder(blocks: Block[]): number[] {
  */
 export function computeMoveOps(
   blocksPath: (string | number)[],
-  currentIds: number[],
-  desiredIds: number[],
+  currentIds: BlockId[],
+  desiredIds: BlockId[],
 ): Json0Op[] {
   const work = [...currentIds];
   const ops: Json0Op[] = [];
   for (let i = 0; i < desiredIds.length; i++) {
-    const wantId = defined(desiredIds[i], "block id");
+    const wantId = desiredIds[i];
     if (work[i] === wantId) continue;
     const from = work.indexOf(wantId, i);
     if (from === -1) continue;
     ops.push({ p: [...blocksPath, from], lm: i });
     const [moved] = work.splice(from, 1);
-    work.splice(i, 0, defined(moved, "moved block"));
+    work.splice(i, 0, moved);
   }
   return ops;
 }

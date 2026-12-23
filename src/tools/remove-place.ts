@@ -57,7 +57,7 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
             return `  ${String(index + 1)}. ${name} — ${formatLocation(candidate.section)} (${ordinalLabel(index + 1)})`;
           })
           .join("\n");
-        const firstCandidate = defined(resolved.candidates[0], "candidate");
+        const firstCandidate = defined(resolved.candidates[0]);
         const firstCandidateName = isPlaceBlock(firstCandidate.block)
           ? firstCandidate.block.place.name
           : "the block";

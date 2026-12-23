@@ -155,7 +155,7 @@ export async function editJournal(ctx: AppContext, args: Args): Promise<ToolResu
             ),
           };
         }
-        const { index, stop } = defined(matches[0], "journal match");
+        const { index, stop } = defined(matches[0]);
         stopLabel = formatStop(stop);
         const built = buildStopOps(stop, index, args);
         ops.push(...built.ops);

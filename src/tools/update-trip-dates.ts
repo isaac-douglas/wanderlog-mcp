@@ -5,7 +5,6 @@ import type { Json0Op } from "../ot/apply.js";
 import type { Section, TripPlan } from "../types.js";
 import { generateBlockId, submitOp, isValidDate, validateDateRange } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
 
 export const updateTripDatesInputSchema = {
   trip_key: z.string().min(1).describe("The trip to update."),
@@ -97,8 +96,7 @@ export function buildEmptyDaySection(date: string): Section {
  * Returns `sections.length` if it belongs at the end.
  */
 export function findDayInsertIndex(sections: readonly Section[], newDate: string): number {
-  for (let i = 0; i < sections.length; i++) {
-    const s = defined(sections[i], "section");
+  for (const [i, s] of sections.entries()) {
     if (s.mode === "dayPlan" && s.date && s.date > newDate) {
       return i;
     }

@@ -67,7 +67,7 @@ export async function removeExpense(ctx: AppContext, args: Args): Promise<ToolRe
           ),
         };
       }
-      const { index, expense } = defined(matches[0], "expense match");
+      const { index, expense } = defined(matches[0]);
       const expenseId = expense.id;
       const ops: Json0Op[] = [{ p: ["itinerary", "budget", "expenses", index], ld: expense }];
       await submit(ops);

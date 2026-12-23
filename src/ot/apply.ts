@@ -38,8 +38,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function navigateParent(doc: JsonContainer, path: (string | number)[]): JsonContainer {
   let current: unknown = doc;
-  for (let i = 0; i < path.length - 1; i++) {
-    const key = defined(path[i], "path element");
+  for (const [i, key] of path.slice(0, -1).entries()) {
     if (Array.isArray(current)) {
       if (typeof key !== "number") {
         pathInvalid(path, `expected numeric index at position ${String(i)}, got ${typeof key}`);
@@ -97,7 +96,7 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
     }
     pathInvalid(p, "op path must not be empty");
   }
-  const last = defined(p.at(-1), "final path element");
+  const last = defined(p.at(-1));
 
   // ShareDB subtype ops — the `t` field names the subtype, `o` is its payload.
   // We support "rich-text" (Quill Delta compose); unknown subtypes are skipped
@@ -159,7 +158,7 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
     if (p.length < 2) {
       pathInvalid(p, "string op path must contain at least the string key and an index");
     }
-    const stringKey = defined(p.at(-2), "string key");
+    const stringKey = defined(p.at(-2));
     const stringParent = navigateParent(doc, p.slice(0, -1));
     const current = Array.isArray(stringParent)
       ? typeof stringKey === "number"

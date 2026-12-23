@@ -11,7 +11,6 @@ import {
   submitOp,
 } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
 
 export const addHotelInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the hotel to."),
@@ -69,16 +68,15 @@ export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult>
       location: { latitude: center.lat, longitude: center.lng },
       radius: 15000,
     });
-    if (predictions.length === 0) {
+    const [prediction] = predictions;
+    if (prediction === undefined) {
       throw new WanderlogError(
         `No hotel found matching "${args.hotel}" near ${entry.snapshot.title}`,
         "hotel_not_found",
         "Try a more specific name or check the spelling.",
       );
     }
-    const detail: PlaceData = await ctx.rest.getPlaceDetails(
-      defined(predictions[0], "prediction").place_id,
-    );
+    const detail: PlaceData = await ctx.rest.getPlaceDetails(prediction.place_id);
     const imageKeys = await ctx.rest.getPlacePhotos(detail);
 
     const tripTitle = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {

@@ -117,7 +117,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
   }
 
   for (const si of sectionIndices) {
-    const section = defined(sections[si], "section");
+    const section = defined(sections[si]);
     for (const [bi, block] of section.blocks.entries()) {
       const blockBase: (string | number)[] = ["itinerary", "sections", si, "blocks", bi];
 
@@ -217,7 +217,7 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
           ),
         };
       }
-      const target = defined(targets[0], "edit target");
+      const target = defined(targets[0]);
       if (target.kind === "rich-text" && target.crossesBoundary) {
         return {
           response: errorResult(

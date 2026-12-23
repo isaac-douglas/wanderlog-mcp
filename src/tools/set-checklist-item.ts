@@ -71,6 +71,8 @@ export interface ChecklistItemTarget {
   checklistTitle: string;
   itemText: string;
   checked: boolean;
+  /** The stored value as it is, for `od`: real items may hold null or nothing. */
+  storedChecked: boolean | null | undefined;
   hasCheckedField: boolean;
 }
 
@@ -108,7 +110,7 @@ export function findChecklistItemTargets(
   const targets: ChecklistItemTarget[] = [];
 
   for (const sectionIndex of resolveSectionIndices(trip, args)) {
-    const section = defined(trip.itinerary.sections[sectionIndex], "section");
+    const section = defined(trip.itinerary.sections[sectionIndex]);
     section.blocks.forEach((block, blockIndex) => {
       if (!isChecklistBlock(block)) return;
       const title = block.title ?? "";
@@ -123,7 +125,8 @@ export function findChecklistItemTargets(
           location: describeSection(section),
           checklistTitle: title,
           itemText,
-          checked: item.checked,
+          checked: item.checked === true,
+          storedChecked: item.checked,
           hasCheckedField: "checked" in item,
         });
       });
@@ -158,7 +161,7 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
         };
       }
 
-      const target = defined(targets[0], "checklist item");
+      const target = defined(targets[0]);
       if (target.checked === checked && target.hasCheckedField) {
         return { target, tripTitle: trip.title, changed: false };
       }
@@ -175,7 +178,7 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
         ],
         oi: checked,
       };
-      if (target.hasCheckedField) op.od = target.checked;
+      if (target.hasCheckedField) op.od = target.storedChecked;
       await submit([op]);
       return { target, tripTitle: trip.title, changed: true };
     });

@@ -2,7 +2,6 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
 
 export const createTripInputSchema = {
   destination: z
@@ -69,7 +68,8 @@ export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResul
     }
 
     const geos = await ctx.rest.geoAutocomplete(args.destination);
-    if (geos.length === 0) {
+    const [top] = geos;
+    if (top === undefined) {
       throw new WanderlogError(
         `No location found for "${args.destination}"`,
         "geo_not_found",
@@ -77,7 +77,6 @@ export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResul
       );
     }
 
-    const top = defined(geos[0], "geo");
     const result = await ctx.rest.createTrip({
       geoIds: [top.id],
       startDate: args.start_date,

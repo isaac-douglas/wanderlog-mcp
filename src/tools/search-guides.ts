@@ -82,9 +82,11 @@ export async function resolveGeo(
       alternative_geos: [],
     };
   }
-  const destination = defined(args.destination, "destination");
+  const destination = defined(args.destination);
   const candidates = await ctx.rest.geoAutocomplete(destination);
-  if (candidates.length === 0) {
+  const ranked = [...candidates].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+  const [top] = ranked;
+  if (top === undefined) {
     throw new WanderlogError(`No geo found matching "${destination}"`, "destination_not_found", {
       hint: "Try a more specific name (include the country) or pass an explicit geo_id from a prior search.",
       followUps: [
@@ -92,8 +94,6 @@ export async function resolveGeo(
       ],
     });
   }
-  const ranked = [...candidates].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
-  const top = defined(ranked[0], "geo");
   const alternatives = ranked.slice(1, 3).map((c) => ({
     geo_id: c.id,
     name: c.name,

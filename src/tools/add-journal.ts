@@ -68,7 +68,7 @@ interface Args {
 function existingStopOffset(stops: JournalStop[]): string {
   for (const s of stops) {
     const m = typeof s.dateTime === "string" ? /([+-]\d{2}:\d{2})$/.exec(s.dateTime) : null;
-    if (m) return defined(m[1], "offset");
+    if (m) return defined(m[1]);
   }
   return "";
 }
@@ -93,7 +93,8 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
         location: { latitude: center.lat, longitude: center.lng },
         radius: 15000,
       });
-      if (predictions.length === 0) {
+      const [prediction] = predictions;
+      if (prediction === undefined) {
         throw new WanderlogError(
           `No place found matching "${args.place}" near ${entry.snapshot.title}`,
           "place_not_found",
@@ -105,9 +106,7 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
           },
         );
       }
-      searchedPlace = await ctx.rest.getPlaceDetails(
-        defined(predictions[0], "prediction").place_id,
-      );
+      searchedPlace = await ctx.rest.getPlaceDetails(prediction.place_id);
     }
 
     const result = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {

@@ -57,11 +57,11 @@ export function resolveDay(trip: TripPlan, ref: string): DaySection {
 
   const dayNumMatch = /^day\s*(\d+)$/.exec(trimmed);
   if (dayNumMatch) {
-    const n = Number.parseInt(defined(dayNumMatch[1], "day number"), 10);
+    const n = Number.parseInt(defined(dayNumMatch[1]), 10);
     if (n < 1 || n > daySections.length) {
       throw outOfRange(trip, `you asked for day ${String(n)}`);
     }
-    return defined(daySections[n - 1], "day section");
+    return defined(daySections[n - 1]);
   }
 
   const plainNum = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : null;
@@ -69,13 +69,13 @@ export function resolveDay(trip: TripPlan, ref: string): DaySection {
     if (plainNum < 1 || plainNum > daySections.length) {
       throw outOfRange(trip, `you asked for day ${String(plainNum)}`);
     }
-    return defined(daySections[plainNum - 1], "day section");
+    return defined(daySections[plainNum - 1]);
   }
 
   const monthDayMatch = /^([a-z]+)\s+(\d{1,2})$/.exec(trimmed);
   if (monthDayMatch) {
-    const monthName = defined(monthDayMatch[1], "month name");
-    const day = Number.parseInt(defined(monthDayMatch[2], "day of month"), 10);
+    const monthName = defined(monthDayMatch[1]);
+    const day = Number.parseInt(defined(monthDayMatch[2]), 10);
     const month = MONTHS[monthName];
     if (!month) {
       throw new WanderlogValidationError(

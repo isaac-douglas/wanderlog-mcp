@@ -132,7 +132,7 @@ function buildMove(
     destinationIndex = args.position - 1;
   } else {
     const relation = args.before !== undefined ? "before" : "after";
-    const targetRef = args.before ?? defined(args.after, "after");
+    const targetRef = args.before ?? defined(args.after);
     const target = resolveUniqueBlock(trip, targetRef, `${relation} target`);
 
     if (target.sectionIndex !== source.sectionIndex) {

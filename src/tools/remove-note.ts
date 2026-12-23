@@ -67,9 +67,8 @@ export function findNoteMatches(trip: TripPlan, query: string, day?: string): No
   }
 
   for (const sectionIndex of sectionIndices) {
-    const section = defined(sections[sectionIndex], "section");
-    for (let blockIndex = 0; blockIndex < section.blocks.length; blockIndex++) {
-      const block = defined(section.blocks[blockIndex], "block");
+    const section = defined(sections[sectionIndex]);
+    for (const [blockIndex, block] of section.blocks.entries()) {
       if (block.type !== "note") continue;
       const noteBlock = block as NoteBlock;
       const plainText = extractPlainText(noteBlock);
@@ -107,7 +106,7 @@ export async function removeNote(ctx: AppContext, args: Args): Promise<ToolResul
           ),
         };
       }
-      const { sectionIndex, blockIndex, block, plainText } = defined(matches[0], "note match");
+      const { sectionIndex, blockIndex, block, plainText } = defined(matches[0]);
       const blockId = block.id;
       const ops: Json0Op[] = [
         { p: ["itinerary", "sections", sectionIndex, "blocks", blockIndex], ld: block },

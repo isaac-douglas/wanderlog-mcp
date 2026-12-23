@@ -123,9 +123,9 @@ export function parseFlightCode(input: string): { airline?: string; number: stri
   if (/^\d{1,4}[a-z]?$/.test(compact)) return { number: compact.replace(/^0+(?=\d)/, "") };
   const match = /^([a-z0-9]{2})(\d{1,4}[a-z]?)$/.exec(compact);
   if (!match) return null;
-  const airline = defined(match[1], "airline code");
+  const airline = defined(match[1]);
   if (!/[a-z]/.test(airline)) return null;
-  return { airline, number: defined(match[2], "flight number").replace(/^0+(?=\d)/, "") };
+  return { airline, number: defined(match[2]).replace(/^0+(?=\d)/, "") };
 }
 
 function resolveContextDate(trip: TripPlan, context: string): string | null {

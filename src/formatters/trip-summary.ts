@@ -370,7 +370,7 @@ function formatAirport(endpoint: FlightBlock["depart"]): string {
 function formatTime(iso: string): string {
   // ISO times like "2025-11-13T09:00:00Z" or "09:00" — keep it tolerant.
   const match = /(\d{2}:\d{2})/.exec(iso);
-  return match ? defined(match[1], "time") : iso;
+  return match ? defined(match[1]) : iso;
 }
 
 function formatDayLabel(section: Section): string {

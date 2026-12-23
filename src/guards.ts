@@ -1,10 +1,11 @@
 /**
- * Reads a value that the surrounding code guarantees is there, such as a regex
- * group that always participates or an index already checked against a length.
- * Fails loudly instead of carrying `undefined` onwards.
+ * Reads a value that our own code guarantees is there, such as a regex group that
+ * always participates or an index already checked against a length. Never use it
+ * on data from Wanderlog: a field the types promise may still be missing.
+ * There is no message parameter: the stack trace locates the throw.
  */
-export function defined<T>(value: T | null | undefined, what: string): T {
-  if (value === null || value === undefined) throw new Error(`Missing ${what}`);
+export function defined<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("Missing a value the code relies on");
   return value;
 }
 
