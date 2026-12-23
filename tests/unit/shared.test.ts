@@ -386,6 +386,17 @@ describe("sectionInsertOp", () => {
     });
   });
 
+  it("appends to a matching section that comes first", () => {
+    const trip = tripOf(bare({ type: "transit" }), bare({}));
+    expect(sectionInsertOp(trip, "transit", block).p).toEqual([
+      "itinerary",
+      "sections",
+      0,
+      "blocks",
+      0,
+    ]);
+  });
+
   const made = (type: string, heading: string, icon: string, color: string) => ({
     id: ID,
     type,
@@ -659,6 +670,9 @@ describe("date and time validation", () => {
     ["x2026-05-03", false],
     ["2026-05-031", false],
     ["2026/05/03", false],
+    // Date.UTC reads years below 100 as 19xx
+    ["0099-01-01", false],
+    ["2026-05-03/2026-05-04", false],
   ])("isValidDate(%j) is %s", (date, expected) => {
     expect(isValidDate(date)).toBe(expected);
   });
@@ -692,6 +706,10 @@ describe("rich text helpers", () => {
 
   it.each([undefined, ""])("writes a blank delta for %j", (value) => {
     expect(buildNoteDelta(value)).toStrictEqual({ ops: [{ insert: "\n" }] });
+  });
+
+  it("treats a delta with no ops as empty", () => {
+    expect(buildNoteReplaceDelta({}, "new")).toStrictEqual([{ insert: "new\n" }]);
   });
 
   it("replaces a note ending in an embed, keeping nothing", () => {

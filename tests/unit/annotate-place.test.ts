@@ -360,6 +360,15 @@ describe("annotatePlace through the server", () => {
     expect(sentOps(w)).toHaveLength(1);
   });
 
+  it.each(["start_time", "end_time"])("asks for %s as HH:mm", async (field) => {
+    const w = await toolWorld();
+    for (const value of ["9:00", "x09:00", "09:000"]) {
+      const result = await call(w, { [field]: value });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("must be HH:mm");
+    }
+  });
+
   it("refuses an empty trip_key or place", async () => {
     const w = await startWorld();
     for (const args of [{ trip_key: "" }, { place: "" }]) {
