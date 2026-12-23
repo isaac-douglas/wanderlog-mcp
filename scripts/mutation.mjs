@@ -137,7 +137,7 @@ async function ratchet(files, update) {
 // Seconds per mutant relative to the usual file, measured from CI logs or a local
 // run, where far from usual. Mostly tests that wait out a timer when the mutant breaks them
 /** @type {Record<string, number>} */
-const SLOW = { "src/server.ts": 2.5, "src/tools/shared.ts": 2, "src/transport/sharedb.ts": 1.7 };
+const SLOW = { "src/server.ts": 2.5, "src/tools/shared.ts": 2, "src/transport/sharedb.ts": 6 };
 
 /**
  * Each file's expected run time: its mutants, weighted by how slow each is to test.
