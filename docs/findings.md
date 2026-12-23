@@ -116,8 +116,9 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 ## Trip membership and leaving, 2026-12-23
 
 - Observed live: `ownTripPlans` in `GET /api/tripPlans/home` includes trips the account only edits, so being listed there does not mean owning the trip. Compare the entry's `user.id`, or the trip's `userId`, with the signed-in user.
-- From the site's code, not yet observed live: "Leave trip" sends the same `DELETE /api/tripPlans/{key}` as deleting a trip, and the server decides which by ownership.
+- From the site's code, not yet observed live: "Leave trip" sends the same `DELETE /api/tripPlans/{key}` as deleting a trip, and the server presumably decides which by ownership.
 - Observed live: a trip can be read with its key alone, without signing in, and each such read raises `viewCount`.
+- BUG: `wanderlog_delete_trip` (src/tools/delete-trip.ts) never checks who owns the trip. On a trip the user only edits it would presumably leave the trip, yet report it as deleted. Fix with the `success: false` work.
 
 ## Found while applying the strictest lint set (behaviour left as it was)
 
