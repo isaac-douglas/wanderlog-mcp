@@ -6,7 +6,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
-3. Fixes, in this order: `{ops}` rich text ignored; duplicate and conflicting ops; write verification; the rest.
+3. Fixes: duplicate and conflicting ops, `{ops}` rich text and write verification are done; the rest is next, after the live fetch test (see "Write verification").
 4. Remaining gaps (#2-#5, #8, #9, #11-#15).
 5. MCP: exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
 
@@ -32,7 +32,7 @@ Still open:
 
 Serious:
 
-1. The live service itself can lose acked writes, or store a rejected one, on simultaneous commits. Verify after conflicts. (A note seen twice and every later write then failing was our own cache; fixed.)
+1. The live service itself can lose acked writes, or store a rejected one, on simultaneous commits. Every write is now checked (see "Write verification"), within the limits listed there. (A note seen twice and every later write then failing was our own cache; fixed.)
 
 Minor: renaming "Places to visit" fails as a "system section" (update-section.ts:67); "Notes" counts as a custom list when reordering.
 Not tested: website UI edits, rate limiting, socket drop mid-write.
@@ -49,26 +49,30 @@ Our own op is applied to the cache as sent only if the ack's `v` is the version 
 
 Not confirmed live: that Wanderlog's ack `v` for a transformed op is the version it was applied at (the protocol test checks one case), and that missed ops always precede the ack (if not, we see a gap and refetch).
 
-## Decided 2026-12-22: guard against Wanderlog's own flakiness (build in the fix phase)
+## Write verification (`src/tools/write-check.ts`, built 2026-12-23)
 
-- After each write, check it against a fresh read from Wanderlog, not our cache.
-- After a conflict or rejection, drop the cache and refetch BEFORE deciding to retry: a rejected op may have been applied.
-- Retry only if the edit is confirmed missing; match inserts by block id so a retry can't duplicate. Bounded attempts.
-- If it can't be confirmed, say so plainly in the tool result; never report success.
-- Never auto-revert or "repair" content we didn't write (could be another editor's change).
-- Measure added latency before deciding whether to check every write or only after signs of concurrency.
-- Test with the fake server's opt-in lost-ack / applied-but-rejected / stored-twice controls, then live.
+Decided 2026-12-22: check after each write; retry only what is confirmed missing, with the same block ids, a bounded number of times; say plainly when nothing can be confirmed; never "repair" content we did not write.
 
-Where this stands (2026-12-23): not built. In place beneath it: versions are tracked, a race around a write fetches a new snapshot, and a rejection drops the cache. Still open:
+What proves what:
 
-- A lost ack or timeout is reported as a plain failure ("WebSocket closed", "Submit op timeout") although the op may have landed, so a second attempt can duplicate it.
-- After a race, the tools that check their write (move, sort, reorder, remove) now check the server's document, so another editor's change to the same list can make them report failure for a write that landed.
-- Retrying needs the tool's ids to be chosen once: callbacks call `generateBlockId` on each run.
-- Measured against the fake on one machine (200 runs, median / p95): write 0.2 / 0.4 ms, fresh ShareDB snapshot on a new socket 1.0 / 4.4 ms, REST read 0.6 / 2.0 ms. Localhost shows no network cost: live, a new socket is several round trips, and cold loads (REST plus subscribe) took 1.0-1.9 s.
+- **The op log** (`{a:"f", c, d, v}` on the open socket), after every acked write: it says who wrote each version. Exactly one entry, ours, means nobody else wrote and we are done. It does not show that the stored snapshot has the change.
+- **The snapshot** (a new subscription), after any sign of trouble: an ack at another version than written for, more than our entry in the log, a rejection, a timeout or a closed socket. `src/ot/verify.ts` judges only what our ops meant to change, matching items by id, so other editors' changes are not failures.
+- A missing write is sent once more, with the same `src` and `seq` (ShareDB's client does this; its server then drops a duplicate), and only if what it relies on is unchanged (`reanchorOps`).
+
+In sharedb 9.0.0 (`lib/agent.js`, read, not observed live) a fetch with `v` is answered by one `op` frame for each op since `v` (ours included) and then `{a:"f", c, d}`; without `v` by `{a:"f", c, d, data:{v, data}}`; a failure by the request echoed with `error`.
+
+**Whether Wanderlog answers it is unknown.** `tests/integration/protocol.test.ts` records it, with timings, when the Live tests workflow runs. Until it does answer, writes are checked against the snapshot only after signs of trouble: the client waits 3 s for an answer on each of the first three writes and then stops asking, and an unanswered fetch never fails a write. Also unknown live: whether the server drops a resent `(src, seq)`, and whether every log entry carries them.
+
+Not caught:
+
+- A write lost from, or doubled in, the stored snapshot while the log looks right and nobody else is writing (an `it.fails` test). Fetching without `v` after every write would catch it and costs the whole trip each time: decide once the live test shows the price.
+- An acked write lost between another editor's ops, when no log is available, is reported as unconfirmed, never retried.
+
+Cost, measured against the fake on one machine: one more round trip for each write. Each write now sends two frames, so live rate limiting (never measured) may come sooner.
 
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
 
-4. tools/add-place.ts:199-241 failure between ops leaves a half-written place
+4. tools/add-place.ts:199-241 a refusal between ops leaves a half-written place (a cut connection is now recovered; the error says only part was saved)
 5. tools/add-place.ts:206 extra newline in note
 6. tools/annotate-place.ts:177 note ending in a list saved but reported failed
 7. tools/edit-note.ts:82 edit after an embed corrupts text
