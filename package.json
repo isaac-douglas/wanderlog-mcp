@@ -41,7 +41,7 @@
     "test:integration:offline": "npm run build && npm run test:integration:fake",
     "test:integration:fake": "vitest run --config vitest.integration.config.ts --mode fake",
     "test:all": "npm run test && npm run test:integration",
-    "typecheck": "tsc -p tsconfig.check.json",
+    "typecheck": "tsc -p tsconfig.check.json && tsc -p tsconfig.scripts.json",
     "start:http": "node --env-file=.env dist/http.js",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",

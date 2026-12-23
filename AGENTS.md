@@ -22,7 +22,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 
 1. Never assume block shape. Real trips contain `place`, `note`, `flight`, `train`, and unknown types. Always discriminate on `block.type` with a fallback.
 2. Never expose raw IDs (`place_id`, section indices, ShareDB paths) to the LLM by default. Use natural references.
-   - Note: they reach the LLM today: `block #<id>` (`annotate-place.ts:91,110`, `add-expense.ts:88`), ShareDB paths in `pathInvalid` errors (`ot/apply.ts`), and the `place_id` in "Place '…' not found" (`rest.ts` `getPlaceDetails`).
+   - Note: they reach the LLM today: `block #<id>` (`annotate-place.ts:89,103`, `add-expense.ts:88`), ShareDB paths in `pathInvalid` errors (`ot/apply.ts`), and the `place_id` in "Place '…' not found" (`rest.ts` `getPlaceDetails`).
 3. Every REST response is `{success, payload}`. Always unwrap.
    - Note: there is no `payload` key in `src/transport/rest.ts`. Data sits beside `success` under endpoint-specific keys (`user`, `tripPlan`, `data`, ...). Unwrap in `RestClient` and return the inner value. `RestClient` never checks `success`.
 4. Startup must surface auth errors clearly. The server stays alive (for hosting platform health checks) but every tool returns an auth-required error until valid credentials are provided.
@@ -105,9 +105,9 @@ A new worktree needs only `npm ci`. Don't copy `reports/` into it: any edit to `
 
 ## Lint and types
 
-ESLint runs typescript-eslint's `strictTypeChecked` and `stylisticTypeChecked` sets, and `tsconfig.json` adds the strictest checks, both with default options. Fix findings; don't turn rules or options down.
+ESLint runs typescript-eslint's `strictTypeChecked` and `stylisticTypeChecked` sets, and `tsconfig.json` adds the strictest checks. Both cover the JavaScript files too (`scripts/`, `probe.mjs`, `eslint.config.js`; typed with JSDoc through `tsconfig.scripts.json`). Rules keep their default options. Fix findings; don't turn rules or options down.
 
-- No `!`. Restructure so the type follows, or use `defined(value, what)` (`src/guards.ts`) where the code already guarantees the value. `nonEmpty` covers fallbacks that must also replace an empty string.
+- No `!`. Restructure so the type follows, or use `defined(value)` (`src/guards.ts`) where our own code guarantees the value, never for data from Wanderlog. `nonEmpty` covers fallbacks that must also replace an empty string.
 - An "unnecessary condition" on data from Wanderlog usually means the type claims too much. Loosen the type (where needed, on a parameter); don't delete the guard (invariant 1).
 - In tests, use `must(value)` (`tests/support/must.ts`), not `defined`: a mutant in `src` must not be able to change what a test checks.
 - A disable is for a rule that is wrong on that one line, with the reason after `--`. Unused disables are errors.

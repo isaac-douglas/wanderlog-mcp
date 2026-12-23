@@ -32,7 +32,7 @@ class FakeShareDBClient extends EventEmitter {
     });
   }
 
-  submit(_ops: Json0Op[]): Promise<void> {
+  submit(): Promise<void> {
     if (!this.isSubscribed) return Promise.reject(new Error("not subscribed"));
     this.submitCalled++;
     this.version++;

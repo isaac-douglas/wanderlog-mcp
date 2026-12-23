@@ -1,6 +1,17 @@
 import WebSocket from "ws";
 
-const cookie = process.env.WANDERLOG_COOKIE;
+/**
+ * The parts of a frame this reads. Everything is optional: it is unchecked input.
+ * @typedef {{ type?: string, mode?: string, heading?: string, date?: string | null, blocks?: unknown[] }} Section
+ * @typedef {{
+ *   title?: string, key?: string, userId?: number, startDate?: string, endDate?: string,
+ *   days?: number, privacy?: string, placeCount?: number,
+ *   itinerary?: { sections?: Section[] }, contributors?: { username?: string }[],
+ * }} Trip
+ * @typedef {{ a?: string, id?: string, type?: string, data?: { v?: number, data: Trip } }} Frame
+ */
+
+const cookie = process.env["WANDERLOG_COOKIE"];
 // Read-only: npm run probe -- TRIP_KEY
 const tripKey = process.argv[2];
 
@@ -22,11 +33,14 @@ const ws = new WebSocket(url, {
   },
 });
 
-const send = (obj) => {
+const send = (/** @type {object} */ obj) => {
   const s = JSON.stringify(obj);
   console.log(`[send] ${s}`);
   ws.send(s);
 };
+
+/** @returns {unknown} */
+const parseJson = (/** @type {string} */ text) => JSON.parse(text);
 
 ws.on("open", () => {
   console.log("[probe] open");
@@ -34,40 +48,44 @@ ws.on("open", () => {
 
 let gotHandshake = false;
 
-ws.on("message", (raw) => {
+// A Buffer: binaryType is left at its default
+ws.on("message", (/** @type {Buffer} */ raw) => {
   const text = raw.toString();
+  /** @type {Frame} */
   let msg;
   try {
-    msg = JSON.parse(text);
+    msg = /** @type {Frame} */ (parseJson(text));
   } catch {
     console.log(`[recv raw] ${text}`);
     return;
   }
 
   if (msg.a === "init") {
-    console.log(`[recv init] session=${msg.id} type=${msg.type}`);
+    console.log(`[recv init] session=${String(msg.id)} type=${String(msg.type)}`);
     // The server drops an `hs` sent before its `init`.
     send({ a: "hs", id: null, protocol: 1, protocolMinor: 2 });
   } else if (msg.a === "hs" && !gotHandshake) {
     gotHandshake = true;
-    console.log(`[recv hs]  session=${msg.id}`);
+    console.log(`[recv hs]  session=${String(msg.id)}`);
     send({ a: "s", c: "TripPlans", d: tripKey });
   } else if (msg.a === "s" && msg.data) {
     const doc = msg.data.data;
-    console.log(`[recv snapshot] v=${msg.data.v}`);
-    console.log(`  title:      ${doc.title}`);
-    console.log(`  key:        ${doc.key}`);
-    console.log(`  userId:     ${doc.userId}`);
-    console.log(`  dates:      ${doc.startDate} → ${doc.endDate} (${doc.days} days)`);
-    console.log(`  privacy:    ${doc.privacy}`);
-    console.log(`  placeCount: ${doc.placeCount}`);
-    console.log(`  sections:   ${doc.itinerary?.sections?.length ?? "?"}`);
+    console.log(`[recv snapshot] v=${String(msg.data.v)}`);
+    console.log(`  title:      ${String(doc.title)}`);
+    console.log(`  key:        ${String(doc.key)}`);
+    console.log(`  userId:     ${String(doc.userId)}`);
+    console.log(
+      `  dates:      ${String(doc.startDate)} → ${String(doc.endDate)} (${String(doc.days)} days)`,
+    );
+    console.log(`  privacy:    ${String(doc.privacy)}`);
+    console.log(`  placeCount: ${String(doc.placeCount)}`);
+    console.log(`  sections:   ${String(doc.itinerary?.sections?.length ?? "?")}`);
     doc.itinerary?.sections?.forEach((s, i) => {
       console.log(
-        `    [${i}] type=${s.type} mode=${s.mode} heading="${s.heading}" date=${s.date ?? "-"} blocks=${s.blocks?.length ?? 0}`,
+        `    [${String(i)}] type=${String(s.type)} mode=${String(s.mode)} heading="${String(s.heading)}" date=${s.date ?? "-"} blocks=${String(s.blocks?.length ?? 0)}`,
       );
     });
-    console.log(`  contributors: ${doc.contributors?.map((c) => c.username).join(", ")}`);
+    console.log(`  contributors: ${String(doc.contributors?.map((c) => c.username).join(", "))}`);
     console.log("[probe] snapshot complete — closing");
     ws.close();
   } else {
@@ -76,7 +94,7 @@ ws.on("message", (raw) => {
 });
 
 ws.on("close", (code, reason) => {
-  console.log(`[probe] closed code=${code} reason="${reason}"`);
+  console.log(`[probe] closed code=${String(code)} reason="${String(reason)}"`);
   process.exit(0);
 });
 

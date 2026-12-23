@@ -10,11 +10,21 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import ts from "typescript";
 
+/**
+ * @typedef {Record<string, number>} Baseline
+ * @typedef {{ status: string, mutatorName: string, replacement?: string, location: { start: { line: number } } }} ReportedMutant
+ * @typedef {{ files: Record<string, { mutants: ReportedMutant[] } | undefined> }} Report
+ */
+
+/** @returns {unknown} */
+const parseJson = (/** @type {string} */ text) => JSON.parse(text);
+
 const BASELINE = "mutation-baseline.json";
 const REPORT = "reports/mutation/mutation.json";
 
-const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" });
-const list = (...paths) =>
+const git = (/** @type {string[]} */ ...args) =>
+  execFileSync("git", args, { encoding: "utf8", stdio: "pipe" });
+const list = (/** @type {string[]} */ ...paths) =>
   git("ls-files", "-co", "--exclude-standard", "--", ...paths)
     .split("\n")
     .filter((file) => file && existsSync(file));
@@ -23,7 +33,7 @@ const list = (...paths) =>
 // reuses results after an edit to a module that file imports, or to a test
 // helper. Any edit that can sway a result must discard them all
 function inputsKey() {
-  const hash = createHash("sha256").update(process.versions.node.split(".")[0]);
+  const hash = createHash("sha256").update(process.versions.node.replace(/\..*/, ""));
   const configs = ["package*.json", "stryker.config.json", "vitest*.config.ts", "tsconfig*.json"];
   for (const file of list("src", "tests", ":!tests/integration", ...configs)) {
     hash.update(`\0${file}\0`).update(readFileSync(file));
@@ -32,35 +42,60 @@ function inputsKey() {
 }
 const key = inputsKey();
 
+/** @param {Baseline} baseline */
 function warnOfRaises(baseline) {
+  /** @type {Baseline} */
   let before;
   try {
-    before = JSON.parse(git("show", `${process.env.BASELINE_REF || "HEAD^"}:${BASELINE}`));
+    // An empty BASELINE_REF means unset
+    const ref = process.env["BASELINE_REF"];
+    const from = ref === undefined || ref === "" ? "HEAD^" : ref;
+    before = /** @type {Baseline} */ (parseJson(git("show", `${from}:${BASELINE}`)));
   } catch {
     return; // no earlier baseline to compare with
   }
   for (const [file, allowed] of Object.entries(baseline)) {
     if (allowed > (before[file] ?? 0)) {
       console.log(
-        `::warning file=${BASELINE}::RAISED ${file}: ${before[file] ?? "new"} -> ${allowed}`,
+        `::warning file=${BASELINE}::RAISED ${file}: ${String(before[file] ?? "new")} -> ${String(allowed)}`,
       );
     }
   }
 }
 
+/** @param {string[]} files */
 async function mutantsIn(files) {
-  const logger = { isDebugEnabled: () => false, debug: () => undefined, info: () => undefined };
+  const off = () => false;
+  const drop = () => undefined;
+  const logger = {
+    isTraceEnabled: off,
+    isDebugEnabled: off,
+    isInfoEnabled: off,
+    isWarnEnabled: off,
+    isErrorEnabled: off,
+    isFatalEnabled: off,
+    trace: drop,
+    debug: drop,
+    info: drop,
+    warn: drop,
+    error: drop,
+    fatal: drop,
+  };
   const { mutants } = await new Instrumenter(logger).instrument(
     files.map((name) => ({ name, mutate: true, content: readFileSync(name, "utf8") })),
-    { plugins: null, excludedMutations: [], ignorers: [] },
+    { plugins: null, excludedMutations: [], ignorers: [], legacyDecorators: false },
   );
   return mutants;
 }
 
-/** Returns whether every file is fully reported and within its allowance. */
+/**
+ * Returns whether every file is fully reported and within its allowance.
+ * @param {string[]} files
+ * @param {boolean} update
+ */
 async function ratchet(files, update) {
-  const baseline = JSON.parse(readFileSync(BASELINE, "utf8"));
-  const report = JSON.parse(readFileSync(REPORT, "utf8"));
+  const baseline = /** @type {Baseline} */ (parseJson(readFileSync(BASELINE, "utf8")));
+  const report = /** @type {Report} */ (parseJson(readFileSync(REPORT, "utf8")));
   warnOfRaises(baseline);
   const expected = await mutantsIn(files);
   let ok = true;
@@ -69,19 +104,23 @@ async function ratchet(files, update) {
     const mutants = report.files[file]?.mutants ?? [];
     const count = expected.filter((m) => m.fileName === file).length;
     if (mutants.length !== count) {
-      console.error(`${file}: the report has ${mutants.length} of its ${count} mutants`);
+      console.error(
+        `${file}: the report has ${String(mutants.length)} of its ${String(count)} mutants`,
+      );
       ok = false;
       continue;
     }
     const undetected = mutants.filter((m) => ["Survived", "NoCoverage"].includes(m.status));
     const allowed = baseline[file] ?? Math.floor(mutants.length / 10);
     console.log(
-      `${file}: ${undetected.length} of ${mutants.length} undetected, ${allowed} allowed`,
+      `${file}: ${String(undetected.length)} of ${String(mutants.length)} undetected, ${String(allowed)} allowed`,
     );
     if (undetected.length > allowed) {
       ok = false;
       for (const m of undetected) {
-        console.error(`  ${file}:${m.location.start.line} ${m.mutatorName} -> ${m.replacement}`);
+        console.error(
+          `  ${file}:${String(m.location.start.line)} ${m.mutatorName} -> ${String(m.replacement)}`,
+        );
       }
     } else if (update && mutants.length > 0) {
       baseline[file] = undetected.length;
@@ -97,17 +136,22 @@ async function ratchet(files, update) {
 
 // Seconds per mutant relative to the usual file, measured from CI logs, where
 // far from usual. Mostly tests that wait out a timer when the mutant breaks them
+/** @type {Record<string, number>} */
 const SLOW = { "src/server.ts": 2.5, "src/tools/shared.ts": 2, "src/transport/sharedb.ts": 6 };
 
-/** Each file's expected run time: its mutants, weighted by how slow each is to test. */
+/**
+ * Each file's expected run time: its mutants, weighted by how slow each is to test.
+ * @param {string[]} files
+ */
 async function weigh(files) {
   const mutants = await mutantsIn(files);
   return new Map(
     files.map((file) => {
       const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
+      /** @type {[number, number][]} */
       const bodies = [];
-      const visit = (node) => {
-        if (ts.isFunctionLike(node) && node.body) {
+      const visit = (/** @type {ts.Node} */ node) => {
+        if (ts.isFunctionLike(node) && "body" in node && node.body) {
           bodies.push([node.body.getStart(source), node.body.end]);
         } else ts.forEachChild(node, visit);
       };
@@ -127,28 +171,40 @@ async function weigh(files) {
 // Each file goes to the first shard, in an order hashed from its name, that has
 // room. Unlike filling the emptiest shard, this lets an edit move very few files,
 // so each shard's cached results stay useful
+/**
+ * @param {Map<string, number>} weights
+ * @param {number} count
+ */
 function split(weights, count) {
   const room = ([...weights.values()].reduce((a, b) => a + b, 0) / count) * 1.05;
-  const rank = (text) => createHash("sha256").update(text).digest("hex");
+  const rank = (/** @type {string} */ text) => createHash("sha256").update(text).digest("hex");
+  /** @type {{ files: string[], weight: number }[]} */
   const shards = Array.from({ length: count }, () => ({ files: [], weight: 0 }));
   // Big files first, while there is still room for them
-  const big = (file) => Number(weights.get(file) > room / 4);
-  for (const file of [...weights.keys()].sort().sort((a, b) => big(b) - big(a))) {
-    const weight = weights.get(file);
+  const big = (/** @type {number} */ weight) => Number(weight > room / 4);
+  const inOrder = [...weights]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .sort(([, a], [, b]) => big(b) - big(a));
+  for (const [file, weight] of inOrder) {
     const preferred = shards
-      .map((shard, i) => ({ shard, order: rank(`${file}#${i}`) }))
+      .map((shard, i) => ({ shard, order: rank(`${file}#${String(i)}`) }))
       .sort((a, b) => a.order.localeCompare(b.order))
       .find(({ shard }) => shard.weight + weight <= room)?.shard;
-    const shard = preferred ?? shards.toSorted((a, b) => a.weight - b.weight)[0];
+    // Otherwise the emptiest, the first of them on a tie
+    const shard = preferred ?? shards.reduce((a, b) => (b.weight < a.weight ? b : a));
     shard.files.push(file);
     shard.weight += weight;
   }
   return shards.map((shard) => shard.files);
 }
 
+/**
+ * @param {string[]} sources
+ * @param {string | undefined} spec
+ */
 async function shardFiles(sources, spec) {
-  const [index, count] = String(spec).split("/").map(Number);
-  if (!(index >= 1 && index <= count)) throw new Error(`no such shard: ${spec}`);
+  const [index = NaN, count = NaN] = String(spec).split("/").map(Number);
+  if (!(index >= 1 && index <= count)) throw new Error(`no such shard: ${String(spec)}`);
   const shards = split(await weigh(sources), count);
   const assigned = shards.flat();
   const missing = sources.filter((file) => !assigned.includes(file));
@@ -162,7 +218,7 @@ const args = process.argv.slice(2).filter((arg) => arg !== "--update-baseline");
 if (args[0] === "--hash") {
   console.log(key);
 } else {
-  const sources = readdirSync("src", { recursive: true })
+  const sources = readdirSync("src", { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith(".ts"))
     .map((file) => `src/${file}`);
   const files =

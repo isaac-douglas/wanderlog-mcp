@@ -163,7 +163,7 @@ export const mixedBlocksTrip: TripPlan = {
           {
             id: 20001,
             type: "malformed-unknown-type",
-          } as unknown as TripPlan["itinerary"]["sections"][0]["blocks"][0],
+          },
         ],
       },
     ],
