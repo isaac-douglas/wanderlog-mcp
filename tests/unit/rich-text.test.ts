@@ -376,6 +376,7 @@ describe("composeDelta – degenerate ops", () => {
       { insert: { image: "x" } },
     ]);
     expect(composeDelta([], [{ insert: "" }])).toStrictEqual([]);
+    expect(composeDelta([{ insert: "" }], [])).toStrictEqual([]);
     expect(composeDelta([{ insert: "a" }], [{}])).toStrictEqual([{ insert: "a" }]);
   });
 });
@@ -484,6 +485,9 @@ describe("stars, tildes and links inside formatting", () => {
     ["**a***", [t("a", "bold"), t("*")]],
     [`_[Alfama](${wiki})_`, [{ insert: "Alfama", attributes: { italic: true, link: wiki } }]],
     ["*a\\\\*", [t("a\\", "italic")]],
+    ["**a \\* b***", [t("a * b", "bold"), t("*")]],
+    ["**a *b c***", [t("a ", "bold"), t("b c", "bold", "italic")]],
+    ["***a* b**", [t("a", "bold", "italic"), t(" b", "bold")]],
   ])("reads %j", (markdown, ops) => {
     expect(markdownToDelta(markdown)).toEqual(ops);
   });
@@ -493,6 +497,12 @@ describe("stars, tildes and links inside formatting", () => {
     const markdown = deltaToMarkdown({ ops });
     expect(markdown).toBe(`*${wiki}*`);
     expect(markdownToDelta(markdown)).toEqual(ops);
+  });
+
+  it("does the same for a plain http URL", () => {
+    const url = "http://a.io/x_(y)";
+    const ops = [{ insert: url, attributes: { italic: true, link: url } }];
+    expect(deltaToMarkdown({ ops })).toBe(`*${url}*`);
   });
 
   // Seeded, so that a failure repeats. Formatted text is trimmed: markers cannot wrap whitespace

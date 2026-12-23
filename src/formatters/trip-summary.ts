@@ -19,9 +19,9 @@ import { defined, nonEmpty } from "../guards.js";
 export type ResponseFormat = "concise" | "detailed";
 
 /** What a concise view has left out, so that it can say so. */
-interface Omitted {
-  notes: number;
-  items: number;
+class Omitted {
+  notes = 0;
+  items = 0;
 }
 
 export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat): string {
@@ -55,7 +55,7 @@ export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat)
 }
 
 export function formatTrip(trip: TripPlan, format: ResponseFormat, dayFilter?: Section): string {
-  const omitted: Omitted = { notes: 0, items: 0 };
+  const omitted = new Omitted();
   if (dayFilter) return formatDay(trip, dayFilter, format, omitted) + omittedNotice(omitted);
 
   const parts: string[] = [formatTripHeader(trip, format)];
@@ -196,7 +196,7 @@ function formatDay(
 export function formatBlockLine(
   block: Block,
   format: ResponseFormat,
-  omitted: Omitted = { notes: 0, items: 0 },
+  omitted = new Omitted(),
 ): string | null {
   try {
     switch (block.type) {

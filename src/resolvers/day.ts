@@ -29,6 +29,9 @@ const MONTHS: Record<string, number> = {
   december: 12,
 };
 
+/** Starts the message for a reference that names a day the trip doesn't have. */
+export const OUT_OF_RANGE = "Day reference out of range";
+
 /**
  * Given a trip and a natural-language day reference, returns the section
  * matching that day. Accepts "day 2", "May 4", "2026-05-04".
@@ -130,7 +133,7 @@ function pad(n: number): string {
 }
 
 function outOfRange(trip: TripPlan, detail: string): WanderlogValidationError {
-  return new WanderlogValidationError(`Day reference out of range: ${detail}`, {
+  return new WanderlogValidationError(`${OUT_OF_RANGE}: ${detail}`, {
     hint: `Trip "${trip.title}" runs ${trip.startDate} to ${trip.endDate} (${String(trip.days)} ${trip.days === 1 ? "day" : "days"}).`,
     followUps: [
       `Call wanderlog_get_trip with trip_key "${trip.key}" (no day filter) to see the available dates, then retry with a valid day.`,

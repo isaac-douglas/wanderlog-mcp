@@ -398,6 +398,33 @@ describe("resolvePlaceRef – matching", () => {
     expect(ids("1st second cup inn", stay)).toEqual([2]);
   });
 
+  it("prefers a whole name over a partial one when counting or narrowing by day", () => {
+    const cups = tripOf({
+      ...section("normal", [place(1, "Cup A"), place(2, "Cup"), place(3, "Second Cup")]),
+      mode: "dayPlan" as const,
+      date: "2026-05-03",
+    });
+    expect(ids("1st cup", cups)).toEqual([2]);
+    expect(ids("second cup on day 1", cups)).toEqual([3]);
+    expect(ids("second  cup   on \t day 1", cups)).toEqual([3]);
+    expect(ids("cup on day 1", cups)).toEqual([2]);
+  });
+
+  it("skips a note to find the flight or the rental car", () => {
+    const bookings = tripOf(
+      section("flights", [
+        { id: 9, type: "note" },
+        { id: 1, type: "flight" },
+      ]),
+      section("rentalCars", [
+        { id: 8, type: "note" },
+        { id: 2, type: "rentalCar" },
+      ]),
+    );
+    expect(ids("the flight", bookings)).toEqual([1]);
+    expect(ids("the car", bookings)).toEqual([2]);
+  });
+
   it("finds nothing for a day outside the trip, and reads other words after 'on' as a name", () => {
     expect(ids("cafe on june 1")).toEqual([]);
     expect(ids("cafe on 2027-01-01")).toEqual([]);

@@ -147,12 +147,12 @@ function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
   if (src.startsWith("**", i) && !attrs["bold"]) {
     let close = findClosing(src, i + 2, (j) => src.startsWith("**", j));
     // `***a** b*`: the italic opens first and holds the bold.
-    if (close !== -1 && src[i + 2] === "*" && starRun(src, close) === 2 && !attrs["italic"]) {
+    if (src[i + 2] === "*" && starRun(src, close) === 2) {
       const outer = findClosing(src, i + 1, (j) => closesStarItalic(src, j));
-      if (outer > close + 2) return { format: "italic", start: i + 1, end: outer, next: outer + 1 };
+      if (outer > close) return { format: "italic", start: i + 1, end: outer, next: outer + 1 };
     }
     // `***x***` and `**a*b***`: the italic inside closes on the first of three stars.
-    if (close !== -1 && src[close + 2] === "*" && opensItalicInside(src, i + 2, close)) close++;
+    if (src[close + 2] === "*" && opensItalicInside(src.slice(i + 2, close))) close++;
     return span("bold", 2, close, 2);
   }
   if (src[i] === "*" && !attrs["italic"] && next !== undefined && !/[\s*]/.test(next)) {
@@ -198,24 +198,15 @@ function closesStarItalic(src: string, j: number): boolean {
 }
 
 function isEscaped(src: string, at: number): boolean {
-  let from = at;
-  while (src[from - 1] === "\\") from--;
-  return (at - from) % 2 === 1;
+  const before = src.slice(0, at);
+  return (before.length - before.replace(/\\+$/, "").length) % 2 === 1;
 }
 
-/** Whether a single star between `from` and `to` is waiting for its partner. */
-function opensItalicInside(src: string, from: number, to: number): boolean {
-  let open = false;
-  for (let j = from; j < to; j++) {
-    if (src[j] === "\\") j++;
-    else if (src[j] === "*") {
-      const before = j > from ? src.charAt(j - 1) : " ";
-      const after = src.charAt(j + 1);
-      // A star with a space on both sides is just a star
-      if (!(/\s/.test(before) && /\s/.test(after))) open = !open;
-    }
-  }
-  return open;
+/** Whether a single star in a bold run's text is waiting for its partner. */
+function opensItalicInside(inner: string): boolean {
+  // Escaped stars are text, and so is a star with a space on both sides
+  const markers = inner.replace(/\\./g, "").replace(/(?<=\s)\*(?=\s)/g, "");
+  return markers.split("*").length % 2 === 0;
 }
 
 function starRun(src: string, from: number): number {
@@ -231,7 +222,7 @@ function findClosing(src: string, from: number, closesAt: (j: number) => boolean
       continue;
     }
     // A link's address is not prose: markers in it close nothing
-    const link = src[j] === "[" ? MARKDOWN_LINK.exec(src.slice(j)) : null;
+    const link = MARKDOWN_LINK.exec(src.slice(j));
     if (link) {
       j += link[0].length - 1;
       continue;
@@ -469,7 +460,7 @@ export function composeDelta(document: DeltaOp[], change: DeltaOp[]): DeltaOp[] 
   const result: DeltaOp[] = [];
   // A document is all inserts; a retain or delete left in a stored one holds no text
   const iterator = new InsertIterator(
-    document.filter((op) => op.insert !== undefined && opLength(op) > 0),
+    document.filter((op) => op.insert !== undefined && op.insert !== ""),
   );
 
   for (const op of change) {

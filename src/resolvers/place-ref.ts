@@ -1,6 +1,6 @@
 import type { Block, PlaceData, Section, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
-import { type DaySection, daysNamed } from "./day.js";
+import { type DaySection, daysNamed, OUT_OF_RANGE } from "./day.js";
 import { defined } from "../guards.js";
 
 export interface PlaceRefMatch {
@@ -16,10 +16,6 @@ export type PlaceRefResult =
   | { kind: "none" };
 
 const MAX_AMBIGUOUS_CANDIDATES = 10;
-
-// "day 9", "9", "June 1", "2026-06-01"
-const DAY_LIKE =
-  /^(?:(?:day\s*)?\d+|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d+|\d{4}-\d{2}-\d{2})$/i;
 
 const HOTEL_KEYWORDS = new Set(["the hotel", "hotel", "my hotel"]);
 const FLIGHT_KEYWORDS = new Set(["the flight", "flight", "my flight"]);
@@ -46,8 +42,6 @@ const WORD_ORDINALS: Record<string, number> = {
   ninth: 9,
   tenth: 10,
 };
-
-type Take = "first" | "every";
 
 interface ParsedOrdinal {
   position: number | "last";
@@ -106,13 +100,8 @@ export function resolvePlaceRef(trip: TripPlan, ref: string): PlaceRefResult {
     return { kind: "none" };
   }
 
-  const sections = trip.itinerary.sections;
-  if (sections.length === 0) {
-    return { kind: "none" };
-  }
-
   // A name is taken whole before any of its words are read as instructions
-  const named = matchPlaceName(trip, normalized, "exact");
+  const named = matchPlaceName(trip, normalized, true);
   if (named.length > 0) return finalize(named);
 
   const compound = splitCompound(trip, ref);
@@ -130,40 +119,40 @@ function pick(
   ref: string,
   narrow: (candidates: PlaceRefMatch[]) => PlaceRefMatch[],
 ): PlaceRefResult {
-  const exact = narrow(matchPlaceName(trip, ref, "exact"));
+  const exact = narrow(matchPlaceName(trip, ref, true));
   if (exact.length > 0) return finalize(exact);
 
   const ordinal = parseOrdinal(ref);
   if (ordinal) {
-    const counted = narrow(findByRoleOrName(trip, ordinal.rest, "every"));
+    const counted = narrow(findByRoleOrName(trip, ordinal.rest, true));
     const index = ordinal.position === "last" ? counted.length - 1 : ordinal.position - 1;
     // "Second Cup Coffee" asked for as "Second Cup" is that place, not a second cup
-    const literal = narrow(matchPlaceName(trip, ref, "substring"));
+    const literal = narrow(matchPlaceName(trip, ref, false));
     if (literal.length > 0) return finalize(literal);
     const match = counted[index];
     return match ? { kind: "unique", match } : { kind: "none" };
   }
 
-  return finalize(narrow(findByRoleOrName(trip, ref, "first")));
+  return finalize(narrow(findByRoleOrName(trip, ref, false)));
 }
 
 /** A role word names the first such booking, or all of them for an ordinal to count. */
-function findByRoleOrName(trip: TripPlan, ref: string, take: Take): PlaceRefMatch[] {
-  const role = matchRoleKeyword(trip, ref, take);
+function findByRoleOrName(trip: TripPlan, ref: string, every: boolean): PlaceRefMatch[] {
+  const role = matchRoleKeyword(trip, ref, every);
   if (role.length > 0) return role;
 
-  const exact = matchPlaceName(trip, ref, "exact");
-  return exact.length > 0 ? exact : matchPlaceName(trip, ref, "substring");
+  const exact = matchPlaceName(trip, ref, true);
+  return exact.length > 0 ? exact : matchPlaceName(trip, ref, false);
 }
 
-function matchRoleKeyword(trip: TripPlan, ref: string, take: Take): PlaceRefMatch[] {
-  if (HOTEL_KEYWORDS.has(ref)) return blocksOfRole(trip, "hotels", isPlaceBlock, take);
-  if (FLIGHT_KEYWORDS.has(ref)) return blocksOfRole(trip, "flights", isType("flight"), take);
-  if (TRAIN_KEYWORDS.has(ref)) return blocksOfRole(trip, "transit", isType("train"), take);
-  if (FERRY_KEYWORDS.has(ref)) return blocksOfRole(trip, "transit", isType("ferry"), take);
-  if (BUS_KEYWORDS.has(ref)) return blocksOfRole(trip, "transit", isType("bus"), take);
+function matchRoleKeyword(trip: TripPlan, ref: string, every: boolean): PlaceRefMatch[] {
+  if (HOTEL_KEYWORDS.has(ref)) return blocksOfRole(trip, "hotels", isPlaceBlock, every);
+  if (FLIGHT_KEYWORDS.has(ref)) return blocksOfRole(trip, "flights", isType("flight"), every);
+  if (TRAIN_KEYWORDS.has(ref)) return blocksOfRole(trip, "transit", isType("train"), every);
+  if (FERRY_KEYWORDS.has(ref)) return blocksOfRole(trip, "transit", isType("ferry"), every);
+  if (BUS_KEYWORDS.has(ref)) return blocksOfRole(trip, "transit", isType("bus"), every);
   if (RENTAL_CAR_KEYWORDS.has(ref)) {
-    return blocksOfRole(trip, "rentalCars", isType("rentalCar"), take);
+    return blocksOfRole(trip, "rentalCars", isType("rentalCar"), every);
   }
   return [];
 }
@@ -175,7 +164,7 @@ function blocksOfRole(
   trip: TripPlan,
   sectionType: string,
   isRole: (b: Block) => boolean,
-  take: Take,
+  every: boolean,
 ): PlaceRefMatch[] {
   const filed = trip.itinerary.sections.flatMap((section, sectionIndex) =>
     section.type === sectionType
@@ -183,14 +172,14 @@ function blocksOfRole(
       : [],
   );
   const bookings = filed.filter((match) => isRole(match.block));
-  if (take === "every") return bookings;
+  if (every) return bookings;
   // With no booking, "the hotel" still names what is there, so that a tool can say what it is.
   // Transit holds several kinds, so there it names nothing
   const first = bookings[0] ?? (sectionType === "transit" ? undefined : filed[0]);
   return first ? [first] : [];
 }
 
-function matchPlaceName(trip: TripPlan, ref: string, mode: "exact" | "substring"): PlaceRefMatch[] {
+function matchPlaceName(trip: TripPlan, ref: string, whole: boolean): PlaceRefMatch[] {
   const matches: PlaceRefMatch[] = [];
   const sections = trip.itinerary.sections;
   for (const [sectionIndex, section] of sections.entries()) {
@@ -200,7 +189,7 @@ function matchPlaceName(trip: TripPlan, ref: string, mode: "exact" | "substring"
       const place: Partial<PlaceData> = block.place;
       const name = normalize(place.name ?? "");
       if (!name) continue;
-      const hit = mode === "exact" ? name === ref : name.includes(ref);
+      const hit = whole ? name === ref : name.includes(ref);
       if (hit) {
         matches.push({ sectionIndex, blockIndex, section, block });
       }
@@ -210,29 +199,26 @@ function matchPlaceName(trip: TripPlan, ref: string, mode: "exact" | "substring"
 }
 
 /**
- * Splits "<thing> on <day>" at the last " on " whose right side is a day of the
- * trip, or looks like one. Without such a side the words are part of a name.
- * Dashes are left alone on the right, for ISO dates.
+ * Splits "<thing> on <day>" at the last " on ". Unless what follows reads as a
+ * day, the words are part of a name. Dashes are left alone there, for ISO dates.
  */
 function splitCompound(trip: TripPlan, ref: string): { left: string; days: Section[] } | null {
-  const parts = ref.replace(/\s+/g, " ").trim().split(/ on /i);
-  for (let at = parts.length - 1; at > 0; at--) {
-    const context = parts.slice(at).join(" on ");
-    const days = tryDaysNamed(trip, context);
-    // A day outside the trip matches nothing, rather than being read as a name
-    if (days.length > 0 || DAY_LIKE.test(context)) {
-      return { left: normalize(parts.slice(0, at).join(" on ")), days };
-    }
-  }
-  return null;
+  const text = ref.replace(/\s+/g, " ");
+  const at = text.toLowerCase().lastIndexOf(" on ");
+  if (at < 0) return null;
+  const days = daysMeant(trip, text.slice(at + 4));
+  return days && { left: normalize(text.slice(0, at)), days };
 }
 
-// A day that can mean two dates keeps both, leaving the places ambiguous
-function tryDaysNamed(trip: TripPlan, ref: string): DaySection[] {
+/**
+ * The days `ref` names: several when it is ambiguous, none when it is a day the
+ * trip doesn't have, and null when it isn't a day at all.
+ */
+function daysMeant(trip: TripPlan, ref: string): DaySection[] | null {
   try {
     return daysNamed(trip, ref);
-  } catch {
-    return [];
+  } catch (err) {
+    return (err as Error).message.startsWith(OUT_OF_RANGE) ? [] : null;
   }
 }
 

@@ -47,11 +47,8 @@ export function resolveFlightRef(trip: TripPlan, ref: string): FlightRefResult {
 
   let candidates = matchLeft(allFlights(trip), left);
   if (context !== undefined) {
-    const dates = contextDates(trip, context);
-    candidates = candidates.filter((c) => {
-      const date = c.block.depart?.date;
-      return date !== undefined && dates.includes(date);
-    });
+    const dates: (string | undefined)[] = contextDates(trip, context);
+    candidates = candidates.filter((c) => dates.includes(c.block.depart?.date));
   }
 
   if (ordinal) {
@@ -85,15 +82,12 @@ function allFlights(trip: TripPlan): FlightRefMatch[] {
     });
   });
   // Stable sort: flights without a departure sort after dated ones, in document order.
-  return flights.sort((a, b) => {
-    const [x, y] = [departKey(a.block), departKey(b.block)];
-    return x < y ? -1 : x > y ? 1 : 0;
-  });
+  return flights.sort((a, b) => departKey(a.block).localeCompare(departKey(b.block)));
 }
 
 function departKey(block: FlightBlock): string {
   const date = block.depart?.date;
-  return date ? `${date}T${block.depart?.time ?? "00:00"}` : "~";
+  return date ? `${date}T${block.depart?.time ?? "00:00"}` : "9999-99-99";
 }
 
 function matchLeft(flights: FlightRefMatch[], left: string): FlightRefMatch[] {
