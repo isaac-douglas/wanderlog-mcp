@@ -1,13 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import { addHotel } from "../../src/tools/add-hotel.ts";
-import type { TripPlan } from "../../src/types.ts";
+import type { PlaceData, TripPlan } from "../../src/types.ts";
 import { anyId, blocksOf, KEY, LISBON, lisbonTrip, place, S } from "../support/trips.ts";
-import { failed, said, toolContext, type ContextOptions } from "../support/tool-context.ts";
+import {
+  failure,
+  success,
+  toolContext,
+  type ContextOptions,
+  reply,
+  placeSearch,
+} from "../support/tool-context.ts";
 
 const AVENIDA = place("Hotel Avenida");
 const STAY = { trip_key: KEY, hotel: "Avenida", check_in: "2026-05-03", check_out: "2026-05-04" };
 
-const booked = said(
+const booked = success(
   'Added Hotel Avenida to "Lisbon Getaway" · check-in 2026-05-03 → check-out 2026-05-04.',
 );
 
@@ -16,7 +23,7 @@ const block = {
   type: "place",
   place: AVENIDA,
   text: { ops: [{ insert: "\n" }] },
-  addedBy: { type: "user", userId: 42 },
+  addedBy: { type: "user", userId: 4242 },
   imageSize: "small",
   upvotedBy: [],
   travelMode: null,
@@ -29,8 +36,14 @@ const block = {
   },
 };
 
-const world = (trip: TripPlan = lisbonTrip(), options: ContextOptions = {}) =>
-  toolContext(trip, { geos: [LISBON], found: [AVENIDA], ...options });
+function world(
+  trip: TripPlan = lisbonTrip(),
+  options: ContextOptions & { found?: PlaceData[]; photos?: string[] } = {},
+) {
+  const { found = [AVENIDA], photos = [], ...context } = options;
+  const { rest, requests } = placeSearch({ found, photos });
+  return { ...toolContext(trip, { geos: [LISBON], rest, ...context }), requests };
+}
 
 describe("addHotel", () => {
   it("searches near the trip, then appends to the hotels section with its photos", async () => {
@@ -38,7 +51,7 @@ describe("addHotel", () => {
 
     const result = await addHotel(made.ctx, STAY);
 
-    expect(result).toEqual(booked);
+    expect(reply(result)).toEqual(booked);
     expect(made.requests).toEqual([
       [
         "search",
@@ -53,7 +66,7 @@ describe("addHotel", () => {
       ["photos", AVENIDA],
     ]);
     const path = ["itinerary", "sections", S.hotels, "blocks", 1];
-    expect(made.sent).toStrictEqual([
+    expect(made.submitted).toStrictEqual([
       [
         { p: path, li: block },
         { p: [...path, "imageKeys"], oi: ["k1"] },
@@ -66,7 +79,7 @@ describe("addHotel", () => {
 
     await addHotel(made.ctx, STAY);
 
-    expect(made.sent).toStrictEqual([
+    expect(made.submitted).toStrictEqual([
       [{ p: ["itinerary", "sections", S.hotels, "blocks", 1], li: block }],
     ]);
   });
@@ -85,9 +98,9 @@ describe("addHotel", () => {
     const result = await addHotel(made.ctx, STAY);
     vi.restoreAllMocks();
 
-    expect(result).toEqual(booked);
+    expect(reply(result)).toEqual(booked);
     const path = ["itinerary", "sections", index];
-    expect(made.sent).toStrictEqual([
+    expect(made.submitted).toStrictEqual([
       [
         {
           p: path,
@@ -113,7 +126,9 @@ describe("addHotel", () => {
 
     const result = await addHotel(made.ctx, { ...STAY, check_out });
 
-    expect(result).toEqual(failed(`check_out (${check_out}) must be after check_in (2026-05-03)`));
+    expect(reply(result)).toEqual(
+      failure(`check_out (${check_out}) must be after check_in (2026-05-03)`),
+    );
     expect(made.requests).toEqual([]);
   });
 
@@ -122,7 +137,7 @@ describe("addHotel", () => {
 
     const result = await addHotel(made.ctx, STAY);
 
-    expect(result).toEqual(failed("User ID not available — auth probe has not completed"));
+    expect(reply(result)).toEqual(failure("User ID not available — auth probe has not completed"));
     expect(made.requests).toEqual([]);
   });
 
@@ -133,8 +148,8 @@ describe("addHotel", () => {
 
     const result = await addHotel(made.ctx, STAY);
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         'Cannot add hotel to "Lisbon Getaway" because no location anchor is available\n\nThis trip has no associated geo and no existing places.',
       ),
     );
@@ -146,11 +161,11 @@ describe("addHotel", () => {
 
     const result = await addHotel(made.ctx, STAY);
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         'No hotel found matching "Avenida" near Lisbon Getaway\n\nTry a more specific name or check the spelling.',
       ),
     );
-    expect(made.sent).toEqual([]);
+    expect(made.submitted).toEqual([]);
   });
 });

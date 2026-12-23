@@ -6,7 +6,7 @@ import {
   validateFlightChronology,
 } from "../../src/tools/flight-shared.ts";
 import { anyId, KEY, lisbonTrip, S, blocksOf } from "../support/trips.ts";
-import { failed, said, toolContext } from "../support/tool-context.ts";
+import { failure, success, toolContext, reply } from "../support/tool-context.ts";
 
 const BOOKING = {
   trip_key: KEY,
@@ -30,12 +30,12 @@ describe("addFlight: what is sent and said", () => {
       notes: "Seat 1A",
     });
 
-    expect(result).toEqual(
-      said(
+    expect(reply(result)).toEqual(
+      success(
         'Added flight TP 201 to "Lisbon Getaway" · LIS → EWR · 2026-05-05 10:00 → 2026-05-05 13:00.',
       ),
     );
-    expect(world.sent).toStrictEqual([
+    expect(world.submitted).toStrictEqual([
       [
         {
           p: ["itinerary", "sections", S.flights, "blocks", 1],
@@ -45,7 +45,7 @@ describe("addFlight: what is sent and said", () => {
             flightInfo: { airline: { iata: "TP", name: "TAP" }, number: 201 },
             depart: { date: "2026-05-05", time: "10:00", airport: { iata: "LIS" } },
             arrive: { date: "2026-05-05", time: "13:00", airport: { iata: "EWR" } },
-            addedBy: { type: "user", userId: 42 },
+            addedBy: { type: "user", userId: 4242 },
             text: { ops: [{ insert: "Seat 1A\n" }] },
             attachments: [],
             confirmationNumber: "ABC",
@@ -60,8 +60,8 @@ describe("addFlight: what is sent and said", () => {
 
     const result = await addFlight(world.ctx, { ...BOOKING, airline: "Azores Air" });
 
-    expect(result).toEqual(
-      said(
+    expect(reply(result)).toEqual(
+      success(
         'Added flight Azores Air 201 to "Lisbon Getaway" · LIS → EWR · 2026-05-05 10:00 → 2026-05-05 13:00.',
       ),
     );
@@ -72,8 +72,8 @@ describe("addFlight: what is sent and said", () => {
 
     const result = await addFlight(world.ctx, BOOKING);
 
-    expect(result).toEqual(failed("User ID not available — auth probe has not completed"));
-    expect(world.sent).toEqual([]);
+    expect(reply(result)).toEqual(failure("User ID not available — auth probe has not completed"));
+    expect(world.submitted).toEqual([]);
   });
 });
 

@@ -17,7 +17,14 @@ import { editJournal } from "../../src/tools/edit-journal.ts";
 import { removeJournal } from "../../src/tools/remove-journal.ts";
 import { journalTrip } from "../fixtures/journal-trip.ts";
 import { must } from "../support/must.ts";
-import { failed, said, toolContext, type ContextOptions } from "../support/tool-context.ts";
+import {
+  failure,
+  success,
+  toolContext,
+  type ContextOptions,
+  reply,
+  placeSearch,
+} from "../support/tool-context.ts";
 import {
   anyId,
   blocksOf,
@@ -429,7 +436,7 @@ const bare = (id: number, extra: Partial<JournalStop> = {}): JournalStop => ({
 
 /** Leaves the cache as `change` makes it, whatever was sent. */
 const cacheBecomes = (change: (trip: TripPlan) => void): ContextOptions => ({
-  afterSubmit: (trip) => {
+  apply: (trip) => {
     const next = structuredClone(trip);
     change(next);
     return next;
@@ -558,8 +565,8 @@ describe("list_journal reply", () => {
     listJournal(toolContext(trip).ctx, { trip_key: KEY, ...filters });
 
   it("lists one stop without a summary", async () => {
-    expect(await list({})).toEqual(
-      said(`1 journal stop in "Lisbon Getaway":\n  1. ${CASTLE_LINE}`),
+    expect(reply(await list({}))).toEqual(
+      success(`1 journal stop in "Lisbon Getaway":\n  1. ${CASTLE_LINE}`),
     );
   });
 
@@ -567,16 +574,16 @@ describe("list_journal reply", () => {
     const trip = withStops(STOP, bare(2, { title: "Tea" }));
     must(trip.itinerary.journal).summary = "  Good week \n";
 
-    expect(await list({}, trip)).toEqual(
-      said(
+    expect(reply(await list({}, trip))).toEqual(
+      success(
         `2 journal stops in "Lisbon Getaway":\n  1. ${CASTLE_LINE}\n  2. Tea — (no date)\n\nJournal summary: "Good week"`,
       ),
     );
   });
 
   it.each([{ title: "zzz" }, { date: "2026-05-04" }])("says nothing matches %j", async (filter) => {
-    expect(await list(filter)).toEqual(
-      said('No journal stops match those filters in "Lisbon Getaway".'),
+    expect(reply(await list(filter))).toEqual(
+      success('No journal stops match those filters in "Lisbon Getaway".'),
     );
   });
 
@@ -587,8 +594,8 @@ describe("list_journal reply", () => {
     const trip = lisbonTrip();
     change(trip);
 
-    expect(await list({}, trip)).toEqual(
-      said('"Lisbon Getaway" has no journal stops yet. Add one with wanderlog_add_journal.'),
+    expect(reply(await list({}, trip))).toEqual(
+      success('"Lisbon Getaway" has no journal stops yet. Add one with wanderlog_add_journal.'),
     );
   });
 });
@@ -597,28 +604,30 @@ describe("remove_journal reply", () => {
   const remove = async (args: object, trip = lisbonTrip(), options: ContextOptions = {}) => {
     const made = toolContext(trip, options);
     const result = await removeJournal(made.ctx, { trip_key: KEY, title: "castle", ...args });
-    return { result, sent: made.sent };
+    return { result, sent: made.submitted };
   };
 
   it("names what it removed", async () => {
     const { result, sent } = await remove({});
 
-    expect(result).toEqual(said(`Removed journal stop ${CASTLE_LINE} from "Lisbon Getaway".`));
+    expect(reply(result)).toEqual(
+      success(`Removed journal stop ${CASTLE_LINE} from "Lisbon Getaway".`),
+    );
     expect(sent).toStrictEqual([[{ p: STOP_PATH, ld: STOP }]]);
   });
 
   it("honours the date filter", async () => {
     const { result, sent } = await remove({ date: "2026-05-04" });
 
-    expect(result).toEqual(failed("Journal stop 'castle' not found"));
+    expect(reply(result)).toEqual(failure("Journal stop 'castle' not found"));
     expect(sent).toEqual([]);
   });
 
   it("lists the candidates and how to choose", async () => {
     const { result, sent } = await remove({}, withStops(STOP, bare(2, { title: "Castle gate" })));
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         `"castle" matches 2 journal stops:\n  1. ${CASTLE_LINE}\n  2. Castle gate — (no date)\n\nRe-call with a more specific title, or add a date filter to pick one.`,
       ),
     );
@@ -626,9 +635,9 @@ describe("remove_journal reply", () => {
   });
 
   it("does not claim success while the stop is still there", async () => {
-    const { result } = await remove({}, lisbonTrip(), { afterSubmit: (trip) => trip });
+    const { result } = await remove({}, lisbonTrip(), { apply: (trip) => trip });
 
-    expect(result).toEqual(failed("Removed journal stop is still present"));
+    expect(reply(result)).toEqual(failure("Removed journal stop is still present"));
   });
 
   it.each<[string, (trip: TripPlan) => void]>([
@@ -646,10 +655,10 @@ describe("edit_journal: what is sent and said", () => {
   const edit = async (args: Edit, trip = lisbonTrip(), options: ContextOptions = {}) => {
     const made = toolContext(trip, options);
     const result = await editJournal(made.ctx, { trip_key: KEY, ...args });
-    return { result, sent: made.sent };
+    return { result, sent: made.submitted };
   };
   const updated = (changes: string) =>
-    said(`Updated stop ${CASTLE_LINE} in "Lisbon Getaway": ${changes}.`);
+    success(`Updated stop ${CASTLE_LINE} in "Lisbon Getaway": ${changes}.`);
   const field = (name: string) => [...STOP_PATH, name];
 
   it.each<[Edit, object, string]>([
@@ -672,7 +681,7 @@ describe("edit_journal: what is sent and said", () => {
   ])("sends only what %j changes", async (args, op, changes) => {
     const { result, sent } = await edit({ title: "castle", ...args });
 
-    expect(result).toEqual(updated(changes));
+    expect(reply(result)).toEqual(updated(changes));
     expect(sent).toStrictEqual([[op]]);
   });
 
@@ -687,7 +696,9 @@ describe("edit_journal: what is sent and said", () => {
 
     const { result, sent } = await edit(args, trip);
 
-    expect(result).toEqual(said('No changes — those values already match in "Lisbon Getaway".'));
+    expect(reply(result)).toEqual(
+      success('No changes — those values already match in "Lisbon Getaway".'),
+    );
     expect(sent).toEqual([]);
   });
 
@@ -698,7 +709,7 @@ describe("edit_journal: what is sent and said", () => {
       new_summary: "Fine",
     });
 
-    expect(result).toEqual(updated('title → "Fort", journal summary'));
+    expect(reply(result)).toEqual(updated('title → "Fort", journal summary'));
     expect(sent).toStrictEqual([
       [
         { p: field("title"), od: "Castle", oi: "Fort" },
@@ -713,7 +724,7 @@ describe("edit_journal: what is sent and said", () => {
 
     const { result, sent } = await edit({ new_summary: "New" }, trip);
 
-    expect(result).toEqual(said('Updated journal in "Lisbon Getaway": journal summary.'));
+    expect(reply(result)).toEqual(success('Updated journal in "Lisbon Getaway": journal summary.'));
     expect(sent).toStrictEqual([
       [{ p: ["itinerary", "journal", "summary"], od: "Old", oi: "New" }],
     ]);
@@ -770,7 +781,7 @@ describe("edit_journal: what is sent and said", () => {
   ])("refuses %j", async (args, message) => {
     const { result, sent } = await edit(args);
 
-    expect(result).toEqual(failed(message));
+    expect(reply(result)).toEqual(failure(message));
     expect(sent).toEqual([]);
   });
 
@@ -780,8 +791,8 @@ describe("edit_journal: what is sent and said", () => {
       withStops(STOP, bare(2, { title: "Castle gate" })),
     );
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         `"castle" matches 2 journal stops:\n  1. ${CASTLE_LINE}\n  2. Castle gate — (no date)\n\nRe-call with a more specific title, or add a date filter to pick one.`,
       ),
     );
@@ -793,10 +804,16 @@ describe("add_journal: what is sent and said", () => {
   type Stop = Partial<Parameters<typeof addJournal>[1]>;
   const MARKET = place("Time Out Market");
 
-  const add = async (args: Stop, trip = lisbonTrip(), options: ContextOptions = {}) => {
-    const made = toolContext(trip, { geos: [LISBON], found: [MARKET], ...options });
+  const add = async (
+    args: Stop,
+    trip = lisbonTrip(),
+    options: ContextOptions & { found?: PlaceData[] } = {},
+  ) => {
+    const { found = [MARKET], ...context } = options;
+    const { rest, requests } = placeSearch({ found });
+    const made = toolContext(trip, { geos: [LISBON], rest, ...context });
     const result = await addJournal(made.ctx, { trip_key: KEY, place: "market", ...args });
-    return { result, sent: made.sent, requests: made.requests };
+    return { result, sent: made.submitted, requests };
   };
 
   const stop = (extra: object) => ({
@@ -814,8 +831,8 @@ describe("add_journal: what is sent and said", () => {
 
     const { result, sent, requests } = await add({ allow_new_place: true, text: "Yum" });
 
-    expect(result).toEqual(
-      said(
+    expect(reply(result)).toEqual(
+      success(
         'Added journal stop "Time Out Market" (2027-03-09) at Time Out Market in "Lisbon Getaway" (new place — Time Out Market wasn\'t in your itinerary).',
       ),
     );
@@ -850,8 +867,8 @@ describe("add_journal: what is sent and said", () => {
       time: "13:30",
     });
 
-    expect(result).toEqual(
-      said(
+    expect(reply(result)).toEqual(
+      success(
         'Added journal stop "Lunch" (2026-05-04) at Time Out Market in "Lisbon Getaway" (new place — Time Out Market wasn\'t in your itinerary).',
       ),
     );
@@ -878,8 +895,8 @@ describe("add_journal: what is sent and said", () => {
   it("reuses a scheduled place on its day without searching", async () => {
     const { result, sent, requests } = await add({ place: "belem", allow_new_place: true });
 
-    expect(result).toEqual(
-      said(
+    expect(reply(result)).toEqual(
+      success(
         'Added journal stop "Belem Tower" (2026-05-03) at Belem Tower in "Lisbon Getaway" (reused a place already in your trip).',
       ),
     );
@@ -901,8 +918,8 @@ describe("add_journal: what is sent and said", () => {
   it("does not search unless a new place is allowed", async () => {
     const { result, sent, requests } = await add({});
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         '"market" isn\'t a place in "Lisbon Getaway" yet. Add it to the trip first with wanderlog_add_place and then journal it, or re-call wanderlog_add_journal with allow_new_place: true to add it as a new (unplanned) journal place.',
       ),
     );
@@ -918,8 +935,8 @@ describe("add_journal: what is sent and said", () => {
     const { result, sent } = await add({}, trip);
 
     const lines = names.slice(0, 10).map((name, i) => `  ${String(i + 1)}. ${name}`);
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         `"market" matches ${String(count)} places already in "Lisbon Getaway":\n${lines.join("\n")}\n\nRe-call with a more specific name.`,
       ),
     );
@@ -943,8 +960,8 @@ describe("add_journal: what is sent and said", () => {
 
     const { result, requests } = await add({ allow_new_place: true }, trip, { geos: [] });
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         'Cannot resolve a new place for the journal stop in "Lisbon Getaway"\n\nThis trip has no associated geo and no existing places to anchor the search. Add a place to the trip first.',
       ),
     );
@@ -954,8 +971,8 @@ describe("add_journal: what is sent and said", () => {
   it("says how to widen a search that finds nothing", async () => {
     const { result, sent } = await add({ allow_new_place: true }, lisbonTrip(), { found: [] });
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         `No place found matching "market" near Lisbon Getaway\n\nTry a more specific name, or widen the search with wanderlog_search_places first.\n\nNext steps:\n• Call wanderlog_search_places with trip_key "${KEY}" and a broader query to see candidates.`,
       ),
     );
@@ -970,7 +987,7 @@ describe("add_journal: what is sent and said", () => {
       later: without,
     });
 
-    expect(result).toEqual(failed('No place found matching "belem" near Lisbon Getaway'));
+    expect(reply(result)).toEqual(failure('No place found matching "belem" near Lisbon Getaway'));
     expect(sent).toEqual([]);
   });
 });

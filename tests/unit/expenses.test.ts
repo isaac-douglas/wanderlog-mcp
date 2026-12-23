@@ -13,7 +13,13 @@ import { removeExpense } from "../../src/tools/remove-expense.ts";
 import { editExpense } from "../../src/tools/edit-expense.ts";
 import { budgetTrip } from "../fixtures/budget-trip.ts";
 import { must } from "../support/must.ts";
-import { failed, said, toolContext, type ContextOptions } from "../support/tool-context.ts";
+import {
+  failure,
+  success,
+  toolContext,
+  type ContextOptions,
+  reply,
+} from "../support/tool-context.ts";
 import { KEY, lisbonTrip } from "../support/trips.ts";
 
 function fresh(trip: TripPlan): TripPlan {
@@ -486,11 +492,11 @@ describe("list_expenses reply", () => {
   const taxi = { id: 2, description: "Taxi" };
 
   it("counts one and several", async () => {
-    expect(await list({})).toEqual(
-      said('1 expense in "Lisbon Getaway":\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)'),
+    expect(reply(await list({}))).toEqual(
+      success('1 expense in "Lisbon Getaway":\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)'),
     );
-    expect(await list({}, withExpenses(DINNER, taxi))).toEqual(
-      said(
+    expect(reply(await list({}, withExpenses(DINNER, taxi)))).toEqual(
+      success(
         '2 expenses in "Lisbon Getaway":\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)\n  2. ? ? — Taxi',
       ),
     );
@@ -499,15 +505,15 @@ describe("list_expenses reply", () => {
   it.each([{ description: "bus" }, { date: "2026-05-04" }, { currency: "USD" }, { amount: 31 }])(
     "says nothing matches %j",
     async (filters) => {
-      expect(await list(filters)).toEqual(
-        said('No expenses match those filters in "Lisbon Getaway".'),
+      expect(reply(await list(filters))).toEqual(
+        success('No expenses match those filters in "Lisbon Getaway".'),
       );
     },
   );
 
   it("points at add_expense for an empty budget", async () => {
-    expect(await list({}, withExpenses())).toEqual(
-      said('No expenses logged in "Lisbon Getaway" yet. Add one with wanderlog_add_expense.'),
+    expect(reply(await list({}, withExpenses()))).toEqual(
+      success('No expenses logged in "Lisbon Getaway" yet. Add one with wanderlog_add_expense.'),
     );
   });
 });
@@ -516,14 +522,14 @@ describe("remove_expense reply", () => {
   const remove = (args: object, trip = lisbonTrip(), options: ContextOptions = {}) => {
     const made = toolContext(trip, options);
     const result = removeExpense(made.ctx, { trip_key: KEY, description: "seafood", ...args });
-    return { result, sent: made.sent };
+    return { result, sent: made.submitted };
   };
 
   it("names what it removed", async () => {
     const { result, sent } = remove({});
 
-    expect(await result).toEqual(
-      said('Removed expense EUR 30 — Seafood dinner (food, 2026-05-03) from "Lisbon Getaway".'),
+    expect(reply(await result)).toEqual(
+      success('Removed expense EUR 30 — Seafood dinner (food, 2026-05-03) from "Lisbon Getaway".'),
     );
     expect(sent).toStrictEqual([[{ p: EXPENSE, ld: DINNER }]]);
   });
@@ -531,8 +537,8 @@ describe("remove_expense reply", () => {
   it("lists the candidates and how to choose", async () => {
     const { result, sent } = remove({}, withExpenses(DINNER, { id: 2, description: "Seafood" }));
 
-    expect(await result).toEqual(
-      failed(
+    expect(reply(await result)).toEqual(
+      failure(
         '"seafood" matches 2 expenses:\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)\n  2. ? ? — Seafood\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.',
       ),
     );
@@ -544,15 +550,15 @@ describe("remove_expense reply", () => {
     async (filter) => {
       const { result, sent } = remove(filter);
 
-      expect(await result).toEqual(failed("Expense 'seafood' not found"));
+      expect(reply(await result)).toEqual(failure("Expense 'seafood' not found"));
       expect(sent).toEqual([]);
     },
   );
 
   it("does not claim success while the expense is still there", async () => {
-    const { result } = remove({}, lisbonTrip(), { afterSubmit: (trip) => trip });
+    const { result } = remove({}, lisbonTrip(), { apply: (trip) => trip });
 
-    expect(await result).toEqual(failed("Removed expense is still present"));
+    expect(reply(await result)).toEqual(failure("Removed expense is still present"));
   });
 
   it.each<[string, (trip: TripPlan) => void]>([
@@ -560,7 +566,7 @@ describe("remove_expense reply", () => {
     ["list of expenses", (trip) => delete must(trip.itinerary.budget).expenses],
   ])("succeeds when the %s is gone afterwards", async (_name, change) => {
     const { result } = remove({}, lisbonTrip(), {
-      afterSubmit: (trip) => {
+      apply: (trip) => {
         const next = structuredClone(trip);
         change(next);
         return next;
@@ -576,10 +582,10 @@ describe("edit_expense: what is sent and said", () => {
   const edit = async (args: Edit, trip = lisbonTrip(), options: ContextOptions = {}) => {
     const made = toolContext(trip, options);
     const result = await editExpense(made.ctx, { trip_key: KEY, description: "seafood", ...args });
-    return { result, sent: made.sent };
+    return { result, sent: made.submitted };
   };
   const updated = (changes: string) =>
-    said(
+    success(
       `Updated expense EUR 30 — Seafood dinner (food, 2026-05-03) in "Lisbon Getaway": ${changes}.`,
     );
 
@@ -619,7 +625,7 @@ describe("edit_expense: what is sent and said", () => {
   ])("sends only what %j changes", async (args, ops, changes) => {
     const { result, sent } = await edit(args);
 
-    expect(result).toEqual(updated(changes));
+    expect(reply(result)).toEqual(updated(changes));
     expect(sent).toStrictEqual([ops]);
   });
 
@@ -632,8 +638,8 @@ describe("edit_expense: what is sent and said", () => {
   ])("sends nothing when %j is already so", async (args) => {
     const { result, sent } = await edit(args);
 
-    expect(result).toEqual(
-      said("No changes — EUR 30 — Seafood dinner (food, 2026-05-03) already has those values."),
+    expect(reply(result)).toEqual(
+      success("No changes — EUR 30 — Seafood dinner (food, 2026-05-03) already has those values."),
     );
     expect(sent).toEqual([]);
   });
@@ -641,7 +647,7 @@ describe("edit_expense: what is sent and said", () => {
   it("does not mention a date that stays as it was", async () => {
     const { result } = await edit({ new_description: "Fish", new_date: "2026-05-03" });
 
-    expect(result).toEqual(updated('description → "Fish"'));
+    expect(reply(result)).toEqual(updated('description → "Fish"'));
   });
 
   it.each<[string, Partial<Expense>, object]>([
@@ -661,9 +667,7 @@ describe("edit_expense: what is sent and said", () => {
       withExpenses({ ...DINNER, ...stored }),
     );
 
-    expect(result).toMatchObject({
-      content: [{ text: expect.stringMatching(/: date → 2026-05-04\.$/) as string }],
-    });
+    expect(reply(result).text).toMatch(/: date → 2026-05-04\.$/);
     expect(sent).toStrictEqual([[op]]);
   });
 
@@ -692,8 +696,8 @@ describe("edit_expense: what is sent and said", () => {
       withExpenses({ id: 9, description: "Seafood" }),
     );
 
-    expect(result).toEqual(
-      said('Updated expense ? ? — Seafood in "Lisbon Getaway": description → "Fish".'),
+    expect(reply(result)).toEqual(
+      success('Updated expense ? ? — Seafood in "Lisbon Getaway": description → "Fish".'),
     );
   });
 
@@ -713,7 +717,7 @@ describe("edit_expense: what is sent and said", () => {
     async (filter) => {
       const { result, sent } = await edit({ ...filter, new_amount: 1 });
 
-      expect(result).toEqual(failed("Expense 'seafood' not found"));
+      expect(reply(result)).toEqual(failure("Expense 'seafood' not found"));
       expect(sent).toEqual([]);
     },
   );
@@ -724,8 +728,8 @@ describe("edit_expense: what is sent and said", () => {
       withExpenses(DINNER, { id: 2, description: "Seafood" }),
     );
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         '"seafood" matches 2 expenses:\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)\n  2. ? ? — Seafood\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.',
       ),
     );
@@ -735,8 +739,8 @@ describe("edit_expense: what is sent and said", () => {
   it("asks for something to change", async () => {
     const { result } = await edit({});
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         "Nothing to edit — supply at least one of new_description, new_amount, new_currency, new_category, or new_date.",
       ),
     );

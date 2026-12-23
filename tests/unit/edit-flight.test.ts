@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import { editFlight } from "../../src/tools/edit-flight.ts";
 import type { FlightBlock, TripPlan } from "../../src/types.ts";
 import { must } from "../support/must.ts";
-import { failed, said, toolContext, type ContextOptions } from "../support/tool-context.ts";
+import {
+  failure,
+  success,
+  toolContext,
+  type ContextOptions,
+  reply,
+} from "../support/tool-context.ts";
 import { blocksOf, KEY, lisbonTrip, S } from "../support/trips.ts";
 
 const BLOCK = ["itinerary", "sections", S.flights, "blocks", 0];
@@ -20,11 +26,11 @@ type Edit = Omit<Parameters<typeof editFlight>[1], "trip_key" | "flight">;
 async function edit(args: Edit, trip = lisbonTrip(), options: ContextOptions = {}) {
   const world = toolContext(trip, options);
   const result = await editFlight(world.ctx, { trip_key: KEY, flight: "TP202", ...args });
-  return { result, sent: world.sent };
+  return { result, sent: world.submitted };
 }
 
-const updated = (label: string) => said(`Updated flight in "Lisbon Getaway" · ${label}.`);
-const unchanged = said(
+const updated = (label: string) => success(`Updated flight in "Lisbon Getaway" · ${label}.`);
+const unchanged = success(
   'Flight TP 202 EWR → LIS 2026-05-03 08:00 in "Lisbon Getaway" already has those values; nothing changed.',
 );
 
@@ -68,7 +74,7 @@ describe("editFlight: what is sent and said", () => {
   ])("changes only %j", async (args, op, label) => {
     const { result, sent } = await edit(args);
 
-    expect(result).toEqual(updated(label));
+    expect(reply(result)).toEqual(updated(label));
     expect(sent).toStrictEqual([[op]]);
   });
 
@@ -82,7 +88,7 @@ describe("editFlight: what is sent and said", () => {
   ])("sends nothing when %j is already so", async (args) => {
     const { result, sent } = await edit(args);
 
-    expect(result).toEqual(unchanged);
+    expect(reply(result)).toEqual(unchanged);
     expect(sent).toEqual([]);
   });
 
@@ -91,8 +97,8 @@ describe("editFlight: what is sent and said", () => {
 
     const { result, sent } = await edit({ depart_airport: "EWR" }, trip);
 
-    expect(result).toEqual(
-      said(
+    expect(reply(result)).toEqual(
+      success(
         'Flight TP 202 ewr → LIS in "Lisbon Getaway" already has those values; nothing changed.',
       ),
     );
@@ -127,7 +133,7 @@ describe("editFlight: endpoints that are missing", () => {
 
     const { result, sent } = await edit({ arrive_time: "21:00", arrive_airport: "opo" }, trip);
 
-    expect(result).toEqual(updated("TP 202 EWR → OPO 2026-05-03 08:00 → 21:00"));
+    expect(reply(result)).toEqual(updated("TP 202 EWR → OPO 2026-05-03 08:00 → 21:00"));
     expect(sent).toStrictEqual([
       [{ p: at("arrive"), oi: { time: "21:00", airport: { iata: "OPO" } }, ...od }],
     ]);
@@ -141,7 +147,7 @@ describe("editFlight: endpoints that are missing", () => {
 
     const { result, sent } = await edit({ confirmation_number: "Z" }, trip);
 
-    expect(result).toEqual(updated("TP 202 EWR → ? 2026-05-03 08:00 · conf. Z"));
+    expect(reply(result)).toEqual(updated("TP 202 EWR → ? 2026-05-03 08:00 · conf. Z"));
     expect(sent).toStrictEqual([[{ p: at("confirmationNumber"), oi: "Z" }]]);
   });
 
@@ -150,7 +156,9 @@ describe("editFlight: endpoints that are missing", () => {
 
     const { result } = await edit({ confirmation_number: "Z" }, trip);
 
-    expect(result).toEqual(updated("TP 202 EWR → ? 2026-05-03 08:00 → 2026-05-03 · conf. Z"));
+    expect(reply(result)).toEqual(
+      updated("TP 202 EWR → ? 2026-05-03 08:00 → 2026-05-03 · conf. Z"),
+    );
   });
 
   // BUG: a stored endpoint that is not an object is spread into {"0": "T", ...} and written back,
@@ -187,14 +195,14 @@ describe("editFlight: confirmation number and notes", () => {
   it("removes a confirmation number", async () => {
     const { result, sent } = await edit({ confirmation_number: "" }, confirmed());
 
-    expect(result).toEqual(updated("TP 202 EWR → LIS 2026-05-03 08:00 → 2026-05-03 20:00"));
+    expect(reply(result)).toEqual(updated("TP 202 EWR → LIS 2026-05-03 08:00 → 2026-05-03 20:00"));
     expect(sent).toStrictEqual([[{ p: at("confirmationNumber"), od: "OLD" }]]);
   });
 
   it("sends nothing for the confirmation number it has, padded or not", async () => {
     const { result, sent } = await edit({ confirmation_number: " OLD " }, confirmed());
 
-    expect(result).toEqual(unchanged);
+    expect(reply(result)).toEqual(unchanged);
     expect(sent).toEqual([]);
   });
 
@@ -215,9 +223,11 @@ describe("editFlight: confirmation number and notes", () => {
 
     const result = await editFlight(world.ctx, { trip_key: KEY, flight: "TP202", notes: "" });
 
-    expect(result).toEqual(updated("TP 202 EWR → LIS 2026-05-03 08:00 → 2026-05-03 20:00"));
-    expect(world.sent).toStrictEqual([[{ p: at("text"), t: "rich-text", o: [{ delete: 6 }] }]]);
-    expect(blocksOf(world.trip(), S.flights)[0]).toMatchObject({
+    expect(reply(result)).toEqual(updated("TP 202 EWR → LIS 2026-05-03 08:00 → 2026-05-03 20:00"));
+    expect(world.submitted).toStrictEqual([
+      [{ p: at("text"), t: "rich-text", o: [{ delete: 6 }] }],
+    ]);
+    expect(blocksOf(world.snapshot(), S.flights)[0]).toMatchObject({
       text: { ops: [{ insert: "\n" }] },
     });
   });
@@ -244,8 +254,8 @@ describe("editFlight: refusals", () => {
   it("lists the fields when none is given", async () => {
     const { result, sent } = await edit({});
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         "At least one of depart_airport, depart_date, depart_time, arrive_airport, arrive_date, arrive_time, confirmation_number, notes must be provided",
       ),
     );
@@ -261,15 +271,15 @@ describe("editFlight: refusals", () => {
 
     const { result, sent } = await edit({ [field]: "2026-02-30" }, trip);
 
-    expect(result).toEqual(failed(`Invalid ${field}: "2026-02-30". Use YYYY-MM-DD.`));
+    expect(reply(result)).toEqual(failure(`Invalid ${field}: "2026-02-30". Use YYYY-MM-DD.`));
     expect(sent).toEqual([]);
   });
 
   it("refuses a change that lands a flight more than a day before it left", async () => {
     const { result, sent } = await edit({ arrive_date: "2026-05-01" });
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         "arrive (2026-05-01 20:00) is more than 24 hours before depart (2026-05-03 08:00), which no time-zone difference can explain.\n\nCheck the arrival date — times are local to each airport.",
       ),
     );
@@ -301,12 +311,12 @@ describe("editFlight: refusals", () => {
 
     const result = await editFlight(world.ctx, { trip_key: KEY, flight: "DL 1", notes: "x" });
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         `No flight matching "DL 1" found in "Lisbon Getaway"\n\nRefer to the flight by code ('UA3553'), route ('EWR-YYZ'), or ordinal ('1st flight').\n\nNext steps:\n• Call wanderlog_get_trip with trip_key "${KEY}" to see the trip's flights.`,
       ),
     );
-    expect(world.sent).toEqual([]);
+    expect(world.submitted).toEqual([]);
   });
 
   it("numbers the candidates of an ambiguous reference", async () => {
@@ -317,12 +327,12 @@ describe("editFlight: refusals", () => {
 
     const result = await editFlight(world.ctx, { trip_key: KEY, flight: "TP202", notes: "x" });
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         'The flight reference "TP202" is ambiguous:\n  1. TP 202 EWR → LIS 2026-05-03 08:00\n  2. TP 202 ? → LIS 2026-05-05\n\nRetry with a flight code, an ordinal prefix such as "1st TP202", or "TP202 on YYYY-MM-DD".',
       ),
     );
-    expect(world.sent).toEqual([]);
+    expect(world.submitted).toEqual([]);
   });
 
   it.each<[string, (trip: TripPlan) => void]>([
@@ -333,13 +343,13 @@ describe("editFlight: refusals", () => {
     ],
   ])("does not claim success when the flight %s afterwards", async (_name, change) => {
     const { result } = await edit({ notes: "x" }, lisbonTrip(), {
-      afterSubmit: (trip) => {
+      apply: (trip) => {
         const next = structuredClone(trip);
         change(next);
         return next;
       },
     });
 
-    expect(result).toEqual(failed("Updated flight could not be verified"));
+    expect(reply(result)).toEqual(failure("Updated flight could not be verified"));
   });
 });
