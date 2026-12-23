@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { FakeWanderlog, SESSION_SECRET } from "../support/fake-wanderlog.ts";
 
+// A child compiles the source as it starts, which takes long on a loaded machine
+const START_MS = 30_000;
+vi.setConfig({ testTimeout: START_MS, hookTimeout: START_MS });
+
 let fake: FakeWanderlog;
 let child: ChildProcessWithoutNullStreams;
 let stderr: string;
@@ -21,7 +25,7 @@ const reply = (id: number) =>
     () => {
       expect(replies.map((message) => message.id)).toContain(id);
     },
-    { timeout: 10_000 },
+    { timeout: START_MS },
   );
 
 beforeEach(async () => {

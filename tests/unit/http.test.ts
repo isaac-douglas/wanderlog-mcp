@@ -626,6 +626,14 @@ function raw(
 const refusal = (message: string) => JSON.stringify(failure(message));
 
 describe("HTTP hardening", () => {
+  it("leaves the health check open to any web page", async () => {
+    await start();
+
+    const health = await fetch(`${base}/health`, { headers: { Origin: "https://evil.example" } });
+
+    expect(health.status).toBe(200);
+  });
+
   it.each(["https://evil.example", "null", "http://localhost.evil.example"])(
     "refuses a request from the web page at %s, before signing in",
     async (origin) => {
@@ -728,7 +736,10 @@ describe("HTTP hardening", () => {
       .mockRejectedValue(new WanderlogAuthError());
     await start();
 
-    for (let i = 0; i <= 1000; i++) await remove(String(i));
+    const first = await remove("0");
+    for (let i = 1; i < 1000; i++) await remove(String(i));
+    // One past the limit is answered like any other
+    await expect(remove("1000")).resolves.toEqual(first);
     getUser.mockClear();
     await remove("1");
     expect(getUser).not.toHaveBeenCalled();

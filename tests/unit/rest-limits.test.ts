@@ -1,4 +1,5 @@
 // Time limits, cancellation and retries of REST requests. Only reads are ever sent twice.
+import { getEventListeners } from "node:events";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -9,6 +10,7 @@ import type { WanderlogError } from "../../src/errors.ts";
 import { toolRegistrar } from "../../src/server.ts";
 import { textResult } from "../../src/tools/tool-result.ts";
 import { RestClient } from "../../src/transport/rest.ts";
+import type { PlaceData } from "../../src/types.ts";
 import { must } from "../support/must.ts";
 
 const BASE_URL = "https://wanderlog.test";
@@ -171,6 +173,8 @@ describe.each([429, 503])("after a %i", (status) => {
   it.each([
     ["in seconds", "5"],
     ["as a date", "Fri, 01 Jan 2027 00:00:05 GMT"],
+    ["as a date that starts with digits", "2027-01-01T00:00:05Z"],
+    ["as a date that ends with digits", "Fri Jan 01 2027 00:00:05 GMT+0000"],
   ])("waits as long as Retry-After asks, given %s", async (_form, header) => {
     fetchSpy.mockImplementation(answers(status, { "Retry-After": header }));
     watch(client.listTrips());
@@ -251,6 +255,46 @@ describe("other failures of a write", () => {
   });
 });
 
+describe("what a failed read says", () => {
+  it.each<[string, () => Promise<unknown>]>([
+    ["a GET", () => client.listTrips()],
+    ["a search by POST", () => client.searchLodgings(lodging)],
+  ])("is nothing about changes, for %s", async (_what, call) => {
+    fetchSpy.mockImplementation(answers(500));
+    await expect(call()).rejects.toMatchObject({
+      hint: "This is a Wanderlog server issue; try again in a moment.",
+    });
+
+    fetchSpy.mockImplementation(() => Promise.resolve(new Response("<html>")));
+    await expect(call()).rejects.toMatchObject({ code: "parse_error", hint: undefined });
+  });
+
+  it("lists what to do after a write that may have taken effect", async () => {
+    fetchSpy.mockImplementation(answers(500));
+
+    await expect(client.createTrip(newTrip)).rejects.toMatchObject({
+      followUps: [
+        "Read the trip or the trip list to see whether it did before repeating the call.",
+      ],
+    });
+  });
+
+  it("treats a redirect as unexpected", async () => {
+    fetchSpy.mockImplementation(answers(300));
+
+    await expect(client.listTrips()).rejects.toMatchObject({ code: "unexpected_status" });
+  });
+
+  it("gives no suggestions when the reply has none", async () => {
+    fetchSpy.mockImplementation(() => Promise.resolve(reply({ success: true })));
+    const search = { input: "x", sessionToken: "s", radius: 1 };
+
+    await expect(
+      client.searchPlacesAutocomplete({ ...search, location: { latitude: 0, longitude: 0 } }),
+    ).resolves.toEqual([]);
+  });
+});
+
 describe("cancellation", () => {
   const under = <T>(signal: AbortSignal, run: () => T) => requestSignal.run(signal, run);
 
@@ -312,6 +356,30 @@ describe("cancellation", () => {
 
     expect([sent(), seen.error?.code]).toEqual([1, "cancelled"]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stops the look-up of a place's photos, a POST that changes nothing", async () => {
+    fetchSpy.mockImplementation(hangs);
+    const caller = new AbortController();
+    const seen = watch(
+      under(caller.signal, () => client.getPlacePhotos({ place_id: "p" } as PlaceData)),
+    );
+    await pass(0);
+
+    caller.abort();
+    await pass(0);
+
+    expect(seen).toEqual({ done: true, value: [] });
+  });
+
+  it("stops listening to the caller once a wait is over", async () => {
+    fetchSpy.mockImplementation(answers(503));
+    const caller = new AbortController();
+    watch(under(caller.signal, () => client.listTrips()));
+    await pass(3000);
+
+    expect(sent()).toBe(3);
+    expect(getEventListeners(caller.signal, "abort")).toEqual([]);
   });
 
   it("ends the wait before a retry", async () => {

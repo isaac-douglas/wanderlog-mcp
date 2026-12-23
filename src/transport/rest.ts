@@ -80,8 +80,8 @@ function rateLimited(named: string, asked: number | undefined, write: boolean): 
 interface Reply {
   status: number;
   retryAfter: string | null;
-  /** Read only from a 2xx. */
-  text: string;
+  /** Read only from a 2xx, so there is none otherwise. */
+  text: string | undefined;
 }
 
 /**
@@ -215,7 +215,7 @@ export class RestClient {
             : "This is a Wanderlog server issue; try again in a moment.",
         );
       }
-      if (status < 200 || status >= 300) {
+      if (text === undefined) {
         throw new WanderlogError(
           `Unexpected response ${String(status)} on ${named}`,
           "unexpected_status",
@@ -267,7 +267,7 @@ export class RestClient {
       return {
         status: response.status,
         retryAfter: response.headers.get("retry-after"),
-        text: response.ok ? await response.text() : "",
+        text: response.ok ? await response.text() : undefined,
       };
     } catch (err) {
       const named = endpoint(method, path);
@@ -359,8 +359,10 @@ export class RestClient {
     );
     // The endpoint mixes in entries with no place_id. Callers take the first
     // result, so one of those ahead of a real place became "Place not found".
-    return (env.data ?? []).filter(
-      (p): p is PlaceSuggestion => typeof p?.place_id === "string" && p.place_id.length > 0,
+    return (
+      env.data?.filter(
+        (p): p is PlaceSuggestion => typeof p?.place_id === "string" && p.place_id.length > 0,
+      ) ?? []
     );
   }
 

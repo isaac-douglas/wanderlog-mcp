@@ -72,7 +72,6 @@ async function getOrCreateContext(cookieRaw: string): Promise<AppContext> {
 
   const refused = refusedLogins.get(key);
   if (refused && Date.now() < refused.until) throw refused.error;
-  refusedLogins.delete(key);
 
   // Deduplicate concurrent requests for the same cookie
   const pending = ctxPending.get(key);
@@ -175,9 +174,9 @@ const BODY_ERRORS = new Map([
 /** In place of Express's own error page, which carries the stack trace. */
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express tells an error handler by its four parameters
 function answerError(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
-  const { status } = err as { status?: unknown };
-  const message = typeof status === "number" ? BODY_ERRORS.get(status) : undefined;
-  if (typeof status === "number" && message !== undefined) {
+  const { status = 500 } = err as { status?: number };
+  const message = BODY_ERRORS.get(status);
+  if (message !== undefined) {
     sendError(res, status, message);
     return;
   }

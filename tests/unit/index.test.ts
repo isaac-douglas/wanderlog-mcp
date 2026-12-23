@@ -164,6 +164,7 @@ describe("stdio entry point", () => {
     }
     expect(fake.requests).toEqual([]);
     expect(stderr.join("")).not.toContain("leaky");
+    expect(stderr.join("")).not.toContain("auth probe");
   });
 
   it("exits 1 on an unexpected startup error, reporting its message", async () => {
@@ -176,6 +177,8 @@ describe("stdio entry point", () => {
 
     expect(stderr[0]).toBe("[wanderdog] startup failed: disk on fire\n");
     expect(exits[0]).toBe(1);
+    // Nothing ran after the exit, which here throws to stop it
+    expect(stderr[1]).toMatch(/^\[wanderdog\] fatal: Error: exit\n/);
   });
 
   it("stays alive when the probe is refused, and tools ask for credentials", async () => {
@@ -249,7 +252,8 @@ describe("stdio entry point", () => {
     await start();
 
     must(streams.get(event))();
-    must(streams.get("stdin end"))();
+    // Another sign of the same departure, with a reason of its own
+    must(streams.get(event === "stdout error" ? "stdin end" : "stdout error"))();
 
     await vi.waitFor(() => {
       expect(exits).toEqual([0]);
