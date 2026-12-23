@@ -117,4 +117,3 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
 - tools/create-trip.ts: a geo with a state but no country is labelled "Town, State, null" (or "undefined").
 - formatters/trip-summary.ts: a hotel with no check-out prints "null" (the "out null" bug above).
-
