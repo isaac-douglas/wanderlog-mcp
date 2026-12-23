@@ -282,7 +282,11 @@ if (args[0] === "--hash") {
   );
   // Results from a run that was edited under it belong to neither version
   if (status !== 0 || inputsKey() !== key) rmSync(incremental, { force: true });
-  logSlowMutants();
+  try {
+    logSlowMutants();
+  } catch (error) {
+    console.log(`could not list the slow mutants: ${String(error)}`);
+  }
   const passed = status === 0 && (await ratchet(files, process.argv.includes("--update-baseline")));
   process.exitCode = passed ? 0 : 1;
 }
