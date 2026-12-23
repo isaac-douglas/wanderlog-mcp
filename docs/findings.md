@@ -39,7 +39,11 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 ## ShareDB versions (sharedb 9.0.0 client, `lib/client/doc.js`)
 
-The client now follows it for remote ops: below our version is a redelivery (ignored), above it is a gap. Upstream fetches the missed ops; we have never seen Wanderlog answer a fetch, so we drop the trip and subscribe afresh on a new socket, on the next use and never while a write is in flight. An op frame with an empty `op` still takes a version.
+The client now follows it for remote ops: below our version is a redelivery (ignored), above it is a gap. Upstream fetches the missed ops; we have never seen Wanderlog answer a fetch, so we drop the trip and subscribe afresh on a new socket, on the next use and never during a `submitOp` call (no op is pending during a rate-limit wait, so the hold is on the whole call). An op frame with an empty `op` still takes a version; one with no `op` at all (create, delete) marks the copy stale.
+
+The snapshot and version are taken from the `s` frame as it is read, not after `await subscribe()`: an edit in the same packet would otherwise be checked against the old version and lost for good. Tests that deliver an op only once `subscribe()` has resolved cannot see this; the fake's `editBehindNextSubscribe` and `editBeforeNextAck` send frames in one packet, and `tests/unit/e2e/random.test.ts` mixes them with other faults.
+
+A write that needs a new snapshot tries twice to read it; if both fail, the error says that later steps of the same call may not have been made.
 
 Our own op is applied to the cache as sent only if the ack's `v` is the version it was written for and nothing else had arrived; otherwise the trip is fetched afresh (upstream transforms its in-flight op instead; a new snapshot needs no json0 transform in `src` and no assumption that Wanderlog transforms as we would). A rate-limited op is resent at the version it was written for, so that the server moves it past edits made during the backoff.
 

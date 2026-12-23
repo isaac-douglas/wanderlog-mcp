@@ -52,7 +52,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 
 - **Read:** tool → `tripCache.read` (warm snapshot; else subscribe, falling back to REST after 5 s) → formatter. Only `get_trip` does this: the other read tools use `tripCache.get`, and `search_places` and all writes use `getEntry`; both wait for the subscription.
 - **Write:** tool → `submitOp` (per-trip lock, cache entry) → resolve targets in `entry.snapshot` → build JSON0 ops → `submit` (waits for ack, retries rate limits) → `tripCache.applyLocalOp`. Other clients' ops arrive as `remoteOp` events and are applied to the snapshot.
-- **Versions** (as ShareDB's client, `lib/client/doc.js`): a remote op below our version is dropped, one above it is a gap. After a gap, or an ack at another version than the op was written for, the trip is subscribed afresh: inside `submit` for the writer, otherwise on the next use (never while a write is in flight).
+- **Versions** (as ShareDB's client, `lib/client/doc.js`): a remote op below our version is dropped, one above it is a gap. After a gap, a frame with no `op` (create, delete), or an ack at another version than the op was written for, the trip is subscribed afresh: inside `submit` for the writer (tried twice), otherwise on the next use (never during a `submitOp` call, rate-limit waits included). `ws` hands over every frame of a packet at once, so whatever a frame establishes is set in `handleFrame`, not after an `await`.
 
 ### Adding a tool
 
