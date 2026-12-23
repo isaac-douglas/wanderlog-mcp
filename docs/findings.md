@@ -8,7 +8,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes, in this order: `{ops}` rich text ignored; duplicate and conflicting ops; write verification; the rest.
 4. Remaining gaps (#2-#5, #8, #9, #11-#15).
-5. MCP: REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
+5. MCP: HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
 
@@ -92,6 +92,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 - Not confirmed live: which of these replies carry `success`: `POST /api/tripPlans`, `DELETE /api/tripPlans/{key}`, `POST /api/sessionStore`, `POST /api/placePhotos/{id}`, `POST /api/lodging/searchLodgings`, and the autocomplete, place details, geo and guides `GET`s. One without the field is taken as accepted.
 - Not confirmed live: how any endpoint but the trip list and trip read refuses.
+- Not confirmed live: whether Wanderlog's REST API ever answers 429 or 503, with or without `Retry-After`, and whether a write turned away with 429 took effect.
 
 ## First live run on GitHub, 2026-12-22 (run 51191414822): 62 passed, 6 failed. Cookie and account guard work.
 

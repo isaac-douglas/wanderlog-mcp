@@ -54,6 +54,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 | Transport             | `src/transport/rest.ts`, `sharedb.ts`        | REST calls; one WebSocket per trip                                                                                                        |
 
 - **Read:** tool → `tripCache.read` (warm snapshot; else subscribe, falling back to REST after 5 s) → formatter. Only `get_trip` does this: the other read tools use `tripCache.get`, and `search_places` and all writes use `getEntry`; both wait for the subscription.
+- **REST limits:** every request has a time limit (20 s, hotel search 45 s). Only a GET is ever sent twice (429 or 503, at most twice more, `Retry-After` honoured up to 10 s). The MCP request's cancellation (`cancellation.ts`) stops reads, never a write already sent, nor a read other calls share (`shared: true`). A new `RestClient` POST that changes nothing needs `readOnly: true`.
 - **Shutdown:** the stdio server ends when stdin ends or closes, stdout breaks or it is signalled. It first waits, up to 10 s, for calls to tools without `readOnlyHint`; HTTP mode does the same on a signal.
 - **Write:** tool → `submitOp` (per-trip lock, cache entry) → resolve targets in `entry.snapshot` → build JSON0 ops → `submit` (waits for ack, retries rate limits) → `tripCache.applyLocalOp`. Other clients' ops arrive as `remoteOp` events and are applied to the snapshot.
 

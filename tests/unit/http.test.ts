@@ -310,11 +310,11 @@ describe("HTTP authentication", () => {
     [
       "a Wanderlog outage",
       `Bearer ${SESSION_SECRET}`,
-      503,
+      500,
       502,
       "Wanderlog unavailable",
       "login check failed",
-      "Wanderlog server error 503 on GET /api/user\n",
+      "Wanderlog server error 500 on GET /api/user\n",
     ],
   ])("refuses %s", async (_case, auth, fault, status, label, logLabel, message) => {
     if (fault) fake.failNextRequest("/api/user", fault);
@@ -404,7 +404,7 @@ describe("HTTP per-user contexts", () => {
   });
 
   it("tries again after a failed login", async () => {
-    fake.failNextRequest("/api/user", 503);
+    fake.failNextRequest("/api/user", 500);
     await expect(listTrips()).resolves.toMatchObject({ status: 502 });
 
     await expect(listTrips()).resolves.toMatchObject({ status: 200 });

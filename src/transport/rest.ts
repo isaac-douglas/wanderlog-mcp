@@ -1,4 +1,5 @@
 import type { Config } from "../config.js";
+import { requestSignal } from "../cancellation.js";
 import {
   codeSuffix,
   WanderlogAuthError,
@@ -24,6 +25,63 @@ interface RequestOptions {
   body?: unknown;
   /** What a 404, or a refusal although signed in, means for this call. */
   missing?: () => WanderlogError;
+  /** A POST that changes nothing. */
+  readOnly?: boolean;
+  /** Others may be waiting for the answer, so one caller's cancelling must not stop it. */
+  shared?: boolean;
+  timeLimitMs?: number;
+}
+
+// Cold loads take 1-2 s and a hotel search about 11 s (docs/findings.md)
+const TIME_LIMIT_MS = 20_000;
+const SEARCH_TIME_LIMIT_MS = 45_000;
+/** The waits before a GET is sent again after a 429 or 503 that names none. */
+const RETRY_DELAYS_MS = [1_000, 2_000];
+/** Asked to wait longer than this, the caller is told instead. */
+const MAX_RETRY_WAIT_MS = 10_000;
+
+const CHECK_BEFORE_REPEATING = {
+  hint: "The change may or may not have gone through.",
+  followUps: ["Read the trip or the trip list to see whether it did before repeating the call."],
+};
+
+/** What Retry-After asks for, given as seconds or as a date. */
+function retryAfterMs(header: string | null): number | undefined {
+  if (header === null) return undefined;
+  const ms = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  return Number.isNaN(ms) ? undefined : Math.max(ms, 0);
+}
+
+/** Waits, or until `signal` aborts. */
+function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done);
+    if (signal?.aborted) done();
+  });
+}
+
+function rateLimited(named: string, asked: number | undefined, write: boolean): WanderlogError {
+  const wait = asked === undefined ? "a minute" : `${String(Math.ceil(asked / 1000))} s`;
+  return new WanderlogError(
+    `Wanderlog is rate limiting requests (429 on ${named})`,
+    "rate_limited",
+    write
+      ? `The change was turned away. Wait ${wait}, then check whether it is there before trying again.`
+      : `Wait ${wait}, then retry the same call.`,
+  );
+}
+
+interface Reply {
+  status: number;
+  retryAfter: string | null;
+  /** Read only from a 2xx. */
+  text: string;
 }
 
 /**
@@ -115,67 +173,123 @@ export class RestClient {
     path: string,
     opts: RequestOptions = {},
   ): Promise<Envelope<T>> {
-    const url = `${this.config.baseUrl}${path}`;
     const named = endpoint(method, path);
-    const init: Parameters<typeof fetch>[1] = {
-      method,
-      headers: this.headers(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
-      // Undefined, so no body, when there is none to send
-      body: JSON.stringify(opts.body),
-    };
+    const write = method !== "GET" && opts.readOnly !== true;
+    const cancel = opts.shared ? undefined : requestSignal.getStore();
 
-    let response: Response;
+    for (let attempt = 0; ; attempt++) {
+      if (cancel?.aborted) {
+        throw new WanderlogError(
+          `Request to ${named} was cancelled before it was sent`,
+          "cancelled",
+        );
+      }
+      const { status, retryAfter, text } = await this.exchange(method, path, opts, cancel);
+      const asked = retryAfterMs(retryAfter);
+      const delay = RETRY_DELAYS_MS[attempt];
+      // Only a GET is ever sent twice: whether a write took effect cannot be told from here
+      if (method === "GET" && (status === 429 || status === 503) && delay !== undefined) {
+        const wait = asked ?? delay;
+        if (wait <= MAX_RETRY_WAIT_MS) {
+          await pause(wait, cancel);
+          continue;
+        }
+      }
+
+      if (status === 401) {
+        throw new WanderlogAuthError();
+      }
+      // One thing may be forbidden to a valid login, so a 403 is read like any refusal: the
+      // sign-in is checked before the cookie is blamed. On that check itself it means signed out
+      if (status === 403) return { success: false } as Envelope<T>;
+      if (status === 404) {
+        throw opts.missing?.() ?? new WanderlogNotFoundError("Resource", named);
+      }
+      if (status === 429) throw rateLimited(named, asked, write);
+      if (status >= 500) {
+        throw new WanderlogError(
+          `Wanderlog server error ${String(status)} on ${named}`,
+          "upstream_error",
+          write
+            ? CHECK_BEFORE_REPEATING
+            : "This is a Wanderlog server issue; try again in a moment.",
+        );
+      }
+      if (status < 200 || status >= 300) {
+        throw new WanderlogError(
+          `Unexpected response ${String(status)} on ${named}`,
+          "unexpected_status",
+        );
+      }
+
+      let reply: unknown;
+      try {
+        reply = JSON.parse(text);
+      } catch {
+        // JSON.parse quotes the body, which might echo our headers, so its error is dropped
+      }
+      if (typeof reply !== "object" || reply === null) {
+        throw new WanderlogError(
+          `Failed to parse JSON from ${named}`,
+          "parse_error",
+          write ? CHECK_BEFORE_REPEATING : undefined,
+        );
+      }
+      return reply as Envelope<T>;
+    }
+  }
+
+  /** One request and its reply, within the time limit. */
+  private async exchange(
+    method: string,
+    path: string,
+    opts: RequestOptions,
+    cancel: AbortSignal | undefined,
+  ): Promise<Reply> {
+    const write = method !== "GET" && opts.readOnly !== true;
+    const limit = opts.timeLimitMs ?? TIME_LIMIT_MS;
+    const deadline = new AbortController();
+    const timer = setTimeout(() => {
+      deadline.abort();
+    }, limit);
+    // Stopping a write that has been sent would not undo it, only hide what it did
+    const stop = write ? undefined : cancel;
     try {
-      response = await fetch(url, init);
+      const response = await fetch(`${this.config.baseUrl}${path}`, {
+        method,
+        headers: this.headers(
+          opts.body !== undefined ? { "Content-Type": "application/json" } : {},
+        ),
+        // Undefined, so no body, when there is none to send
+        body: JSON.stringify(opts.body),
+        signal: stop ? AbortSignal.any([deadline.signal, stop]) : deadline.signal,
+      });
+      return {
+        status: response.status,
+        retryAfter: response.headers.get("retry-after"),
+        text: response.ok ? await response.text() : "",
+      };
     } catch (err) {
-      throw new WanderlogNetworkError(`Request to ${named} failed${codeSuffix(err)}`);
-    }
-
-    if (response.status === 401) {
-      throw new WanderlogAuthError();
-    }
-    // One thing may be forbidden to a valid login, so a 403 is read like any refusal: the sign-in
-    // is checked before the cookie is blamed. On that check itself it means signed out
-    if (response.status === 403) return { success: false } as Envelope<T>;
-    if (response.status === 404) {
-      throw opts.missing?.() ?? new WanderlogNotFoundError("Resource", named);
-    }
-    if (response.status >= 500) {
-      throw new WanderlogError(
-        `Wanderlog server error ${String(response.status)} on ${named}`,
-        "upstream_error",
-        "This is a Wanderlog server issue; try again in a moment.",
+      const named = endpoint(method, path);
+      if (stop?.aborted) {
+        throw new WanderlogError(`Request to ${named} was cancelled`, "cancelled");
+      }
+      const problem = deadline.signal.aborted
+        ? `timed out after ${String(limit / 1000)} s`
+        : `failed${codeSuffix(err)}`;
+      throw new WanderlogNetworkError(
+        `Request to ${named} ${problem}`,
+        write ? CHECK_BEFORE_REPEATING : undefined,
       );
+    } finally {
+      clearTimeout(timer);
     }
-    if (!response.ok) {
-      throw new WanderlogError(
-        `Unexpected response ${String(response.status)} on ${named}`,
-        "unexpected_status",
-      );
-    }
-
-    let text: string;
-    try {
-      text = await response.text();
-    } catch (err) {
-      throw new WanderlogNetworkError(`Request to ${named} failed${codeSuffix(err)}`);
-    }
-    let reply: unknown;
-    try {
-      reply = JSON.parse(text);
-    } catch {
-      // JSON.parse quotes the body, which might echo our headers, so its error is dropped
-    }
-    if (typeof reply !== "object" || reply === null) {
-      throw new WanderlogError(`Failed to parse JSON from ${named}`, "parse_error");
-    }
-    return reply as Envelope<T>;
   }
 
   async getUser(): Promise<User> {
     // Not `request`: here a refusal is the answer, and the check after one comes through here
     try {
-      const env = await this.send<{ user?: User | null }>("GET", "/api/user");
+      const env = await this.send<{ user?: User | null }>("GET", "/api/user", { shared: true });
       if (env.success === false || typeof env.user?.id !== "number") {
         throw new WanderlogAuthError(
           "No user returned for current session — cookie may be invalid",
@@ -215,7 +329,8 @@ export class RestClient {
     }>(
       "GET",
       `/api/tripPlans/${encodeURIComponent(tripKey)}?clientSchemaVersion=2&registerView=true`,
-      { missing: () => new WanderlogNotFoundError("Trip", tripKey) },
+      // The trip cache shares one load between calls
+      { missing: () => new WanderlogNotFoundError("Trip", tripKey), shared: true },
     );
     if (!env.tripPlan) {
       throw new WanderlogNotFoundError("Trip", tripKey);
@@ -261,7 +376,7 @@ export class RestClient {
       const env = await this.request<{ data?: string[] }>(
         "POST",
         `/api/placePhotos/${encodeURIComponent(place.place_id)}`,
-        { body: { place } },
+        { body: { place }, readOnly: true },
       );
       return Array.isArray(env.data) ? env.data : [];
     } catch {
@@ -312,6 +427,8 @@ export class RestClient {
     const env = await this.request<{ data?: GeoWithGoodGuides[] }>(
       "GET",
       "/api/geo/geosWithGoodGuides",
+      // search_guides shares one load between calls
+      { shared: true },
     );
     return env.data ?? [];
   }
@@ -422,7 +539,7 @@ export class RestClient {
     const env = await this.request<{ data?: LodgingSearchResponse }>(
       "POST",
       "/api/lodging/searchLodgings",
-      { body },
+      { body, readOnly: true, timeLimitMs: SEARCH_TIME_LIMIT_MS },
     );
     return env.data ?? { isComplete: true, offers: [] };
   }

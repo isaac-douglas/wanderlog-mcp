@@ -205,15 +205,15 @@ describe("stdio entry point", () => {
   });
 
   it("logs in on the first tool call after a failed probe", async () => {
-    fake.failNextRequest("/api/user", 503);
+    fake.failNextRequest("/api/user", 500);
     await start();
 
     expect(await call("wanderlog_list_trips")).toContain(queenstownTrip.key);
   });
 
   it("recovers once Wanderlog is back after two failed logins", async () => {
-    fake.failNextRequest("/api/user", 503);
-    fake.failNextRequest("/api/user", 503);
+    fake.failNextRequest("/api/user", 500);
+    fake.failNextRequest("/api/user", 500);
     await start();
     expect(await call("wanderlog_list_trips")).toContain("Could not reach Wanderlog");
 

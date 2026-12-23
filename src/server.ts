@@ -1,6 +1,7 @@
 import { McpServer, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
+import { requestSignal } from "./cancellation.js";
 import type { AppContext } from "./context.js";
 import { loginFailureStatus, WanderlogAuthError, WanderlogError } from "./errors.js";
 import { trackWrite } from "./lifecycle.js";
@@ -213,8 +214,10 @@ export function toolRegistrar(server: McpServer, ctx: AppContext) {
     const counted = config.annotations.readOnlyHint
       ? guarded
       : (args: ToolArgs<Schema>) => trackWrite(guarded(args));
+    const cancellable = (args: ToolArgs<Schema>, extra: { signal: AbortSignal }) =>
+      requestSignal.run(extra.signal, () => counted(args));
     // The SDK's callback type is conditional on the schema, which TS cannot resolve while generic.
-    server.registerTool(name, config, counted as ToolCallback<Schema>);
+    server.registerTool(name, config, cancellable as ToolCallback<Schema>);
   };
 }
 

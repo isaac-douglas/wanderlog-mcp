@@ -23,8 +23,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// Retry-After of a minute, so that nothing is sent again
 const json = (body: unknown, status = 200) =>
-  Promise.resolve(new Response(JSON.stringify(body), { status }));
+  Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Retry-After": "60" } }));
 
 async function thrown(run: () => Promise<unknown>): Promise<Error> {
   try {
@@ -60,7 +61,7 @@ const failures: Failure[] = [
   [
     "an unexpected status",
     () => fetchSpy.mockImplementation(() => json({}, 429)),
-    (method) => `Unexpected response 429 on ${method} /api/tripPlans/{key}`,
+    (method) => `Wanderlog is rate limiting requests (429 on ${method} /api/tripPlans/{key})`,
   ],
   [
     "an unreadable body",
