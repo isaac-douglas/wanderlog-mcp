@@ -481,6 +481,7 @@ describe("search_guides whole replies", () => {
       { id: 4, name: "D", popularity: 4 },
       { id: 5, name: "E", popularity: 5 },
       { id: 6, name: "F", popularity: 6 },
+      { id: 7, name: "Also unranked" },
     ];
     const offered = (id: number, name: string) => ({
       geo_id: id,
@@ -529,6 +530,7 @@ describe("search_guides whole replies", () => {
             { id: 1, name: "Unranked", ...at },
             { id: 2, name: "Top", popularity: 9, ...at },
             { id: 3, name: "Second", popularity: 5, countryName: "Laos", ...at },
+            { id: 4, name: "Also unranked", ...at },
           ]),
       }),
       { destination: "x" },
