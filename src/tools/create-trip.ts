@@ -88,14 +88,22 @@ export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResul
       privacy: args.privacy ?? "private",
     });
 
-    const locationLabel = top.stateName
-      ? `${top.name}, ${top.stateName}, ${String(top.countryName)}`
-      : `${top.name}, ${top.countryName ?? ""}`.trim().replace(/,\s*$/, "");
-    const days = result.key
-      ? Math.round(
-          (new Date(args.end_date).getTime() - new Date(args.start_date).getTime()) / 86_400_000,
-        ) + 1
-      : 0;
+    if (!result.key) {
+      throw new WanderlogError(
+        "Wanderlog returned no key for the new trip, so it is not known whether the trip was created",
+        "create_failed",
+        "Check wanderlog_list_trips before creating it again, so that it is not made twice.",
+      );
+    }
+
+    const locationLabel = [top.name, top.stateName, top.countryName]
+      .map((part) => part?.trim())
+      .filter(Boolean)
+      .join(", ");
+    const days =
+      Math.round(
+        (new Date(args.end_date).getTime() - new Date(args.start_date).getTime()) / 86_400_000,
+      ) + 1;
     const text = [
       `Created "${result.title}" for ${locationLabel}. Dates: ${args.start_date} → ${args.end_date} (${String(days)} days). Key: ${result.key}`,
       ``,
