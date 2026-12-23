@@ -509,7 +509,6 @@ describe("moveBlock replies", () => {
       '"Someday"',
     ],
     ["a list that carries a date", { mode: "placeList", date: "2026-05-03" }, '"Places to visit"'],
-    ["a section with no heading", { heading: "" }, '"normal"'],
   ])("names %s", async (_case, change, label) => {
     const trip = lisbonTrip();
     Object.assign(must(trip.itinerary.sections[S.places]), change);
@@ -518,6 +517,21 @@ describe("moveBlock replies", () => {
 
     expect(result).toEqual(
       success(`Moved Castle from position 1 to position 2 in ${label} of "Lisbon Getaway".`),
+    );
+  });
+});
+
+// Known bug (docs/findings.md): a list with no heading is named by its type, "normal"
+describe("moveBlock in a list with no heading", () => {
+  it.fails("calls it untitled", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.places]).heading = "";
+    const world = toolContext(trip);
+
+    const result = await moveBlock(world.ctx, { trip_key: "T", block: "Castle", position: 2 });
+
+    expect(reply(result)).toEqual(
+      success('Moved Castle from position 1 to position 2 in "(untitled)" of "Lisbon Getaway".'),
     );
   });
 });

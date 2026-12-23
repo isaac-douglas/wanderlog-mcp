@@ -276,9 +276,23 @@ describe("reorder_places replies", () => {
   });
 });
 
+/** Lisbon without its Notes section, so the custom lists are Food (3), Sights (4) and Bars (5). */
+function threeLists(): TripPlan {
+  const trip = lisbonTrip();
+  trip.itinerary.sections.splice(S.sights + 1, 0, {
+    id: 16,
+    type: "normal",
+    mode: "placeList",
+    heading: "Bars",
+    date: null,
+    blocks: [],
+  });
+  trip.itinerary.sections.splice(S.notes, 1);
+  return trip;
+}
+
 describe("reorder_sections replies", () => {
-  // Lisbon's custom lists are Notes (section 0), Food (4) and Sights (5)
-  const move = async (section: string, position: number, trip = lisbonTrip()) => {
+  const move = async (section: string, position: number, trip = threeLists()) => {
     const world = toolContext(trip);
     const result = await reorderSections(world.ctx, { trip_key: "T", section, position });
     return { ...world, result: reply(result) };
@@ -289,12 +303,12 @@ describe("reorder_sections replies", () => {
     );
 
   it.each([
-    ["Notes", 2, 0, 4],
-    ["Notes", 3, 0, 5],
-    ["Food", 1, 4, 0],
-    ["Food", 3, 4, 5],
-    ["Sights", 1, 5, 0],
-    ["Sights", 2, 5, 4],
+    ["Food", 2, 3, 4],
+    ["Food", 3, 3, 5],
+    ["Sights", 1, 4, 3],
+    ["Sights", 3, 4, 5],
+    ["Bars", 1, 5, 3],
+    ["Bars", 2, 5, 4],
   ])("moves %s to %i", async (heading, position, from, to) => {
     const { result, submitted, snapshot } = await move(heading, position);
 
@@ -302,14 +316,14 @@ describe("reorder_sections replies", () => {
     expect(submitted).toEqual([[{ p: [...SECTIONS, from], lm: to }]]);
     const lists = snapshot()
       .itinerary.sections.map((s) => s.heading)
-      .filter((h) => ["Notes", "Food", "Sights"].includes(h));
+      .filter((h) => ["Food", "Sights", "Bars"].includes(h));
     expect(lists[position - 1]).toBe(heading);
   });
 
   it.each([
-    ["Notes", 1],
-    ["Food", 2],
-    ["Sights", 3],
+    ["Food", 1],
+    ["Sights", 2],
+    ["Bars", 3],
   ])("sends nothing when %s is already at %i", async (heading, position) => {
     const { result, submitted } = await move(heading, position);
 
@@ -317,23 +331,32 @@ describe("reorder_sections replies", () => {
     expect(submitted).toEqual([]);
   });
 
+  // Known bug (docs/findings.md): the Notes section counts as a custom list
+  it.fails("does not treat Notes as a custom list", async () => {
+    const { result } = await move("Notes", 2, lisbonTrip());
+
+    expect(result).toEqual(
+      failure('Section "Notes" is not a custom list and cannot be reordered with this tool.'),
+    );
+  });
+
   it("puts the list right before the one that now follows it, past sections in between", async () => {
-    const trip = lisbonTrip();
-    const [notes, flights, hotels, places, food, sights, ...days] = trip.itinerary.sections;
-    trip.itinerary.sections = [notes, flights, food, hotels, sights, places, ...days].map((s) =>
+    const trip = threeLists();
+    const [flights, hotels, places, food, sights, bars, ...days] = trip.itinerary.sections;
+    trip.itinerary.sections = [flights, food, hotels, sights, places, bars, ...days].map((s) =>
       must(s),
     );
 
-    const { result, submitted } = await move("Notes", 2, trip);
+    const { result, submitted } = await move("Food", 2, trip);
 
-    expect(result).toEqual(placed("Notes", 2));
-    expect(submitted).toEqual([[{ p: [...SECTIONS, 0], lm: 3 }]]);
+    expect(result).toEqual(placed("Food", 2));
+    expect(submitted).toEqual([[{ p: [...SECTIONS, 1], lm: 4 }]]);
   });
 
   it("accepts position 1 for the only custom list", async () => {
-    const trip = lisbonTrip();
+    const trip = threeLists();
     trip.itinerary.sections = trip.itinerary.sections.filter(
-      (_section, index) => index !== S.notes && index !== S.sights,
+      (section) => !["Sights", "Bars"].includes(section.heading),
     );
 
     const { result, submitted } = await move("Food", 1, trip);
@@ -342,29 +365,33 @@ describe("reorder_sections replies", () => {
     expect(submitted).toEqual([]);
   });
 
+  // Undecided: a new trip has a second default list headed "", and whether these tools
+  // should treat it as a custom list is not settled. This records what they do today.
   it("can place an untitled list", async () => {
-    const trip = lisbonTrip();
-    must(trip.itinerary.sections[S.sights]).heading = "";
-    for (const day of [S.day1, S.day2, S.day3]) {
-      must(trip.itinerary.sections[day]).heading = `Day ${String(day)}`;
+    const trip = threeLists();
+    for (const section of trip.itinerary.sections) {
+      if (section.mode === "dayPlan") section.heading = `Day ${String(section.date)}`;
+      if (section.heading === "Sights") section.heading = "";
     }
 
     expect((await move(" ", 3, trip)).result).toEqual(placed("(untitled)", 3));
   });
 
   const twoFoods = () => {
-    const trip = lisbonTrip();
-    must(trip.itinerary.sections[S.sights]).heading = "Food";
+    const trip = threeLists();
+    for (const section of trip.itinerary.sections) {
+      if (section.heading === "Sights") section.heading = "Food";
+    }
     return trip;
   };
 
   it.each([
     [
       "an unknown section",
-      "Bars",
+      "Cafes",
       1,
-      lisbonTrip(),
-      'Section "Bars" not found in trip "Lisbon Getaway".',
+      threeLists(),
+      'Section "Cafes" not found in trip "Lisbon Getaway".',
     ],
     [
       "an ambiguous section",
@@ -377,14 +404,14 @@ describe("reorder_sections replies", () => {
       "a system section",
       "Flights",
       1,
-      lisbonTrip(),
+      threeLists(),
       'Section "Flights" is not a custom list and cannot be reordered with this tool.',
     ],
     [
       "a position past the custom lists",
       "Food",
       4,
-      lisbonTrip(),
+      threeLists(),
       "Custom-list position must be an integer from 1 to 3; received 4.",
     ],
   ])("refuses %s", async (_case, heading, position, trip, message) => {
@@ -398,11 +425,11 @@ describe("reorder_sections replies", () => {
     ["the order did not change", (trip) => trip],
     ["the lists are gone", (trip) => ({ ...trip, itinerary: { sections: [] } })],
   ])("reports a list that is not where asked when %s", async (_case, apply) => {
-    const world = toolContext(lisbonTrip(), { apply });
+    const world = toolContext(threeLists(), { apply });
 
     const result = await reorderSections(world.ctx, {
       trip_key: "T",
-      section: "Food",
+      section: "Sights",
       position: 1,
     });
 

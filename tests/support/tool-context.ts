@@ -1,5 +1,7 @@
 // An AppContext for calling one tool handler directly: the trip cache is a single in-memory
 // snapshot and every submitted op is recorded. Tests that need the real transport use harness.ts.
+// Unlike the real cache: getEntry returns the same entry even after invalidate (which is only
+// recorded), and entry.version never moves.
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import type { ToolResult } from "../../src/tools/tool-result.ts";

@@ -1,4 +1,4 @@
-// What an agent is told about each tool: every parameter's rules, and the words it relies on.
+// What an agent is told about each tool: every parameter's constraints, and the rules it must follow.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -19,8 +19,8 @@ const names = { type: "array", items: text };
 
 interface Definition {
   tool: string;
-  opens: string;
-  closes: string;
+  /** Sentences of the description an agent has to act on. */
+  rules: string[];
   required: string[];
   params: Record<string, [rules: object, says: string]>;
 }
@@ -28,8 +28,11 @@ interface Definition {
 const DEFINITIONS: Definition[] = [
   {
     tool: "search_hotels",
-    opens: "Search Wanderlog's hotel aggregator",
-    closes: "keep token usage low.",
+    rules: [
+      "Specify exactly one of destination or geo_id",
+      "re-call with one of those geo_ids",
+      "Use response_format='detailed'",
+    ],
     required: ["check_in", "check_out"],
     params: {
       destination: [name, "Free-text destination"],
@@ -98,8 +101,11 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "move_block",
-    opens: "Moves an existing place or reservation block",
-    closes: "for a more specific retry.",
+    rules: [
+      "Choose exactly one destination",
+      "notes and checklists cannot be used as before/after targets",
+      "Cross-section moves are not supported",
+    ],
     required: ["trip_key", "block"],
     params: {
       trip_key: [name, "containing the block"],
@@ -111,8 +117,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "update_trip_dates",
-    opens: "Changes the date range",
-    closes: "per-day sections are added/removed.",
+    rules: ["refuses by default", "Pass force: true to override"],
     required: ["trip_key", "start_date", "end_date"],
     params: {
       trip_key: [name, "The trip to update"],
@@ -123,8 +128,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "update_section",
-    opens: "Renames the heading of a custom section",
-    closes: "another undated section.",
+    rules: ["must identify exactly one section", "must not duplicate another undated section"],
     required: ["trip_key", "section", "heading"],
     params: {
       trip_key: [name, "section to update"],
@@ -134,8 +138,11 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "move_place",
-    opens: "Moves an existing place to a custom/undated list",
-    closes: "omitted means last.",
+    rules: [
+      "Provide exactly one of target_section and target_day",
+      "must resolve uniquely",
+      "omitted means last",
+    ],
     required: ["trip_key", "place_ref"],
     params: {
       trip_key: [name, "place to move"],
@@ -147,8 +154,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "create_trip",
-    opens: "Creates a new Wanderlog trip",
-    closes: "subsequent tool calls.",
+    rules: ["created empty (no places yet)", "Returns the new trip key"],
     required: ["destination", "start_date", "end_date"],
     params: {
       destination: [name, "City or region name"],
@@ -163,8 +169,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "add_section",
-    opens: "Adds a new custom section",
-    closes: "without making a change.",
+    rules: ["must be unique among undated sections", "rejected without making a change"],
     required: ["trip_key"],
     params: {
       trip_key: [name, "add the section to"],
@@ -174,8 +179,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "search_places",
-    opens: "Search for real-world places",
-    closes: "for downstream actions.",
+    rules: ["not global", "call again with detailed format to get place_ids"],
     required: ["trip_key", "query"],
     params: {
       trip_key: [name, "geographically biased"],
@@ -188,8 +192,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "sort_day",
-    opens: "Puts the timed stops",
-    closes: "already in order.",
+    rules: ["Only blocks that have a start time move", "keep their exact positions"],
     required: ["trip_key", "day"],
     params: {
       trip_key: [name, "day to sort"],
@@ -198,8 +201,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "reorder_sections",
-    opens: "Moves one custom section/list",
-    closes: "without making changes.",
+    rules: ["are not reorder targets", "Duplicate section headings are rejected"],
     required: ["trip_key", "section", "position"],
     params: {
       trip_key: [name, "list to reorder"],
@@ -209,8 +211,10 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "search_guides",
-    opens: "Lists user-written Wanderlog travel guides",
-    closes: "full content of one guide.",
+    rules: [
+      "Specify exactly one of destination or geo_id",
+      "Pass the returned guide_key to wanderlog_get_guide",
+    ],
     required: [],
     params: {
       destination: [name, "Free-text destination"],
@@ -223,8 +227,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "delete_section",
-    opens: "Deletes a custom section",
-    closes: "without deleting either one.",
+    rules: ["are permanently removed", "are protected and cannot be removed"],
     required: ["trip_key", "section"],
     params: {
       trip_key: [name, "delete the section from"],
@@ -233,8 +236,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "reorder_places",
-    opens: "Moves one place to a new position",
-    closes: "moves it to the end.",
+    rules: ["Provide exactly one of section and day", "1-based among place blocks"],
     required: ["trip_key", "place_ref", "position"],
     params: {
       trip_key: [name, "list or day to reorder"],
@@ -246,8 +248,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "rename_day",
-    opens: "Renames the heading/subheading",
-    closes: "auto-generated heading.",
+    rules: ["Pass an empty string"],
     required: ["trip_key", "day", "heading"],
     params: {
       trip_key: [name, "day to rename"],
@@ -257,8 +258,10 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "get_guide",
-    opens: "Fetches the full content of a public Wanderlog guide",
-    closes: "use wanderlog_get_trip instead.",
+    rules: [
+      "Pass the guide_key from a wanderlog_search_guides response",
+      "use wanderlog_get_trip instead",
+    ],
     required: ["guide_key"],
     params: {
       guide_key: [name, "Guide's viewKey"],
@@ -285,12 +288,13 @@ describe("tool definitions", () => {
     await server.close();
   });
 
-  it.each(DEFINITIONS)("$tool", ({ tool, opens, closes, required, params }) => {
+  it.each(DEFINITIONS)("$tool", ({ tool, rules, required, params }) => {
     const published = must(tools.find((candidate) => candidate.name === `wanderlog_${tool}`));
 
     const description = must(published.description);
-    expect(description.slice(0, opens.length)).toBe(opens);
-    expect(description.slice(-closes.length)).toBe(closes);
+    expect(description).toBe(description.trim());
+    const unwrapped = description.replace(/\s+/g, " ");
+    for (const rule of rules) expect(unwrapped).toContain(rule);
     expect(published.inputSchema.required ?? []).toEqual(required);
     expect(published.inputSchema.properties).toEqual(
       Object.fromEntries(

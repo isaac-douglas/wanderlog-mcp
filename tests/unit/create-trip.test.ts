@@ -92,12 +92,11 @@ describe("create_trip", () => {
     );
   });
 
-  it("claims no days when Wanderlog returns no key", async () => {
+  // Known bug (docs/findings.md): reported as a trip created with "(0 days). Key: "
+  it.fails("reports an error when Wanderlog returns no key", async () => {
     const world = setup([LISBON], "");
 
-    expect(reply(await createTrip(world.ctx, DATES))).toEqual(
-      success(created("Lisbon, Portugal", "(0 days). Key: ")),
-    );
+    expect(reply(await createTrip(world.ctx, DATES)).isError).toBe(true);
   });
 
   it("allows a one-day trip", async () => {
@@ -105,7 +104,8 @@ describe("create_trip", () => {
 
     const result = await createTrip(world.ctx, { ...DATES, end_date: "2026-05-03" });
 
-    expect(reply(result).text).toContain("2026-05-03 → 2026-05-03 (1 days)");
+    // "1 days" is a known cosmetic bug, so either wording will do
+    expect(reply(result).text).toMatch(/2026-05-03 → 2026-05-03 \(1 days?\)/);
   });
 
   it("refuses an end before the start without searching", async () => {

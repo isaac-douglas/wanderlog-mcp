@@ -9,7 +9,7 @@ import type { TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
 import { must } from "../support/must.ts";
 import { failure, reply, success, toolContext } from "../support/tool-context.ts";
-import { lisbonTrip, newSection, S } from "../support/trips.ts";
+import { lisbonTrip, newSection, noteBlock, placeBlock, S } from "../support/trips.ts";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);
@@ -351,12 +351,26 @@ const SECTIONS = ["itinerary", "sections"];
 const added = (heading: string) => newSection("normal", heading, "map-marker", "#3498db", []);
 const SEE = "Use wanderlog_get_trip to see available sections.";
 
-/** Lisbon whose only untitled section is the Sights list; " " refers to it. */
+/**
+ * Lisbon whose only untitled section is the Sights list; " " refers to it. Undecided: a new
+ * trip has a second default list headed "", and whether these tools should treat it as a
+ * custom list is not settled. Tests using this record what they do today.
+ */
 function untitledSights(): TripPlan {
   const trip = headed("Places to visit", "");
   for (const day of [S.day1, S.day2, S.day3]) {
     must(trip.itinerary.sections[day]).heading = `Day ${String(day)}`;
   }
+  return trip;
+}
+
+/** Lisbon whose Food list holds a note and a place. */
+function stockedFood(): TripPlan {
+  const trip = lisbonTrip();
+  must(trip.itinerary.sections[S.food]).blocks = [
+    noteBlock(900, "Try the tarts\n"),
+    placeBlock(901, "Bakery"),
+  ];
   return trip;
 }
 
@@ -573,7 +587,7 @@ describe("delete_section", () => {
   };
 
   it.each([
-    ["Food", lisbonTrip(), S.food, "Food"],
+    ["Food", stockedFood(), S.food, "Food"],
     [" ", untitledSights(), S.sights, "(untitled)"],
   ])("deletes %j whole", async (section, trip, index, label) => {
     const { result, submitted } = await remove(section, trip);
@@ -607,12 +621,18 @@ describe("delete_section", () => {
       "Day sections cannot be deleted here. Use wanderlog_update_trip_dates to change the trip's date range instead.",
     ],
     ["a system section", "Flights", lisbonTrip(), protectedSection("Flights")],
-    ["a default list with no heading", "places", headed(""), protectedSection("normal")],
   ])("refuses to delete %s", async (_case, section, trip, message) => {
     const { result, submitted } = await remove(section, trip);
 
     expect(result).toEqual(failure(message));
     expect(submitted).toEqual([]);
+  });
+
+  // Known bug (docs/findings.md): a list with no heading is named by its type, "normal"
+  it.fails("calls a protected list with no heading untitled", async () => {
+    const { result } = await remove("places", headed(""));
+
+    expect(result).toEqual(failure(protectedSection("(untitled)")));
   });
 
   it("reports a section that is still there afterwards", async () => {
