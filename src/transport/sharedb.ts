@@ -304,6 +304,14 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     if (frame.a === "s") {
       const pending = this.subscribePending;
       if (pending) {
+        // Taken here, not where subscribe() resumes: ws hands over every frame of a packet at
+        // once, so an edit right behind the snapshot is read before any awaiting code runs
+        const { data } = frame as SubscribeAckFrame;
+        if (data) {
+          this.snapshot = data.data;
+          this._version = data.v;
+          this.diverged = false;
+        }
         this.subscribePending = undefined;
         clearTimeout(pending.timer);
         pending.resolve(frame);
@@ -451,11 +459,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       throw new WanderlogError("Subscribe ack missing snapshot", "subscribe_failed");
     }
 
-    this.snapshot = ack.data.data;
-    this._version = ack.data.v;
-    this.diverged = false;
     this.subscribed = true;
-    return this.snapshot;
+    return ack.data.data;
   }
 
   /**

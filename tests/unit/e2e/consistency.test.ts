@@ -680,3 +680,42 @@ describe("authentication and upstream failures", () => {
     expect((await w.call("wanderlog_list_trips")).isError).toBe(false);
   });
 });
+
+describe("frames that arrive together or out of turn", () => {
+  it("shows an edit sent in the same packet as the snapshot", async () => {
+    const w = await world();
+    w.fake.editBehindNextSubscribe(insertNote(S.day2, "Behind"));
+
+    await readTrip(w);
+    await w.fake.flush();
+
+    expect(await readTrip(w)).toContain("📝 Behind");
+    await w.expectInSync(KEY);
+  });
+
+  it("shows an edit sent right behind the snapshot that follows a raced write", async () => {
+    const w = await world();
+    await readTrip(w);
+    w.fake.beforeNextOp(() => {
+      w.fake.editAsOtherClient(KEY, insertNote(S.food, "Theirs"));
+    });
+    w.fake.editBehindNextSubscribe(insertNote(S.places, "Behind"));
+
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+    await w.fake.flush();
+
+    expect(await readTrip(w)).toContain("📝 Behind");
+    await w.expectInSync(KEY);
+  });
+
+  it("refetches when a later edit overtakes our ack", async () => {
+    const w = await world();
+    await readTrip(w);
+    w.fake.editBeforeNextAck(insertNote(S.food, "Later"));
+
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+
+    expect(w.fake.subscribeCount).toBe(2);
+    await w.expectInSync(KEY);
+  });
+});
