@@ -31,4 +31,16 @@ describe("place, note, checklist and trip tool metadata", () => {
       .map(([param]) => param);
     expect(undocumented).toEqual([]);
   });
+
+  it.each<[string, string, unknown]>([
+    ["get_trip", "response_format", "concise"],
+    ["list_trips", "response_format", "concise"],
+    ["get_trip_url", "mode", "edit"],
+    ["set_checklist_item", "checked", true],
+  ])("tells the agent what %s assumes for %s", async (name, param, value) => {
+    const w = await startWorld();
+    const { tools } = await w.client.listTools();
+    const tool = must(tools.find((t) => t.name === `wanderlog_${name}`));
+    expect(tool.inputSchema.properties?.[param]).toMatchObject({ default: value });
+  });
 });
