@@ -902,6 +902,7 @@ describe("resolveGeo shape", () => {
           { id: 1, name: "Obscure", ...at },
           { id: 2, name: "Top", popularity: 9, ...at },
           { id: 3, name: "Second", popularity: 5, countryName: "Laos", bounds: BOUNDS, ...at },
+          { id: 4, name: "Also obscure", ...at },
         ]),
     });
 
