@@ -46,14 +46,6 @@ describe("removePlace", () => {
   it.each<[string, (s: Section) => void, string]>([
     ["a dated list by its heading", (s) => void (s.date = "2026-05-03"), '"Food"'],
     ["an undated day by its heading", (s) => void (s.mode = "dayPlan"), '"Food"'],
-    [
-      "an unheaded list of an unknown kind",
-      (s) => {
-        s.heading = "";
-        Reflect.deleteProperty(s, "type");
-      },
-      '"section"',
-    ],
   ])("names %s", async (_what, change, from) => {
     const trip = lisbonTrip();
     section(trip, S.food).blocks.push(placeBlock(901, "Kiosk"));
@@ -63,15 +55,19 @@ describe("removePlace", () => {
     expect(await remove(w, "Kiosk")).toEqual(removed("Kiosk", from));
   });
 
-  // BUG: formatLocation falls back to the section's internal type, so the untitled list is
-  // reported as "normal", which no tool accepts as a section name
-  it.fails("does not call the untitled list by its internal type", async () => {
+  // BUG: formatLocation falls back to the section's internal type, so an untitled list is
+  // reported as "normal" (or "section"), which no tool accepts as a section name
+  it.fails.each<[string, (s: Section) => void]>([
+    ["its internal type", () => undefined],
+    ["a stand-in word", (s) => void Reflect.deleteProperty(s, "type")],
+  ])("does not call an untitled list by %s", async (_what, change) => {
     const trip = lisbonTrip();
     section(trip, S.food).blocks.push(placeBlock(901, "Kiosk"));
     section(trip, S.food).heading = "";
+    change(section(trip, S.food));
     const w = await toolWorld(trip);
 
-    expect((await remove(w, "Kiosk")).text).not.toContain('"normal"');
+    expect((await remove(w, "Kiosk")).text).not.toMatch(/from "(normal|section)"/);
   });
 
   it("says how to recover when nothing matches", async () => {
