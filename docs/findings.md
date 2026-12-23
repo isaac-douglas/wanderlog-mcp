@@ -4,7 +4,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 
 ## Order of work
 
-1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks over all of `src` and `tests`, no blanket disables.
+1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline.
 3. Fixes, in this order: cookie leak; `{ops}` rich text ignored; `success: false` and expired logins; duplicate and conflicting ops; write verification; the rest.
 4. Remaining gaps (#2-#5, #8, #9, #11-#15).
@@ -46,6 +46,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - If it can't be confirmed, say so plainly in the tool result; never report success.
 - Never auto-revert or "repair" content we didn't write (could be another editor's change).
 - Measure added latency before deciding whether to check every write or only after signs of concurrency.
+- move_place checks only our local copy after a move, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here.
 - Test with the fake server's opt-in lost-ack / applied-but-rejected / stored-twice controls, then live.
 
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
@@ -71,7 +72,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - ot/apply.ts:28 errors expose internal ShareDB paths.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
 - Cosmetic: "1 items", "1 days".
-- Raw IDs/paths reach the LLM: `block #<id>` (annotate-place.ts:91,110; add-expense.ts:88), ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
+- Raw IDs/paths reach the LLM: `block #<id>` (annotate-place.ts:89,103; add-expense.ts:88), ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
 - RestClient never checks `success`: a 200 with success:false passes for delete and currency calls.
 - Bare `{code}` frames fail all pending ops without checking seq (invariant 10).
 - probe.mjs sends WANDERLOG_COOKIE unnormalized (no connect.sid= prefix for the .env.example form).
@@ -111,3 +112,9 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 ## Third live run, 2026-12-22 (run 51198557546): 69 passed, 1 failed, 1 expected failure
 
 - "remove_journal deletes the stop" failed: the stop was still there when read back. It passed in the first two runs. Cause unknown; a lost write by the service or a stale read are candidates. Investigate with the write-verification work.
+
+## Found while applying the strictest lint set (behaviour left as it was)
+
+- `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
+- tools/create-trip.ts: a geo with a state but no country is labelled "Town, State, null" (or "undefined").
+- formatters/trip-summary.ts: a hotel with no check-out prints "null" (the "out null" bug above).

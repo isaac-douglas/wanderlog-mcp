@@ -1,9 +1,11 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- assertions poke at loosely typed trip JSON */
 import { describe, expect, it, vi } from "vitest";
 import { startWorld, type World } from "../../support/harness.ts";
 import {
   addedBy,
   anyId,
+  blockAt,
+  blocksOf,
+  hasText,
   CATALOG,
   KEY,
   LISBON,
@@ -17,11 +19,12 @@ import {
   S,
   text,
 } from "../../support/trips.ts";
-import type { TripPlan } from "../../../src/types.ts";
+import { isChecklistBlock, isPlaceBlock, type TripPlan } from "../../../src/types.ts";
+import { must } from "../../support/must.ts";
 
 // Behaviour beyond the one success and one failure per tool in tools.test.ts.
 const trip_key = KEY;
-type Change = (trip: any) => void;
+type Change = (trip: TripPlan) => void;
 
 async function world(trip: TripPlan = lisbonTrip()) {
   const w = await startWorld({ trip, geos: [LISBON] });
@@ -30,8 +33,6 @@ async function world(trip: TripPlan = lisbonTrip()) {
   return Object.assign(w, { before: trip });
 }
 
-const blocks = (trip: TripPlan, section: number) =>
-  trip.itinerary.sections[section]!.blocks as any[];
 /** A successful write whose cached snapshot still matches the server. */
 async function ok(w: World, tool: string, args: Record<string, unknown> = {}): Promise<string> {
   const result = await w.call(tool, { trip_key, ...args });
@@ -53,7 +54,7 @@ describe("repeated edits never duplicate text", () => {
       "annotate_place replaces a place note",
       [annotate("Bring water"), annotate("Water\nand hat"), annotate("Only **this**")],
       (t) =>
-        (blocks(t, S.day1)[0].text.ops = [
+        (blockAt(t, S.day1, 0, hasText).text.ops = [
           { insert: "Only " },
           { insert: "this", attributes: { bold: true } },
           { insert: "\n" },
@@ -62,22 +63,24 @@ describe("repeated edits never duplicate text", () => {
     [
       "edit_note replaces a substring twice",
       [editNote("tram 15", "bus 15"), editNote("bus 15", "metro")],
-      (t) => (blocks(t, S.day1)[1].text.ops = noteOps("Take metro")),
+      (t) => (blockAt(t, S.day1, 1, hasText).text.ops = noteOps("Take metro")),
     ],
     [
       "edit_note deletes a substring",
       [editNote(" for trams", "")],
-      (t) => (blocks(t, S.notes)[0].text.ops = noteOps("Carry cash")),
+      (t) => (blockAt(t, S.notes, 0, hasText).text.ops = noteOps("Carry cash")),
     ],
     [
       "edit_note changes a checklist item",
       [editNote("transit", "metro")],
-      (t) => (blocks(t, S.day1)[3].items[0].text.ops = noteOps("Buy metro card")),
+      (t) =>
+        (must(must(blockAt(t, S.day1, 3, isChecklistBlock).items[0]).text).ops =
+          noteOps("Buy metro card")),
     ],
     [
       "edit_note changes a checklist title",
       [editNote("day one", "Arrival")],
-      (t) => (blocks(t, S.day1)[3].title = "Arrival"),
+      (t) => (blockAt(t, S.day1, 3, isChecklistBlock).title = "Arrival"),
     ],
     [
       "edit_flight replaces its notes",
@@ -86,7 +89,7 @@ describe("repeated edits never duplicate text", () => {
         flight: "TP202",
         notes,
       })),
-      (t) => (blocks(t, S.flights)[0].text.ops = noteOps("Seat 2B")),
+      (t) => (blockAt(t, S.flights, 0, hasText).text.ops = noteOps("Seat 2B")),
     ],
     [
       "edit_journal replaces entry text",
@@ -95,7 +98,7 @@ describe("repeated edits never duplicate text", () => {
         title: "Castle",
         new_text,
       })),
-      (t) => (t.itinerary.journal.stops[0].text = text("Second")),
+      (t) => (must(must(t.itinerary.journal).stops?.[0]).text = text("Second")),
     ],
   ])("%s", async (_name, calls, change) => {
     const w = await world();
@@ -114,20 +117,25 @@ describe("repeated edits never duplicate text", () => {
 
     const item = [{ insert: "\n", attributes: { list: "bullet" } }];
     w.expectTrip(w.before, (t) => {
-      blocks(t, S.day1)[0].text.ops = [{ insert: "water" }, ...item, { insert: "hat" }, ...item];
+      blockAt(t, S.day1, 0, hasText).text.ops = [
+        { insert: "water" },
+        ...item,
+        { insert: "hat" },
+        ...item,
+      ];
     });
   });
 
   it("edit_note refuses an ambiguous or format-crossing match", async () => {
     const trip = lisbonTrip();
-    trip.itinerary.sections[S.day2]!.blocks = [
+    must(trip.itinerary.sections[S.day2]).blocks = [
       noteBlock(900, "Lunch early\n"),
       noteBlock(901, "Lunch late\n"),
       {
         id: 902,
         type: "note",
         text: { ops: [{ insert: "see " }, { insert: "map", attributes: { bold: true } }] },
-      } as any,
+      },
     ];
     const w = await world(trip);
     const edit = (old_text: string) =>
@@ -150,8 +158,8 @@ describe("repeated edits never duplicate text", () => {
   it.fails("edit_note replaces the right characters after an embedded image", async () => {
     const image = { insert: { image: "k" } };
     const trip = lisbonTrip();
-    trip.itinerary.sections[S.day2]!.blocks = [
-      { id: 900, type: "note", text: { ops: [image, { insert: "Meet at noon\n" }] } } as any,
+    must(trip.itinerary.sections[S.day2]).blocks = [
+      { id: 900, type: "note", text: { ops: [image, { insert: "Meet at noon\n" }] } },
     ];
     const w = await world(trip);
 
@@ -159,7 +167,7 @@ describe("repeated edits never duplicate text", () => {
 
     w.expectTrip(
       w.before,
-      (t) => (blocks(t, S.day2)[0].text.ops = [image, ...noteOps("Meet at one")]),
+      (t) => (blockAt(t, S.day2, 0, hasText).text.ops = [image, ...noteOps("Meet at one")]),
     );
   });
 });
@@ -178,14 +186,14 @@ describe("add_place", () => {
     );
     expect(w.fake.requestsTo("/api/placesAPI/autocomplete")).toEqual([]);
     w.expectTrip(w.before, (t) =>
-      blocks(t, S.places).push(
+      blocksOf(t, S.places).push(
         newPlaceBlock("Time Out Market", {
           text: {
             ops: [
               { insert: "Try the " },
               { insert: "pastel", attributes: { italic: true } },
               // One newline too many today; pinned below, so either is accepted here.
-              { insert: expect.stringMatching(/^\n+$/) },
+              { insert: expect.stringMatching(/^\n+$/) as string },
             ],
           },
         }),
@@ -201,7 +209,7 @@ describe("add_place", () => {
     await ok(w, "wanderlog_add_place", { place: "market", note: "Go hungry" });
 
     w.expectTrip(w.before, (t) =>
-      blocks(t, S.places).push(
+      blocksOf(t, S.places).push(
         newPlaceBlock("Time Out Market", { text: { ops: noteOps("Go hungry") } }),
       ),
     );
@@ -346,11 +354,8 @@ describe("sections that do not exist yet", () => {
     };
     w.expectTrip(w.before, (t) =>
       t.itinerary.sections.push(
-        newSection("transit", "Transit", "subway", "#17b978", [
-          transit("bus"),
-          transit("ferry"),
-        ]) as never,
-        newSection("rentalCars", "Rental cars", "car", "#38a4a6", [rental, rental]) as never,
+        newSection("transit", "Transit", "subway", "#17b978", [transit("bus"), transit("ferry")]),
+        newSection("rentalCars", "Rental cars", "car", "#38a4a6", [rental, rental]),
       ),
     );
   });
@@ -443,7 +448,10 @@ describe("dates", () => {
 
     const result = await w.call(tool, { trip_key, ...args });
 
-    expect(result).toMatchObject({ isError: true, text: expect.stringMatching(/^Invalid .*date/) });
+    expect(result).toMatchObject({
+      isError: true,
+      text: expect.stringMatching(/^Invalid .*date/) as unknown,
+    });
     w.expectTrip(w.before);
     expect(w.fake.ops).toEqual([]);
   });
@@ -470,7 +478,7 @@ describe("dates", () => {
     vi.useRealTimers();
 
     w.expectTrip(w.before, (t) =>
-      t.itinerary.budget!.expenses!.push({
+      must(must(t.itinerary.budget).expenses).push({
         id: anyId,
         amount: { amount: 4, currencyCode: "USD" },
         category: "other",
@@ -488,15 +496,18 @@ describe("dates", () => {
 
 const twoCastles = () => {
   const trip = lisbonTrip();
-  trip.itinerary.sections[S.day2]!.blocks = [
-    { id: 900, type: "place", place: place("Castle"), text: text("\n") } as any,
+  must(trip.itinerary.sections[S.day2]).blocks = [
+    { id: 900, type: "place", place: place("Castle"), text: text("\n") },
   ];
-  trip.itinerary.budget!.expenses!.push({
-    ...trip.itinerary.budget!.expenses![0]!,
+  must(must(trip.itinerary.budget).expenses).push({
+    ...must(must(must(trip.itinerary.budget).expenses)[0]),
     id: 302,
     description: "Seafood lunch",
   });
-  trip.itinerary.journal!.stops!.push({ ...trip.itinerary.journal!.stops![0]!, id: 402 });
+  must(must(trip.itinerary.journal).stops).push({
+    ...must(must(must(trip.itinerary.journal).stops)[0]),
+    id: 402,
+  });
   return trip;
 };
 
@@ -566,20 +577,20 @@ describe("ambiguous references", () => {
 
     await ok(w, "wanderlog_remove_place", { place_ref: "2nd Castle" });
 
-    w.expectTrip(w.before, (t) => blocks(t, S.day2).splice(0, 1));
+    w.expectTrip(w.before, (t) => blocksOf(t, S.day2).splice(0, 1));
   });
 });
 
 describe("reordering past other blocks", () => {
   const threePlaces = () => {
     const trip = lisbonTrip();
-    trip.itinerary.sections[S.places]!.blocks.splice(1, 0, noteBlock(900, "Between\n"));
-    trip.itinerary.sections[S.places]!.blocks.push({
+    must(trip.itinerary.sections[S.places]).blocks.splice(1, 0, noteBlock(900, "Between\n"));
+    must(trip.itinerary.sections[S.places]).blocks.push({
       id: 901,
       type: "place",
       place: place("Cathedral"),
       text: text("\n"),
-    } as any);
+    });
     return trip;
   };
 
@@ -595,8 +606,8 @@ describe("reordering past other blocks", () => {
     await ok(w, "wanderlog_reorder_places", { section: "Places to visit", place_ref, position });
 
     w.expectTrip(w.before, (t) => {
-      const list = blocks(t, S.places);
-      t.itinerary.sections[S.places]!.blocks = order.map((i) => list[i]);
+      const list = blocksOf(t, S.places);
+      must(t.itinerary.sections[S.places]).blocks = order.map((i) => must(list[i]));
     });
   });
 });
@@ -667,7 +678,10 @@ describe("requests for the state that already holds", () => {
 
     await ok(w, "wanderlog_set_checklist_item", { item: "camera", checked: false });
 
-    w.expectTrip(w.before, (t) => (blocks(t, S.day1)[3].items[1].checked = false));
+    w.expectTrip(
+      w.before,
+      (t) => (must(blockAt(t, S.day1, 3, isChecklistBlock).items[1]).checked = false),
+    );
   });
 });
 
@@ -676,7 +690,7 @@ describe("account-wide behaviour", () => {
     const shared = { ...lisbonTrip(), key: "sharedkey", id: 5, title: "Shared trip" };
     const w = await startWorld(lisbonTrip(), { trip: shared, friend: true });
     const entry = (title: string, key: string, id: number, owner: string) =>
-      `Title:    ${title}\nKey:      ${key}\nID:       ${id}\nDates:    2026-05-03 → 2026-05-05\nPlaces:   5\nEmail:    trip+${id}@wanderlog.com\nOwner:    ${owner}\nEdited:   2026-04-02T00:00:00Z`;
+      `Title:    ${title}\nKey:      ${key}\nID:       ${String(id)}\nDates:    2026-05-03 → 2026-05-05\nPlaces:   5\nEmail:    trip+${String(id)}@wanderlog.com\nOwner:    ${owner}\nEdited:   2026-04-02T00:00:00Z`;
 
     expect(await w.call("wanderlog_list_trips", { response_format: "detailed" })).toEqual({
       isError: false,
@@ -709,8 +723,8 @@ describe("account-wide behaviour", () => {
     await ok(w, "wanderlog_add_place", { place: "market" });
 
     const sent = JSON.parse(
-      w.fake.requestsTo("/api/placesAPI/autocomplete")[0]!.query.get("request")!,
-    );
+      must(must(w.fake.requestsTo("/api/placesAPI/autocomplete")[0]).query.get("request")),
+    ) as { location: unknown };
     expect(sent.location).toEqual({ latitude: LISBON.latitude, longitude: LISBON.longitude });
   });
 
@@ -747,8 +761,9 @@ describe("account-wide behaviour", () => {
   it("search_hotels polls until the results are complete", async () => {
     const w = await world();
     const real = globalThis.setTimeout;
-    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
-      real(fn, ms === 800 ? 0 : ms)) as typeof setTimeout);
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) =>
+      real(fn, ms === 800 ? 0 : ms),
+    );
     w.fake.lodgingPages = [
       { isComplete: false, offers: [] },
       { isComplete: true, offers: [] },
@@ -769,15 +784,20 @@ describe("account-wide behaviour", () => {
 describe("what get_trip shows", () => {
   it("cuts long notes and checklists at the documented lengths in concise output", async () => {
     const trip = lisbonTrip();
-    trip.itinerary.sections[S.day2]!.blocks = [
+    // Items carry no `checked`, which a variable may omit where a literal Block may not
+    const bag = {
+      id: 902,
+      type: "checklist",
+      title: "Bag",
+      items: [1, 2, 3, 4, 5, 6, 7].map((n) => ({
+        id: 90 + n,
+        text: text(`item ${String(n)}\n`),
+      })),
+    };
+    must(trip.itinerary.sections[S.day2]).blocks = [
       noteBlock(900, `${"n".repeat(250)}\n`),
       placeBlock(901, "Cathedral", { text: text(`${"p".repeat(150)}\n`) }),
-      {
-        id: 902,
-        type: "checklist",
-        title: "Bag",
-        items: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ id: 90 + n, text: text(`item ${n}\n`) })),
-      } as any,
+      bag,
     ];
     const w = await world(trip);
 
@@ -788,8 +808,8 @@ describe("what get_trip shows", () => {
 
   it("includes a section's own text and a hotel confirmation number", async () => {
     const trip = lisbonTrip();
-    Object.assign(trip.itinerary.sections[S.food]!, { text: text("Book ahead\n") });
-    (trip.itinerary.sections[S.hotels]!.blocks[0] as any).hotel.confirmationNumber = "HTL-9";
+    Object.assign(must(trip.itinerary.sections[S.food]), { text: text("Book ahead\n") });
+    must(blockAt(trip, S.hotels, 0, isPlaceBlock).hotel).confirmationNumber = "HTL-9";
     const w = await world(trip);
 
     const read = await ok(w, "wanderlog_get_trip", { response_format: "detailed" });
@@ -808,7 +828,7 @@ it("add_note stores strikethrough and links", async () => {
   });
 
   w.expectTrip(w.before, (t) =>
-    blocks(t, S.day2).push({
+    blocksOf(t, S.day2).push({
       id: anyId,
       type: "note",
       text: {
@@ -828,8 +848,8 @@ it("add_note stores strikethrough and links", async () => {
 describe("headings that cannot be targeted", () => {
   const confusing = () => {
     const trip = lisbonTrip();
-    trip.itinerary.sections[S.day2]!.heading = "Sintra";
-    trip.itinerary.sections[S.sights]!.heading = "Food";
+    must(trip.itinerary.sections[S.day2]).heading = "Sintra";
+    must(trip.itinerary.sections[S.sights]).heading = "Food";
     return trip;
   };
   const duplicated =
@@ -868,5 +888,5 @@ it.each<[string, number, number]>([
 
   await ok(w, "wanderlog_remove_place", { place_ref });
 
-  w.expectTrip(w.before, (t) => blocks(t, section).splice(index, 1));
+  w.expectTrip(w.before, (t) => blocksOf(t, section).splice(index, 1));
 });

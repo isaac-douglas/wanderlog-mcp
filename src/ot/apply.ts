@@ -3,7 +3,7 @@ import { WanderlogError } from "../errors.js";
 import { composeDelta, type DeltaOp } from "../rich-text.js";
 import type { TripPlan } from "../types.js";
 
-export type Json0Op = {
+export interface Json0Op {
   p: (string | number)[];
   li?: unknown;
   ld?: unknown;
@@ -18,7 +18,7 @@ export type Json0Op = {
   t?: string;
   /** Subtype operation payload — shape depends on `t`. */
   o?: unknown;
-};
+}
 
 type JsonContainer = Record<string, unknown> | unknown[];
 
@@ -37,26 +37,25 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function navigateParent(doc: JsonContainer, path: (string | number)[]): JsonContainer {
   let current: unknown = doc;
-  for (let i = 0; i < path.length - 1; i++) {
-    const key = path[i]!;
+  for (const [i, key] of path.slice(0, -1).entries()) {
     if (Array.isArray(current)) {
       if (typeof key !== "number") {
-        pathInvalid(path, `expected numeric index at position ${i}, got ${typeof key}`);
+        pathInvalid(path, `expected numeric index at position ${String(i)}, got ${typeof key}`);
       }
       if (key < 0 || key >= current.length) {
-        pathInvalid(path, `array index ${key} out of bounds at position ${i}`);
+        pathInvalid(path, `array index ${String(key)} out of bounds at position ${String(i)}`);
       }
       current = current[key];
     } else if (isObject(current)) {
       if (typeof key !== "string") {
-        pathInvalid(path, `expected string key at position ${i}, got ${typeof key}`);
+        pathInvalid(path, `expected string key at position ${String(i)}, got ${typeof key}`);
       }
       if (!(key in current)) {
-        pathInvalid(path, `key "${key}" missing on parent object at position ${i}`);
+        pathInvalid(path, `key "${key}" missing on parent object at position ${String(i)}`);
       }
       current = current[key];
     } else {
-      pathInvalid(path, `cannot traverse into non-container at position ${i}`);
+      pathInvalid(path, `cannot traverse into non-container at position ${String(i)}`);
     }
   }
   if (!isObject(current) && !Array.isArray(current)) {
@@ -70,9 +69,7 @@ function navigateParent(doc: JsonContainer, path: (string | number)[]): JsonCont
  * formatting attributes and embeds so the cache matches what the server stores.
  */
 function applyRichTextOp(parent: JsonContainer, key: string | number, payload: unknown): void {
-  const target = Array.isArray(parent)
-    ? parent[key as number]
-    : (parent as Record<string, unknown>)[key as string];
+  const target = Array.isArray(parent) ? parent[key as number] : parent[key as string];
 
   if (!Array.isArray(payload)) return;
   let current: DeltaOp[] = [];
@@ -85,7 +82,7 @@ function applyRichTextOp(parent: JsonContainer, key: string | number, payload: u
   if (Array.isArray(parent)) {
     parent[key as number] = newDelta;
   } else {
-    (parent as Record<string, unknown>)[key as string] = newDelta;
+    parent[key as string] = newDelta;
   }
 }
 
@@ -98,13 +95,13 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
     }
     pathInvalid(p, "op path must not be empty");
   }
+  const last = p.at(-1) ?? pathInvalid(p, "final path element is null");
 
   // ShareDB subtype ops — the `t` field names the subtype, `o` is its payload.
   // We support "rich-text" (Quill Delta compose); unknown subtypes are skipped
   // so remote ops from the UI don't crash our cache.
-  if ("t" in op && op.t !== undefined) {
+  if (op.t !== undefined) {
     const parent = navigateParent(doc, p);
-    const last = p[p.length - 1]!;
     if (op.t === "rich-text") {
       applyRichTextOp(parent, last, op.o);
     }
@@ -114,13 +111,12 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
 
   if ("r" in op) {
     const parent = navigateParent(doc, p);
-    const last = p[p.length - 1]!;
     if (Array.isArray(parent)) {
       if (typeof last !== "number") {
         pathInvalid(p, "expected numeric index for replace on array");
       }
       if (last < 0 || last >= parent.length) {
-        pathInvalid(p, `array index ${last} out of bounds for replace`);
+        pathInvalid(p, `array index ${String(last)} out of bounds for replace`);
       }
       parent[last] = op.r;
     } else {
@@ -132,9 +128,8 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
     return;
   }
 
-  if ("na" in op && op.na !== undefined) {
+  if (op.na !== undefined) {
     const parent = navigateParent(doc, p);
-    const last = p[p.length - 1]!;
     const current = Array.isArray(parent)
       ? typeof last === "number"
         ? parent[last]
@@ -155,14 +150,14 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
   }
 
   if ("si" in op || "sd" in op) {
-    const idx = p[p.length - 1]!;
+    const idx = last;
     if (typeof idx !== "number") {
       pathInvalid(p, "string op requires numeric index as final path element");
     }
     if (p.length < 2) {
       pathInvalid(p, "string op path must contain at least the string key and an index");
     }
-    const stringKey = p[p.length - 2]!;
+    const stringKey = p.at(-2) ?? pathInvalid(p, "string key path element is null");
     const stringParent = navigateParent(doc, p.slice(0, -1));
     const current = Array.isArray(stringParent)
       ? typeof stringKey === "number"
@@ -175,17 +170,17 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
       pathInvalid(p, `string op target is not a string (got ${typeof current})`);
     }
     let updated = current;
-    if ("sd" in op && op.sd !== undefined) {
+    if (op.sd !== undefined) {
       const slice = updated.slice(idx, idx + op.sd.length);
       if (slice !== op.sd) {
         pathInvalid(
           p,
-          `sd verification failed: expected "${op.sd}" at index ${idx}, found "${slice}"`,
+          `sd verification failed: expected "${op.sd}" at index ${String(idx)}, found "${slice}"`,
         );
       }
       updated = updated.slice(0, idx) + updated.slice(idx + op.sd.length);
     }
-    if ("si" in op && op.si !== undefined) {
+    if (op.si !== undefined) {
       updated = updated.slice(0, idx) + op.si + updated.slice(idx);
     }
     if (Array.isArray(stringParent)) {
@@ -197,11 +192,10 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
   }
 
   const parent = navigateParent(doc, p);
-  const last = p[p.length - 1]!;
 
   const hasLd = "ld" in op && op.ld !== undefined;
   const hasLi = "li" in op && op.li !== undefined;
-  const hasLm = "lm" in op && op.lm !== undefined;
+  const hasLm = op.lm !== undefined;
   const hasOi = "oi" in op && op.oi !== undefined;
   const hasOd = "od" in op && op.od !== undefined;
 
@@ -213,14 +207,14 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
       pathInvalid(p, "list op requires numeric final path element");
     }
 
-    if (hasLm) {
+    if (op.lm !== undefined) {
       const from = last;
-      const to = op.lm!;
+      const to = op.lm;
       if (from < 0 || from >= parent.length) {
-        pathInvalid(p, `lm source index ${from} out of bounds`);
+        pathInvalid(p, `lm source index ${String(from)} out of bounds`);
       }
       if (to < 0 || to >= parent.length) {
-        pathInvalid(p, `lm destination index ${to} out of bounds`);
+        pathInvalid(p, `lm destination index ${String(to)} out of bounds`);
       }
       const [item] = parent.splice(from, 1);
       parent.splice(to, 0, item);
@@ -229,7 +223,7 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
 
     if (hasLd) {
       if (last < 0 || last >= parent.length) {
-        pathInvalid(p, `ld index ${last} out of bounds`);
+        pathInvalid(p, `ld index ${String(last)} out of bounds`);
       }
       const existing = parent[last];
       if (op.ld !== null && !isDeepStrictEqual(existing, op.ld)) {
@@ -248,7 +242,7 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
     }
 
     if (last < 0 || last > parent.length) {
-      pathInvalid(p, `li index ${last} out of bounds`);
+      pathInvalid(p, `li index ${String(last)} out of bounds`);
     }
     parent.splice(last, 0, op.li);
     return;
@@ -268,6 +262,7 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
       if (hasOi) {
         parent[last] = op.oi;
       } else {
+        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- applying `od` means removing a JSON key named at runtime
         delete parent[last];
       }
       return;

@@ -4,11 +4,12 @@ import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { movePlace } from "../../src/tools/move-place.ts";
 import { isPlaceBlock, type TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
+import { must } from "../support/must.ts";
 
 function makeTrip(): TripPlan {
   const trip = structuredClone(checklistTrip);
-  trip.itinerary.sections[0]!.heading = "Food";
-  const source = trip.itinerary.sections[1]!.blocks[0]!;
+  must(trip.itinerary.sections[0]).heading = "Food";
+  const source = must(trip.itinerary.sections[1]?.blocks[0]);
   if (isPlaceBlock(source)) {
     source.text = { ops: [{ insert: "Keep this note\n" }] };
     source.startTime = "09:00";
@@ -21,7 +22,7 @@ function makeTrip(): TripPlan {
       confirmationNumber: "ABC123",
     };
   }
-  trip.itinerary.sections[0]!.blocks.push({
+  must(trip.itinerary.sections[0]).blocks.push({
     id: 50002,
     type: "place",
     place: { name: "Bakery Beta", place_id: "beta" },
@@ -32,6 +33,7 @@ function makeTrip(): TripPlan {
 function makeFakeContext(
   trip = makeTrip(),
   submitError?: Error,
+  afterApply?: (snapshot: TripPlan) => void,
 ): {
   ctx: AppContext;
   snapshot: () => TripPlan;
@@ -44,18 +46,20 @@ function makeFakeContext(
   const client = {
     isSubscribed: true,
     version: 1,
-    async submit(ops: Json0Op[]) {
+    submit(ops: Json0Op[]) {
       submittedOps.push(ops);
-      if (submitError) throw submitError;
+      if (submitError) return Promise.reject(submitError);
       this.version += 1;
+      return Promise.resolve();
     },
   };
   const ctx = {
     pool: { get: () => client },
     tripCache: {
-      getEntry: async () => entry,
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
+        afterApply?.(entry.snapshot);
         entry.version = version;
       },
       invalidate: () => {
@@ -74,7 +78,7 @@ function makeFakeContext(
 describe("movePlace", () => {
   it("moves the complete original block to a custom list at a requested position", async () => {
     const fake = makeFakeContext();
-    const original = structuredClone(fake.snapshot().itinerary.sections[1]!.blocks[0]!);
+    const original = structuredClone(must(fake.snapshot().itinerary.sections[1]?.blocks[0]));
     const result = await movePlace(fake.ctx, {
       trip_key: "T",
       place_ref: "La Sagrada Familia",
@@ -82,8 +86,8 @@ describe("movePlace", () => {
       position: 1,
     });
     expect(result.isError).toBeUndefined();
-    expect(fake.snapshot().itinerary.sections[1]!.blocks).toHaveLength(0);
-    const foodPlaces = fake.snapshot().itinerary.sections[0]!.blocks.filter(isPlaceBlock);
+    expect(must(fake.snapshot().itinerary.sections[1]).blocks).toHaveLength(0);
+    const foodPlaces = must(fake.snapshot().itinerary.sections[0]).blocks.filter(isPlaceBlock);
     expect(foodPlaces.map((block) => block.place.name)).toEqual([
       "La Sagrada Familia",
       "Bakery Beta",
@@ -99,7 +103,7 @@ describe("movePlace", () => {
       target_day: "day 2",
     });
     expect(moved.isError).toBeUndefined();
-    expect(valid.snapshot().itinerary.sections[3]!.blocks[0]!.id).toBe(50001);
+    expect(must(valid.snapshot().itinerary.sections[3]?.blocks[0]).id).toBe(50001);
 
     for (const target of [{ target_day: "day 9" }, { target_section: "Does not exist" }]) {
       const invalid = makeFakeContext();
@@ -115,9 +119,11 @@ describe("movePlace", () => {
 
   it("fails safely for ambiguous places and duplicate destination headings", async () => {
     const duplicatePlaceTrip = makeTrip();
-    const duplicatePlace = structuredClone(duplicatePlaceTrip.itinerary.sections[1]!.blocks[0]!);
+    const duplicatePlace = structuredClone(
+      must(duplicatePlaceTrip.itinerary.sections[1]?.blocks[0]),
+    );
     duplicatePlace.id = 50003;
-    duplicatePlaceTrip.itinerary.sections[2]!.blocks.push(duplicatePlace);
+    must(duplicatePlaceTrip.itinerary.sections[2]).blocks.push(duplicatePlace);
     const ambiguousPlace = makeFakeContext(duplicatePlaceTrip);
     const placeResult = await movePlace(ambiguousPlace.ctx, {
       trip_key: "T",
@@ -125,7 +131,7 @@ describe("movePlace", () => {
       target_section: "Food",
     });
     expect(placeResult.isError).toBe(true);
-    expect(placeResult.content[0]!.text).toContain("ambiguous");
+    expect(must(placeResult.content[0]).text).toContain("ambiguous");
     expect(ambiguousPlace.submittedOps).toHaveLength(0);
 
     const duplicateSectionTrip = makeTrip();
@@ -144,7 +150,7 @@ describe("movePlace", () => {
       target_section: "Food",
     });
     expect(sectionResult.isError).toBe(true);
-    expect(sectionResult.content[0]!.text).toContain("ambiguous");
+    expect(must(sectionResult.content[0]).text).toContain("ambiguous");
     expect(ambiguousSection.submittedOps).toHaveLength(0);
   });
 
@@ -157,8 +163,55 @@ describe("movePlace", () => {
       target_section: "Food",
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("API unavailable");
+    expect(must(result.content[0]).text).toContain("API unavailable");
     expect(fake.snapshot()).toEqual(before);
     expect(fake.invalidations()).toBe(1);
+  });
+
+  // The destination is section 0, where the moved block lands after "Bakery Beta".
+  it.each<[string, (snapshot: TripPlan) => void]>([
+    [
+      "is gone",
+      (snapshot) => {
+        must(snapshot.itinerary.sections[0]).blocks.pop();
+      },
+    ],
+    [
+      "is in the wrong section",
+      (snapshot) => {
+        const moved = must(must(snapshot.itinerary.sections[0]).blocks.pop());
+        must(snapshot.itinerary.sections[2]).blocks.push(moved);
+      },
+    ],
+    [
+      "is stored twice",
+      (snapshot) => {
+        const { blocks } = must(snapshot.itinerary.sections[0]);
+        blocks.push(structuredClone(must(blocks.at(-1))));
+      },
+    ],
+    [
+      "has changed metadata",
+      (snapshot) => {
+        const { blocks } = must(snapshot.itinerary.sections[0]);
+        const moved = must(blocks.pop());
+        // A copy: the applied op inserted the very object the tool compares against
+        blocks.push({ ...moved, startTime: "11:00" } as typeof moved);
+      },
+    ],
+  ])("reports a failed move when the moved block %s after submit", async (_name, tamper) => {
+    const fake = makeFakeContext(makeTrip(), undefined, tamper);
+    const result = await movePlace(fake.ctx, {
+      trip_key: "T",
+      place_ref: "La Sagrada Familia",
+      target_section: "Food",
+    });
+    expect(result).toEqual({
+      content: [
+        { type: "text", text: "Moved place could not be verified with all metadata intact" },
+      ],
+      isError: true,
+    });
+    expect(fake.submittedOps).toHaveLength(1);
   });
 });

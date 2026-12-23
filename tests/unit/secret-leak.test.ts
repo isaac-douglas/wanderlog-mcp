@@ -66,7 +66,9 @@ describe("secret-leak canary — cookie never appears in errors", () => {
       for (const s of surfaces) {
         const hit = containsSentinel(s);
         if (hit) {
-          throw new Error(`secret leak: surface contained '${hit}'\n--- surface ---\n${s}`);
+          throw new Error(`secret leak: surface contained '${hit}'\n--- surface ---\n${s}`, {
+            cause: err,
+          });
         }
       }
     }
@@ -147,7 +149,7 @@ describe("secret-leak canary — config errors", () => {
 
   it("loadConfig missing env error does not contain environment dump", () => {
     try {
-      loadConfig({ FOO: "bar" } as NodeJS.ProcessEnv);
+      loadConfig({ FOO: "bar" });
       throw new Error("expected throw");
     } catch (err) {
       const e = err as WanderlogValidationError;

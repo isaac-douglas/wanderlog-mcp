@@ -5,11 +5,12 @@ import { reorderPlaces } from "../../src/tools/reorder-places.ts";
 import { reorderSections } from "../../src/tools/reorder-sections.ts";
 import { isPlaceBlock, type TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
+import { must } from "../support/must.ts";
 
 function makeTrip(): TripPlan {
   const trip = structuredClone(checklistTrip);
-  trip.itinerary.sections[0]!.heading = "Food";
-  trip.itinerary.sections[0]!.blocks.push(
+  must(trip.itinerary.sections[0]).heading = "Food";
+  must(trip.itinerary.sections[0]).blocks.push(
     {
       id: 50002,
       type: "place",
@@ -49,20 +50,21 @@ function makeFakeContext(trip = makeTrip()): {
   const client = {
     isSubscribed: true,
     version: 1,
-    async submit(ops: Json0Op[]) {
+    submit(ops: Json0Op[]) {
       submittedOps.push(ops);
       this.version += 1;
+      return Promise.resolve();
     },
   };
   const ctx = {
     pool: { get: () => client },
     tripCache: {
-      getEntry: async () => entry,
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
       },
-      invalidate: () => {},
+      invalidate: () => undefined,
     },
   } as unknown as AppContext;
   return { ctx, snapshot: () => entry.snapshot, submittedOps };
@@ -77,7 +79,7 @@ function customHeadings(trip: TripPlan): string[] {
 describe("reorderPlaces", () => {
   it("supports first and last boundary positions while preserving the complete block", async () => {
     const first = makeFakeContext();
-    const gamma = structuredClone(first.snapshot().itinerary.sections[0]!.blocks[2]!);
+    const gamma = structuredClone(must(must(first.snapshot().itinerary.sections[0]).blocks[2]));
     const firstResult = await reorderPlaces(first.ctx, {
       trip_key: "T",
       section: "Food",
@@ -85,12 +87,12 @@ describe("reorderPlaces", () => {
       position: 1,
     });
     expect(firstResult.isError).toBeUndefined();
-    const firstPlaces = first.snapshot().itinerary.sections[0]!.blocks.filter(isPlaceBlock);
+    const firstPlaces = must(first.snapshot().itinerary.sections[0]).blocks.filter(isPlaceBlock);
     expect(firstPlaces.map((block) => block.place.name)).toEqual(["Cafe Gamma", "Bakery Beta"]);
     expect(firstPlaces[0]).toEqual(gamma);
 
     const last = makeFakeContext();
-    const beta = structuredClone(last.snapshot().itinerary.sections[0]!.blocks[0]!);
+    const beta = structuredClone(must(must(last.snapshot().itinerary.sections[0]).blocks[0]));
     const lastResult = await reorderPlaces(last.ctx, {
       trip_key: "T",
       section: "Food",
@@ -98,7 +100,7 @@ describe("reorderPlaces", () => {
       position: 2,
     });
     expect(lastResult.isError).toBeUndefined();
-    const lastPlaces = last.snapshot().itinerary.sections[0]!.blocks.filter(isPlaceBlock);
+    const lastPlaces = must(last.snapshot().itinerary.sections[0]).blocks.filter(isPlaceBlock);
     expect(lastPlaces.map((block) => block.place.name)).toEqual(["Cafe Gamma", "Bakery Beta"]);
     expect(lastPlaces[1]).toEqual(beta);
   });
@@ -117,7 +119,7 @@ describe("reorderPlaces", () => {
     }
 
     const duplicateTrip = makeTrip();
-    duplicateTrip.itinerary.sections[0]!.blocks.push({
+    must(duplicateTrip.itinerary.sections[0]).blocks.push({
       id: 50005,
       type: "place",
       place: { name: "Bakery Beta", place_id: "beta-2" },
@@ -130,7 +132,7 @@ describe("reorderPlaces", () => {
       position: 1,
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("ambiguous");
+    expect(must(result.content[0]).text).toContain("ambiguous");
     expect(duplicate.submittedOps).toHaveLength(0);
   });
 });
@@ -139,7 +141,7 @@ describe("reorderSections", () => {
   it("moves custom lists to first and last positions without rewriting content", async () => {
     const first = makeFakeContext();
     const sights = structuredClone(
-      first.snapshot().itinerary.sections.find((section) => section.heading === "Sights")!,
+      must(first.snapshot().itinerary.sections.find((section) => section.heading === "Sights")),
     );
     const firstResult = await reorderSections(first.ctx, {
       trip_key: "T",
@@ -189,7 +191,7 @@ describe("reorderSections", () => {
       position: 1,
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("ambiguous");
+    expect(must(result.content[0]).text).toContain("ambiguous");
     expect(duplicate.submittedOps).toHaveLength(0);
   });
 });

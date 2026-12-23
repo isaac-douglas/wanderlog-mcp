@@ -5,6 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { findExpenseMatches, formatCandidateList, formatExpense } from "./expenses-shared.js";
 import { submitOp } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const removeExpenseInputSchema = {
   trip_key: z.string().min(1).describe("The trip to remove the expense from."),
@@ -38,13 +39,13 @@ error is returned. If several match, a numbered list is returned and nothing is 
 with a more specific description or add a date / amount / currency filter to pick one.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   description: string;
-  date?: string;
-  amount?: number;
-  currency?: string;
-};
+  date?: string | undefined;
+  amount?: number | undefined;
+  currency?: string | undefined;
+}
 
 export async function removeExpense(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -62,11 +63,11 @@ export async function removeExpense(ctx: AppContext, args: Args): Promise<ToolRe
       if (matches.length > 1) {
         return {
           response: errorResult(
-            `"${args.description}" matches ${matches.length} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.`,
+            `"${args.description}" matches ${String(matches.length)} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.`,
           ),
         };
       }
-      const { index, expense } = matches[0]!;
+      const { index, expense } = defined(matches[0]);
       const expenseId = expense.id;
       const ops: Json0Op[] = [{ p: ["itinerary", "budget", "expenses", index], ld: expense }];
       await submit(ops);
@@ -75,7 +76,7 @@ export async function removeExpense(ctx: AppContext, args: Args): Promise<ToolRe
       }
       return { expense, tripTitle: trip.title };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
 
     return textResult(
       `Removed expense ${formatExpense(result.expense)} from "${result.tripTitle}".`,

@@ -12,6 +12,7 @@ import { addFlight } from "../../src/tools/add-flight.ts";
 import { editFlight } from "../../src/tools/edit-flight.ts";
 import type { FlightBlock, TripPlan } from "../../src/types.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
+import { must } from "../support/must.ts";
 
 function makeFakeContext(trip: TripPlan) {
   const entry: Pick<CacheEntry, "snapshot" | "version" | "geos"> = {
@@ -23,20 +24,21 @@ function makeFakeContext(trip: TripPlan) {
   const client = {
     isSubscribed: true,
     version: 1,
-    async submit(ops: Json0Op[]) {
+    submit(ops: Json0Op[]) {
       submittedOps.push(ops);
       this.version += 1;
+      return Promise.resolve();
     },
   };
   const ctx = {
     userId: 42,
     pool: { get: () => client },
     tripCache: {
-      getEntry: async () => entry,
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_tripKey: string, ops: Json0Op[]) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
       },
-      invalidate: () => {},
+      invalidate: () => undefined,
     },
   } as unknown as AppContext;
   return { ctx, submittedOps, currentTrip: () => entry.snapshot };
@@ -108,9 +110,9 @@ describe("addFlight", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("NH 891");
+    expect(must(result.content[0]).text).toContain("NH 891");
     expect(fake.submittedOps).toHaveLength(1);
-    expect(fake.submittedOps[0]![0]!.p).toEqual(["itinerary", "sections", 1, "blocks", 1]);
+    expect(must(fake.submittedOps[0]?.[0]).p).toEqual(["itinerary", "sections", 1, "blocks", 1]);
     const added = flightsOf(fake.currentTrip())[1] as FlightBlock & Record<string, unknown>;
     expect(added).toMatchObject({
       type: "flight",
@@ -142,13 +144,17 @@ describe("addFlight", () => {
     const sections = fake.currentTrip().itinerary.sections;
     expect(sections[1]).toMatchObject({ type: "flights", mode: "placeList", heading: "Flights" });
     const [added] = flightsOf(fake.currentTrip());
-    expect(added!.flightInfo).toEqual({
+    expect(must(added).flightInfo).toEqual({
       airline: { iata: "UA", name: "United Airlines" },
       number: 3553,
     });
-    expect(added!.depart).toEqual({ date: "2027-01-28", time: "07:45", airport: { iata: "EWR" } });
-    expect(added!.arrive!.airport).toEqual({ iata: "YYZ" });
-    expect("confirmationNumber" in added!).toBe(false);
+    expect(must(added).depart).toEqual({
+      date: "2027-01-28",
+      time: "07:45",
+      airport: { iata: "EWR" },
+    });
+    expect(must(added?.arrive).airport).toEqual({ iata: "YYZ" });
+    expect("confirmationNumber" in must(added)).toBe(false);
   });
 
   it("accepts a westbound arrival at an earlier local time", async () => {
@@ -170,11 +176,11 @@ describe("addFlight", () => {
 
     const early = await addFlight(fake.ctx, { ...UA3553, arrive_date: "2027-01-26" });
     expect(early.isError).toBe(true);
-    expect(early.content[0]!.text).toContain("more than 24 hours before depart");
+    expect(must(early.content[0]).text).toContain("more than 24 hours before depart");
 
     const mismatch = await addFlight(fake.ctx, { ...UA3553, airline: "DL" });
     expect(mismatch.isError).toBe(true);
-    expect(mismatch.content[0]!.text).toContain("airline code UA, but airline is DL");
+    expect(must(mismatch.content[0]).text).toContain("airline code UA, but airline is DL");
 
     const badNumber = await addFlight(fake.ctx, { ...UA3553, flight_number: "UA-ABC" });
     expect(badNumber.isError).toBe(true);
@@ -201,7 +207,7 @@ describe("editFlight", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("conf. NEW456");
+    expect(must(result.content[0]).text).toContain("conf. NEW456");
     expect(fake.submittedOps[0]).toEqual([
       { p: ["itinerary", "sections", 1, "blocks", 0, "depart", "time"], oi: "08:05", od: "07:45" },
       { p: ["itinerary", "sections", 1, "blocks", 0, "arrive", "time"], oi: "09:49", od: "09:29" },
@@ -233,8 +239,12 @@ describe("editFlight", () => {
 
     expect(result.isError).toBeUndefined();
     const [updated] = flightsOf(fake.currentTrip());
-    expect(updated!.depart!.airport).toEqual({ iata: "LGA" });
-    expect(updated!.arrive!.airport).toEqual({ iata: "YYZ", name: "Pearson", cityName: "Toronto" });
+    expect(must(updated?.depart).airport).toEqual({ iata: "LGA" });
+    expect(must(updated?.arrive).airport).toEqual({
+      iata: "YYZ",
+      name: "Pearson",
+      cityName: "Toronto",
+    });
     expect((updated as { text?: unknown }).text).toEqual({ ops: [{ insert: "Gate C\n" }] });
     expect(formatTrip(fake.currentTrip(), "detailed")).toContain("📝 Gate C");
   });
@@ -252,8 +262,10 @@ describe("editFlight", () => {
       confirmation_number: "X",
     });
     expect(ambiguous.isError).toBe(true);
-    expect(ambiguous.content[0]!.text).toContain('The flight reference "UA 3553" is ambiguous');
-    expect(ambiguous.content[0]!.text).toContain("1. UA 3553 EWR → YYZ 2027-01-28 07:45");
+    expect(must(ambiguous.content[0]).text).toContain(
+      'The flight reference "UA 3553" is ambiguous',
+    );
+    expect(must(ambiguous.content[0]).text).toContain("1. UA 3553 EWR → YYZ 2027-01-28 07:45");
     expect(fake.submittedOps).toHaveLength(0);
 
     const byDate = resolveFlightRef(trip, "UA3553 on 2027-02-04");
@@ -272,7 +284,7 @@ describe("editFlight", () => {
       depart_time: "08:00",
     });
     expect(unknown.isError).toBe(true);
-    expect(unknown.content[0]!.text).toContain('No flight matching "DL 1710"');
+    expect(must(unknown.content[0]).text).toContain('No flight matching "DL 1710"');
 
     const backwards = await editFlight(fake.ctx, {
       trip_key: "trip",
@@ -353,8 +365,8 @@ describe("resolveFlightRef – matching", () => {
     flight(1, "UA", 100, "2027-01-28"),
     flight(2, "AC", 3553, "2027-02-02"),
   );
-  trip.itinerary.sections[1]!.blocks[0] = {
-    ...(trip.itinerary.sections[1]!.blocks[0] as FlightBlock),
+  must(trip.itinerary.sections[1]).blocks[0] = {
+    ...(must(trip.itinerary.sections[1]).blocks[0] as FlightBlock),
     depart: { date: "2027-02-02", time: "09:00", airport: { iata: "YYZ" } },
   };
 
@@ -411,7 +423,7 @@ describe("resolveFlightRef – matching", () => {
         sectionIndex: 1,
         blockIndex: 1,
         section: trip.itinerary.sections[1],
-        block: trip.itinerary.sections[1]!.blocks[1],
+        block: must(trip.itinerary.sections[1]).blocks[1],
       },
     });
   });

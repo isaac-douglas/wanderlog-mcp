@@ -46,7 +46,7 @@ already uses the same code; otherwise the flight shows IATA codes only.
 Returns confirmation with the flight, route, and departure time.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   airline: string;
   flight_number: string;
@@ -56,9 +56,9 @@ type Args = {
   arrive_airport: string;
   arrive_date: string;
   arrive_time: string;
-  confirmation_number?: string;
-  notes?: string;
-};
+  confirmation_number?: string | undefined;
+  notes?: string | undefined;
+}
 
 export async function addFlight(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {

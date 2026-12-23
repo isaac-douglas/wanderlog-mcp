@@ -19,7 +19,7 @@ async function main() {
     const user = await ctx.rest.getUser();
     ctx.userId = user.id;
     ctx.authenticated = true;
-    process.stderr.write(`[wanderdog] authenticated as ${user.username} (${user.id})\n`);
+    process.stderr.write(`[wanderdog] authenticated as ${user.username} (${String(user.id)})\n`);
   } catch (err) {
     const msg = err instanceof WanderlogError ? err.toUserMessage() : (err as Error).message;
     process.stderr.write(
@@ -44,7 +44,7 @@ async function main() {
   process.stderr.write("[wanderdog] ready (stdio)\n");
 }
 
-main().catch((err) => {
-  process.stderr.write(`[wanderdog] fatal: ${(err as Error).stack ?? err}\n`);
+main().catch((err: unknown) => {
+  process.stderr.write(`[wanderdog] fatal: ${String((err as Error).stack ?? err)}\n`);
   process.exit(1);
 });

@@ -46,7 +46,7 @@ location — there is no separate company field. A "Rental cars" section is crea
 Returns confirmation with the resolved pick-up and drop-off.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   pickup_location: string;
   pickup_date: string;
@@ -54,9 +54,9 @@ type Args = {
   dropoff_location: string;
   dropoff_date: string;
   dropoff_time: string;
-  confirmation_number?: string;
-  notes?: string;
-};
+  confirmation_number?: string | undefined;
+  notes?: string | undefined;
+}
 
 export async function addCarRental(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {

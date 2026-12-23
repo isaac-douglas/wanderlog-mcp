@@ -10,10 +10,14 @@ import { TripCache } from "./cache/trip-cache.js";
 import type { AppContext } from "./context.js";
 import { WanderlogError, loginFailureStatus } from "./errors.js";
 import { buildServer } from "./server.js";
+import { nonEmpty } from "./guards.js";
 
 // --- per-user context cache keyed by cookie hash ---
 
-type CachedContext = { ctx: AppContext; lastUsed: number };
+interface CachedContext {
+  ctx: AppContext;
+  lastUsed: number;
+}
 
 const CTX_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const ctxCache = new Map<string, CachedContext>();
@@ -53,10 +57,10 @@ async function getOrCreateContext(cookieRaw: string): Promise<AppContext> {
   const promise = (async () => {
     const config: Config = {
       cookieHeader: cookie,
-      baseUrl: process.env.WANDERLOG_BASE_URL ?? "https://wanderlog.com",
-      wsBaseUrl: process.env.WANDERLOG_WS_BASE_URL ?? "wss://wanderlog.com",
+      baseUrl: process.env["WANDERLOG_BASE_URL"] ?? "https://wanderlog.com",
+      wsBaseUrl: process.env["WANDERLOG_WS_BASE_URL"] ?? "wss://wanderlog.com",
       userAgent:
-        process.env.WANDERLOG_USER_AGENT ??
+        process.env["WANDERLOG_USER_AGENT"] ??
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
     };
     const rest = new RestClient(config);
@@ -83,17 +87,17 @@ async function getOrCreateContext(cookieRaw: string): Promise<AppContext> {
 function extractCookie(req: Pick<Request, "headers" | "url">): string | null {
   const auth = req.headers.authorization;
   if (auth) {
-    const match = auth.match(/^Bearer\s+(.+)$/i);
+    const match = /^Bearer\s+(.+)$/i.exec(auth);
     if (match?.[1]) return match[1];
   }
 
   // Fall back to ?token= query parameter (for clients without Bearer support)
-  return new URL(req.url, "http://localhost").searchParams.get("token") || null;
+  return nonEmpty(new URL(req.url, "http://localhost").searchParams.get("token")) ?? null;
 }
 
 // --- HTTP server ---
 
-async function main() {
+function main() {
   const app = createMcpExpressApp({ host: "0.0.0.0" });
 
   // All MCP methods (POST, GET, DELETE) go through auth + transport so
@@ -130,9 +134,8 @@ async function main() {
     }
 
     const server = buildServer(ctx);
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-    });
+    // No sessionIdGenerator: stateless, one transport per request
+    const transport = new StreamableHTTPServerTransport({});
 
     try {
       await server.connect(transport);
@@ -165,23 +168,29 @@ async function main() {
     res.status(200).json({ status: "ok" });
   });
 
-  const port = parseInt(process.env.PORT ?? "3000", 10);
+  const port = parseInt(process.env["PORT"] ?? "3000", 10);
   app.listen(port, "0.0.0.0", () => {
-    console.log(`[wanderdog] HTTP server listening on 0.0.0.0:${port}`);
+    console.log(`[wanderdog] HTTP server listening on 0.0.0.0:${String(port)}`);
   });
 
-  const shutdown = async (signal: string) => {
+  const shutdown = (signal: string) => {
     console.log(`[wanderdog] ${signal} received, shutting down`);
     for (const [, entry] of ctxCache) {
       entry.ctx.pool.closeAll();
     }
     process.exit(0);
   };
-  process.on("SIGINT", () => void shutdown("SIGINT"));
-  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => {
+    shutdown("SIGINT");
+  });
+  process.on("SIGTERM", () => {
+    shutdown("SIGTERM");
+  });
 }
 
-main().catch((err) => {
-  console.error(`[wanderdog] fatal: ${(err as Error).stack ?? err}`);
+try {
+  main();
+} catch (err) {
+  console.error(`[wanderdog] fatal: ${String((err as Error).stack ?? err)}`);
   process.exit(1);
-});
+}

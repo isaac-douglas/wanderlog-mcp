@@ -4,7 +4,7 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { deltaPlainText, markdownToDelta, NOTE_MARKDOWN_HINT } from "../rich-text.js";
-import { isPlaceBlock, type QuillDelta } from "../types.js";
+import { isPlaceBlock, type PlaceBlock, type QuillDelta } from "../types.js";
 import { extractDeltaText } from "./remove-note.js";
 import {
   assertBlockAtPath,
@@ -53,13 +53,13 @@ The place is resolved by natural-language reference (same syntax as wanderlog_re
 If ambiguous, returns a disambiguation list without making changes.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   place: string;
-  note?: string;
-  start_time?: string;
-  end_time?: string;
-};
+  note?: string | undefined;
+  start_time?: string | undefined;
+  end_time?: string | undefined;
+}
 
 export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -86,9 +86,9 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       }
       if (resolved.kind === "ambiguous") {
         const lines = resolved.candidates.map((c, i) => {
-          const name = isPlaceBlock(c.block) ? c.block.place.name : `block #${c.block.id}`;
+          const name = isPlaceBlock(c.block) ? c.block.place.name : `block #${String(c.block.id)}`;
           const loc = c.section.date ? `day ${c.section.date}` : c.section.heading || "unscheduled";
-          return `  ${i + 1}. ${name} (${loc})`;
+          return `  ${String(i + 1)}. ${name} (${loc})`;
         });
         return {
           response: textResult(
@@ -100,7 +100,7 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       const blockId = resolved.match.block.id;
       const placeName = isPlaceBlock(resolved.match.block)
         ? resolved.match.block.place.name
-        : `block #${blockId}`;
+        : `block #${String(blockId)}`;
 
       if (args.note) {
         const current = findBlockById(entry.snapshot, blockId);
@@ -145,15 +145,15 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
           current.blockIndex,
         ];
         const timeOps: Json0Op[] = [];
-        const existingBlock = block as Record<string, unknown>;
+        const existingBlock = block as Partial<PlaceBlock>;
         if (args.start_time) {
           const op: Json0Op = { p: [...blockPath, "startTime"], oi: args.start_time };
-          if ("startTime" in existingBlock) op.od = existingBlock.startTime as string | null;
+          if ("startTime" in existingBlock) op.od = existingBlock.startTime;
           timeOps.push(op);
         }
         if (args.end_time) {
           const op: Json0Op = { p: [...blockPath, "endTime"], oi: args.end_time };
-          if ("endTime" in existingBlock) op.od = existingBlock.endTime as string | null;
+          if ("endTime" in existingBlock) op.od = existingBlock.endTime;
           timeOps.push(op);
         }
         await submit(timeOps);
@@ -163,9 +163,9 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       if (!updated) {
         throw new WanderlogError("Updated place could not be verified", "stale_target");
       }
-      const record = updated as Record<string, unknown>;
+      const record = updated as Partial<PlaceBlock>;
       // Equality, not `includes`: an appended note still contains the new text.
-      const noteText = normalizeNote(extractDeltaText(record.text as QuillDelta | undefined));
+      const noteText = normalizeNote(extractDeltaText(record.text));
       if (
         (args.note && noteText !== normalizeNote(deltaPlainText(markdownToDelta(args.note)))) ||
         (args.start_time && record.startTime !== args.start_time) ||
@@ -175,7 +175,7 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       }
       return { placeName, tripTitle: entry.snapshot.title };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
 
     const parts = [`Updated ${result.placeName} in "${result.tripTitle}".`];
     if (args.start_time) {

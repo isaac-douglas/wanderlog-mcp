@@ -1,12 +1,12 @@
-export type ErrorOptions = {
-  hint?: string;
-  followUps?: string[];
-};
+export interface ErrorOptions {
+  hint?: string | undefined;
+  followUps?: string[] | undefined;
+}
 
 export class WanderlogError extends Error {
   readonly code: string;
-  readonly hint?: string;
-  readonly followUps?: string[];
+  readonly hint?: string | undefined;
+  readonly followUps?: string[] | undefined;
 
   constructor(message: string, code: string, hintOrOptions?: string | ErrorOptions) {
     super(message);

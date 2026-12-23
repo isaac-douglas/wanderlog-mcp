@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ws from "ws";
 import { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
+import { must } from "../support/must.ts";
 
 vi.mock("ws", async () => {
   const { EventEmitter } = await import("node:events");
@@ -12,7 +13,7 @@ vi.mock("ws", async () => {
     static instances: FakeWebSocket[] = [];
 
     readyState = FakeWebSocket.CONNECTING;
-    readonly sent: Array<Record<string, unknown>> = [];
+    readonly sent: Record<string, unknown>[] = [];
 
     constructor() {
       super();
@@ -21,7 +22,7 @@ vi.mock("ws", async () => {
 
     send(data: string): void {
       if (this.readyState !== FakeWebSocket.OPEN) throw new Error("WebSocket is not open");
-      this.sent.push(JSON.parse(data));
+      this.sent.push(JSON.parse(data) as Record<string, unknown>);
     }
 
     close(): void {
@@ -44,22 +45,22 @@ vi.mock("ws", async () => {
     }
 
     sentActions(): unknown[] {
-      return this.sent.map((f) => f.a);
+      return this.sent.map((f) => f["a"]);
     }
   }
 
   return { default: FakeWebSocket };
 });
 
-type FakeSocket = {
+interface FakeSocket {
   readyState: number;
-  sent: Array<Record<string, unknown>>;
+  sent: Record<string, unknown>[];
   emit(event: string, ...args: unknown[]): boolean;
   open(): void;
   receive(frame: unknown): void;
   terminate(): void;
   sentActions(): unknown[];
-};
+}
 const FakeWebSocket = ws as unknown as { instances: FakeSocket[] };
 
 const config = {
@@ -75,7 +76,7 @@ const SUBSCRIBE_ACK = { a: "s", c: "TripPlans", d: "tripA", data: { v: 7, data: 
 const reconnectTimerOf = (client: ShareDBClient) =>
   (client as unknown as { reconnectTimer?: NodeJS.Timeout }).reconnectTimer;
 const flush = () => vi.advanceTimersByTimeAsync(0);
-const latestSocket = () => FakeWebSocket.instances.at(-1)!;
+const latestSocket = () => must(FakeWebSocket.instances.at(-1));
 
 function completeHandshake(socket: FakeSocket): void {
   socket.open();
@@ -98,8 +99,8 @@ async function subscribedClient() {
 beforeEach(() => {
   vi.useFakeTimers();
   FakeWebSocket.instances = [];
-  vi.spyOn(console, "warn").mockImplementation(() => {});
-  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 
 afterEach(() => {
@@ -253,7 +254,7 @@ describe("ShareDBClient connect failures", () => {
     socket.receive(frame);
     await expect(connected).rejects.toMatchObject({
       code,
-      message: expect.stringContaining(message),
+      message: expect.stringContaining(message) as unknown,
     });
   });
 
@@ -534,7 +535,10 @@ describe("ShareDBClient errors name what went wrong", () => {
     ],
     [
       "the socket closes first",
-      async () => latestSocket().terminate(),
+      () => {
+        latestSocket().terminate();
+        return Promise.resolve();
+      },
       "WebSocket closed before ShareDB handshake completed",
     ],
   ])("when %s", async (_case, happen, message) => {
@@ -645,7 +649,7 @@ describe("ShareDBClient socket and timer hygiene", () => {
     const client = await subscribedClient();
     const failed = expect(client.submit(change)).rejects.toThrow("Client closed");
     // The real socket reports "close" later, so nothing else may rely on it
-    Object.assign(latestSocket(), { close: () => {} });
+    Object.assign(latestSocket(), { close: () => undefined });
 
     client.close();
 
@@ -739,10 +743,19 @@ describe("ShareDBClient incoming frames", () => {
 
   // The server sometimes applies an op it reported as failed, or acks it too late
   it.each([
-    ["rejected by seq", async () => latestSocket().receive({ error: { message: "no" }, seq: 1 })],
+    [
+      "rejected by seq",
+      () => {
+        latestSocket().receive({ error: { message: "no" }, seq: 1 });
+        return Promise.resolve();
+      },
+    ],
     [
       "failed with everything else",
-      async () => latestSocket().receive({ error: { message: "no" } }),
+      () => {
+        latestSocket().receive({ error: { message: "no" } });
+        return Promise.resolve();
+      },
     ],
     ["timed out", () => vi.advanceTimersByTimeAsync(10_000)],
   ])("applies our own op when it arrives after being %s", async (_case, fail) => {
