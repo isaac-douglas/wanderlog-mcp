@@ -615,9 +615,7 @@ describe("editNote through the server", () => {
     expect(sentOps(w)).toEqual([]);
   });
 
-  // BUG: matchInDelta finds the offset in a lower-cased copy, and "İ" lower-cases to two units,
-  // so every offset after one is shifted and the wrong characters are replaced
-  it.fails("replaces the right characters after a dotted capital I", async () => {
+  it("replaces the right characters after a dotted capital I", async () => {
     const trip = lisbonTrip();
     must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, "İstanbul tour\n"));
     const w = await toolWorld(trip);
@@ -626,6 +624,34 @@ describe("editNote through the server", () => {
 
     expect(sentOps(w)).toEqual([
       [delta(S.day2, 0, [{ retain: 9 }, { delete: 4 }, { insert: "walk" }])],
+    ]);
+  });
+
+  it.each([
+    ["a query holding the dotted capital itself", "İstanbul tour\n", "İSTANBUL", 0, 8],
+    ["a final sigma", "ΟΔΟΣ ΑΘΗΝΑΣ\n", "οδος", 0, 4],
+    ["a character outside the BMP before it", "😀 İ tour\n", "tour", 5, 4],
+  ])("measures the match in the stored text for %s", (_what, value, query, offset, matchedLen) => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, value));
+    expect(findEditTargets(trip, query, "day 2")).toMatchObject([{ offset, matchedLen }]);
+  });
+
+  it.each(["i", "\u0307stanbul"])("does not match %j, half of a dotted capital", (query) => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, "İstanbul\n"));
+    expect(findEditTargets(trip, query, "day 2")).toEqual([]);
+  });
+
+  it("replaces the right part of a checklist title after a dotted capital I", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push(checklist(900, "İstanbul tour", []));
+    const w = await toolWorld(trip);
+
+    await edit(w, "tour", "walk");
+
+    expect(sentOps(w)).toEqual([
+      [{ p: blockPath(S.day2, 0, "title"), od: "İstanbul tour", oi: "İstanbul walk" }],
     ]);
   });
 

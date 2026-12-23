@@ -129,7 +129,6 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 ## Bugs found while covering shared code, places and notes tools (marked `it.fails`)
 
-- tools/edit-note.ts:84 `matchInDelta` takes offsets from a lower-cased copy; "İ" lower-cases to two units, so edit_note after one replaces the wrong characters
 - tools/remove-place.ts:67 an ambiguous reply counts the candidates `resolvePlaceRef` kept (10 at most), not the matches
 - tools/remove-place.ts:106 a place removed from the untitled list is reported as from "normal" (the section type), a name no tool accepts
 - tools/shared.ts `findBlockTargetSection` and tools/add-place.ts: a section heading two lists share is reported as "not found" (add_note, add_place; add_checklist shares the code)

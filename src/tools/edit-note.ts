@@ -85,33 +85,61 @@ function previewText(text: string): string {
   return flat.length > 60 ? `${flat.slice(0, 57)}…` : flat;
 }
 
+/** Lower case, one code point at a time, with each one's offset in `text`. */
+function foldCase(text: string): { folded: string; offsets: Map<number, number> } {
+  let folded = "";
+  let offset = 0;
+  // Where a folded character starts, the offset it came from
+  const offsets = new Map<number, number>([[0, 0]]);
+  for (const char of text) {
+    // A final sigma is the same letter as the others
+    folded += char.toLowerCase().replace("ς", "σ");
+    offset += char.length;
+    offsets.set(folded.length, offset);
+  }
+  return { folded, offsets };
+}
+
+/**
+ * Where `query` occurs in `text`, ignoring case, in offsets into `text`: "İ"
+ * lower-cases to two units, so offsets in a lower-cased copy are not those.
+ */
+function findMatch(text: string, query: string): { offset: number; matchedLen: number } | null {
+  const { folded, offsets } = foldCase(text);
+  const needle = foldCase(query).folded;
+  for (let at = folded.indexOf(needle); at !== -1; at = folded.indexOf(needle, at + 1)) {
+    const start = offsets.get(at);
+    const end = offsets.get(at + needle.length);
+    // Both ends must fall between characters, not inside what one folded to
+    if (start !== undefined && end !== undefined) {
+      return { offset: start, matchedLen: end - start };
+    }
+  }
+  return null;
+}
+
 function matchInDelta(
   delta: RichText | undefined,
   query: string,
 ): { offset: number; matchedLen: number; crossesBoundary: boolean } | null {
-  const ops = deltaOps(delta);
-  const lowerQuery = query.toLowerCase();
   const boundaries: number[] = [];
   let plainText = "";
-  for (const op of ops) {
+  for (const op of deltaOps(delta)) {
     boundaries.push(plainText.length);
     // An embed takes one Quill position, so it must take one here
     if (typeof op.insert === "string") plainText += op.insert;
     else if (op.insert !== undefined) plainText += EMBED;
   }
-  const lowerText = plainText.toLowerCase();
-  const matchStart = lowerText.indexOf(lowerQuery);
-  if (matchStart === -1) return null;
-  const matchEnd = matchStart + lowerQuery.length;
-  const crossesBoundary = boundaries.some((b) => b > matchStart && b < matchEnd);
-  return { offset: matchStart, matchedLen: lowerQuery.length, crossesBoundary };
+  const match = findMatch(plainText, query);
+  if (!match) return null;
+  const matchEnd = match.offset + match.matchedLen;
+  const crossesBoundary = boundaries.some((b) => b > match.offset && b < matchEnd);
+  return { ...match, crossesBoundary };
 }
 
 export function findEditTargets(trip: TripPlan, query: string, day?: string): EditTarget[] {
   const sections = trip.itinerary.sections;
   const targets: EditTarget[] = [];
-  const lowerQuery = query.toLowerCase();
-
   let sectionIndices: number[];
   if (day) {
     const resolved = resolveDay(trip, day);
@@ -167,8 +195,8 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
         const cb = block;
         // Checklist title (plain string)
         const title = cb.title ?? "";
-        if (title !== "" && title.toLowerCase().includes(lowerQuery)) {
-          const offset = title.toLowerCase().indexOf(lowerQuery);
+        const inTitle = findMatch(title, query);
+        if (inTitle) {
           targets.push({
             kind: "plain",
             label: "checklist title",
@@ -177,8 +205,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
             blockIndex: bi,
             fieldPath: [...blockBase, "title"],
             oldValue: title,
-            offset,
-            matchedLen: query.length,
+            ...inTitle,
           });
         }
         // Checklist items
