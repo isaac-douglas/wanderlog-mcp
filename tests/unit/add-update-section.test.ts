@@ -8,6 +8,8 @@ import { updateSection } from "../../src/tools/update-section.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
 import { must } from "../support/must.ts";
+import { failure, reply, success, toolContext } from "../support/tool-context.ts";
+import { lisbonTrip, newSection, S } from "../support/trips.ts";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);
@@ -342,5 +344,267 @@ describe("custom section lifecycle safety", () => {
     });
     expect(dayResult.isError).toBe(true);
     expect(day.submittedOps).toHaveLength(0);
+  });
+});
+
+const SECTIONS = ["itinerary", "sections"];
+const added = (heading: string) => newSection("normal", heading, "map-marker", "#3498db", []);
+const SEE = "Use wanderlog_get_trip to see available sections.";
+
+/** Lisbon whose only untitled section is the Sights list; " " refers to it. */
+function untitledSights(): TripPlan {
+  const trip = headed("Places to visit", "");
+  for (const day of [S.day1, S.day2, S.day3]) {
+    must(trip.itinerary.sections[day]).heading = `Day ${String(day)}`;
+  }
+  return trip;
+}
+
+/** Lisbon with a second, identically headed "Food" list. */
+function twoFoods(): TripPlan {
+  const trip = lisbonTrip();
+  must(trip.itinerary.sections[S.sights]).heading = "Food";
+  return trip;
+}
+
+/** Lisbon with its day heading and default list headed as given. */
+function headed(places: string, sights = "Sights"): TripPlan {
+  const trip = lisbonTrip();
+  must(trip.itinerary.sections[S.places]).heading = places;
+  must(trip.itinerary.sections[S.sights]).heading = sights;
+  return trip;
+}
+
+describe("add_section", () => {
+  const add = async (
+    args: { heading?: string; after_section?: string },
+    trip = lisbonTrip(),
+  ) => {
+    const world = toolContext(trip);
+    const result = await addSection(world.ctx, { trip_key: "T", ...args });
+    return { ...world, result: reply(result) };
+  };
+
+  it.each([
+    [{ heading: "Bars" }, 9, "Bars", '"Bars" at the end'],
+    [{ heading: "Bars", after_section: "food" }, S.food + 1, "Bars", '"Bars" after "food"'],
+    [{}, 9, "", '"(untitled)" at the end'],
+  ])("inserts %o", async (args, index, heading, phrase) => {
+    const { result, submitted } = await add(args);
+
+    expect(result).toEqual(success(`Added section ${phrase} in "Lisbon Getaway".`));
+    expect(submitted).toEqual([[{ p: [...SECTIONS, index], li: added(heading) }]]);
+  });
+
+  it("allows the heading a day already uses", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day1]).heading = "Belem";
+
+    const { result } = await add({ heading: "Belem" }, trip);
+
+    expect(result).toEqual(success('Added section "Belem" at the end in "Lisbon Getaway".'));
+  });
+
+  const taken = (heading: string) =>
+    `A section named "${heading}" already exists in trip "Lisbon Getaway". Choose a unique heading so future mutations can target it safely.`;
+
+  it.each<[string, { heading?: string; after_section?: string }, TripPlan, string]>([
+    ["a taken heading", { heading: "  fOOD " }, lisbonTrip(), taken("  fOOD ")],
+    ["a padded stored heading", { heading: "Sights" }, headed("Places to visit", " SIGHTS "), taken("Sights")],
+    ["the reserved word places", { heading: " Places" }, headed(""), taken(" Places")],
+    ["the reserved default name", { heading: "places to VISIT" }, headed(""), taken("places to VISIT")],
+    ["a second untitled list", {}, headed(""), taken("(untitled)")],
+    [
+      "an unknown anchor",
+      { after_section: "Bars" },
+      lisbonTrip(),
+      `Section "Bars" not found in trip "Lisbon Getaway". ${SEE}`,
+    ],
+    [
+      "an ambiguous anchor",
+      { heading: "Bars", after_section: "Food" },
+      twoFoods(),
+      'Section reference "Food" is ambiguous: 2 sections have that heading. Rename the duplicates in Wanderlog before choosing an insertion point.',
+    ],
+  ])("refuses %s", async (_case, args, trip, message) => {
+    const { result, submitted } = await add(args, trip);
+
+    expect(result).toEqual(failure(message));
+    expect(submitted).toEqual([]);
+  });
+
+  it("refuses before the login has been checked", async () => {
+    const world = toolContext(lisbonTrip());
+    Object.assign(world.ctx, { userId: undefined });
+
+    const result = await addSection(world.ctx, { trip_key: "T", heading: "Bars" });
+
+    expect(reply(result)).toEqual(failure("User ID not available — auth probe has not completed"));
+    expect(world.submitted).toEqual([]);
+  });
+});
+
+describe("update_section", () => {
+  const rename = async (section: string, heading: string, trip = lisbonTrip()) => {
+    const world = toolContext(trip);
+    const result = await updateSection(world.ctx, { trip_key: "T", section, heading });
+    return { ...world, result: reply(result) };
+  };
+
+  it.each([
+    ["Food", "Bars", S.food, "Food", '"Food" → "Bars"'],
+    ["Food", "", S.food, "Food", '"Food" → "(untitled)"'],
+    ["food", "FOOD", S.food, "Food", '"Food" → "FOOD"'],
+  ])("renames %s to %j", async (section, heading, index, old, phrase) => {
+    const { result, submitted } = await rename(section, heading);
+
+    expect(result).toEqual(success(`Renamed section ${phrase} in "Lisbon Getaway".`));
+    expect(submitted).toEqual([[{ p: [...SECTIONS, index, "heading"], od: old, oi: heading }]]);
+  });
+
+  it("can name an untitled list", async () => {
+    const { result } = await rename(" ", "Museums", untitledSights());
+
+    expect(result).toEqual(success('Renamed section "(untitled)" → "Museums" in "Lisbon Getaway".'));
+  });
+
+  it.each([
+    ["Food", "Food", lisbonTrip(), "Food"],
+    [" ", "", untitledSights(), "(untitled)"],
+  ])("leaves %j alone when the heading is already %j", async (section, heading, trip, label) => {
+    const { result, submitted } = await rename(section, heading, trip);
+
+    expect(result).toEqual(success(`Section heading is already "${label}" — no change made.`));
+    expect(submitted).toEqual([]);
+  });
+
+  const taken = (heading: string) =>
+    `A different section named "${heading}" already exists. Choose a unique heading so future mutations can target it safely.`;
+
+  it.each<[string, string, string, TripPlan, string]>([
+    [
+      "an unknown section",
+      "Bars",
+      "x",
+      lisbonTrip(),
+      `Section "Bars" not found in trip "Lisbon Getaway". ${SEE}`,
+    ],
+    [
+      "an ambiguous section",
+      "Food",
+      "x",
+      twoFoods(),
+      'Section reference "Food" is ambiguous: 2 sections have that heading. Rename the duplicates in Wanderlog before retrying.',
+    ],
+    [
+      "the default list",
+      "places",
+      "x",
+      lisbonTrip(),
+      'The "Places to visit" section cannot be renamed — it is the trip\'s default place list. Use wanderlog_get_trip to see your custom sections.',
+    ],
+    [
+      "a system section",
+      "Flights",
+      "x",
+      lisbonTrip(),
+      'The "Flights" section is a system section and cannot be renamed. Use wanderlog_get_trip to see your custom sections.',
+    ],
+    ["another list's heading", "Food", " sights ", lisbonTrip(), taken(" sights ")],
+    ["a padded stored heading", "Food", "Sights", headed("Places to visit", " SIGHTS "), taken("Sights")],
+    ["the reserved word places", "Food", "Places ", headed(""), taken("Places ")],
+    ["the reserved default name", "Food", "Places To Visit", headed(""), taken("Places To Visit")],
+    ["a second untitled list", "Food", "", headed(""), taken("(untitled)")],
+  ])("refuses to rename %s", async (_case, section, heading, trip, message) => {
+    const { result, submitted } = await rename(section, heading, trip);
+
+    expect(result).toEqual(failure(message));
+    expect(submitted).toEqual([]);
+  });
+
+  it("allows the heading a day already uses", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day1]).heading = "Belem";
+
+    expect((await rename("Food", "Belem", trip)).result.isError).toBe(false);
+  });
+
+  it("refuses a day section by pointing at rename_day", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day1]).heading = "Belem";
+
+    const { result } = await rename("Belem", "x", trip);
+
+    expect(result).toEqual(
+      failure(
+        "Day sections cannot be renamed here. Use wanderlog_rename_day to change a day's heading instead.",
+      ),
+    );
+  });
+
+  // Known bug (docs/findings.md): a default list with no heading is called a "system section"
+  it.fails("names the default list when it has no heading", async () => {
+    const { result } = await rename("Places to visit", "x", headed(""));
+
+    expect(result.text).toContain("default place list");
+  });
+});
+
+describe("delete_section", () => {
+  const remove = async (section: string, trip = lisbonTrip()) => {
+    const world = toolContext(trip);
+    const result = await deleteSection(world.ctx, { trip_key: "T", section });
+    return { ...world, result: reply(result) };
+  };
+
+  it.each([
+    ["Food", lisbonTrip(), S.food, "Food"],
+    [" ", untitledSights(), S.sights, "(untitled)"],
+  ])("deletes %j whole", async (section, trip, index, label) => {
+    const { result, submitted } = await remove(section, trip);
+
+    expect(result).toEqual(success(`Deleted section "${label}" from "Lisbon Getaway".`));
+    expect(submitted).toEqual([[{ p: [...SECTIONS, index], ld: trip.itinerary.sections[index] }]]);
+  });
+
+  const protectedSection = (name: string) =>
+    `The "${name}" section is a default or system section and cannot be deleted.`;
+  const dayTrip = lisbonTrip();
+  must(dayTrip.itinerary.sections[S.day1]).heading = "Belem";
+
+  it.each<[string, string, TripPlan, string]>([
+    [
+      "an unknown section",
+      "Bars",
+      lisbonTrip(),
+      `Section "Bars" not found in trip "Lisbon Getaway". ${SEE}`,
+    ],
+    [
+      "an ambiguous section",
+      "Food",
+      twoFoods(),
+      'Section reference "Food" is ambiguous: 2 sections have that heading. Rename the duplicates in Wanderlog before deleting either list.',
+    ],
+    [
+      "a day",
+      "Belem",
+      dayTrip,
+      "Day sections cannot be deleted here. Use wanderlog_update_trip_dates to change the trip's date range instead.",
+    ],
+    ["a system section", "Flights", lisbonTrip(), protectedSection("Flights")],
+    ["a default list with no heading", "places", headed(""), protectedSection("normal")],
+  ])("refuses to delete %s", async (_case, section, trip, message) => {
+    const { result, submitted } = await remove(section, trip);
+
+    expect(result).toEqual(failure(message));
+    expect(submitted).toEqual([]);
+  });
+
+  it("reports a section that is still there afterwards", async () => {
+    const world = toolContext(lisbonTrip(), { apply: (snapshot) => snapshot });
+
+    const result = await deleteSection(world.ctx, { trip_key: "T", section: "Food" });
+
+    expect(reply(result)).toEqual(failure("Deleted section is still present"));
   });
 });
