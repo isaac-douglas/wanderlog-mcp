@@ -77,20 +77,31 @@ export function isStaleTestTrip(trip: Candidate, userId: number, now: number): b
   return now - Date.parse(trip.createdAt) > STALE_AFTER_MS;
 }
 
-async function deleteIfPresent(rest: Pick<RestClient, "deleteTrip">, key: string): Promise<void> {
+const isRefusedDelete = (err: unknown): err is WanderlogError =>
+  err instanceof WanderlogError && err.code === "refused";
+
+/** Whether this call deleted the trip: false when it was not there. A refusal is thrown. */
+async function deleteIfPresent(
+  rest: Pick<RestClient, "deleteTrip">,
+  key: string,
+): Promise<boolean> {
   try {
     await withBackoff(() => rest.deleteTrip(key));
+    return true;
   } catch (err) {
-    if (!(err instanceof WanderlogNotFoundError)) throw err;
+    if (err instanceof WanderlogNotFoundError) return false;
+    throw err;
   }
 }
 
+/** Tries every match, so that one refusal does not keep the others from being deleted. */
 async function deleteMatching(
   rest: CleanupRest,
   titlePrefix: string,
   matches: (trip: TripPlan) => boolean,
-): Promise<number> {
+): Promise<{ deleted: number; refusals: WanderlogError[] }> {
   let deleted = 0;
+  const refusals: WanderlogError[] = [];
   for (const summary of await withBackoff(() => rest.listTrips())) {
     if (!titled(summary, titlePrefix)) continue;
     let trip: TripPlan;
@@ -101,18 +112,32 @@ async function deleteMatching(
       throw err;
     }
     if (!matches(trip)) continue;
-    await deleteIfPresent(rest, summary.key);
-    deleted++;
+    try {
+      if (await deleteIfPresent(rest, summary.key)) deleted++;
+    } catch (err) {
+      if (!isRefusedDelete(err)) throw err;
+      refusals.push(err);
+    }
   }
-  return deleted;
+  return { deleted, refusals };
 }
 
-export function removeStaleTrips(
+/** Throws if a delete was refused: a sweep that can never delete must not pass unnoticed. */
+export async function removeStaleTrips(
   rest: CleanupRest,
   userId: number,
   now = Date.now(),
 ): Promise<number> {
-  return deleteMatching(rest, TITLE_PREFIX, (trip) => isStaleTestTrip(trip, userId, now));
+  const { deleted, refusals } = await deleteMatching(rest, TITLE_PREFIX, (trip) =>
+    isStaleTestTrip(trip, userId, now),
+  );
+  if (refusals.length > 0) {
+    throw new AggregateError(
+      refusals,
+      `Could not delete ${String(refusals.length)} stale test trip(s), after removing ${String(deleted)}: ${refusals.map((err) => err.message).join("; ")}`,
+    );
+  }
+  return deleted;
 }
 
 interface Account {
@@ -153,7 +178,8 @@ export async function removeRunTrips(
   runId: string,
 ): Promise<number> {
   const prefix = `${TITLE_PREFIX}${runId} `;
-  const deleted = await deleteMatching(account.rest, prefix, (trip) => trip.userId === user.id);
+  // A refusal is left to the check below: only the list says whether the trip is still there
+  const { deleted } = await deleteMatching(account.rest, prefix, (trip) => trip.userId === user.id);
   await assertGone(account, user, (trip) => titled(trip, prefix));
   return deleted;
 }
@@ -265,7 +291,8 @@ export async function openLiveSession(): Promise<LiveSession> {
           await deleteIfPresent(ctx.rest, key);
           owned.delete(key);
         } catch (err) {
-          failures.push(err);
+          // As above: a refusal is judged by the trip list, checked below
+          if (!isRefusedDelete(err)) failures.push(err);
         }
       }
       if (failures.length > 0) {

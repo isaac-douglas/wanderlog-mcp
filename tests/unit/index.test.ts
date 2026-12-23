@@ -120,6 +120,11 @@ describe("stdio entry point", () => {
       "not-a-cookie",
       "WANDERLOG_COOKIE does not look like a connect.sid cookie\n\nExpected a value starting with",
     ],
+    [
+      "split by a line break",
+      "s%3Aleaky\nsecond",
+      "WANDERLOG_COOKIE contains a line break or another character that cannot be sent in an HTTP header",
+    ],
   ])("exits 1 with advice when the cookie is %s", async (_case, cookie, message) => {
     vi.stubEnv("WANDERLOG_COOKIE", cookie);
     await start();
@@ -127,6 +132,7 @@ describe("stdio entry point", () => {
     expect(stderr[0]).toContain(`[wanderdog] startup failed: ${message}`);
     expect(exits[0]).toBe(1);
     expect(fake.requests).toEqual([]);
+    expect(stderr.join("")).not.toContain("leaky");
   });
 
   it("reports an unexpected startup error by its message", async () => {
@@ -174,12 +180,11 @@ describe("stdio entry point", () => {
     expect(await call("wanderlog_list_trips")).toContain(queenstownTrip.key);
   });
 
-  // server.ts keeps the failed retry for the life of the process
-  it.fails("recovers once Wanderlog is back after two failed logins", async () => {
+  it("recovers once Wanderlog is back after two failed logins", async () => {
     fake.failNextRequest("/api/user", 503);
     fake.failNextRequest("/api/user", 503);
     await start();
-    expect(await call("wanderlog_list_trips")).toContain("Authentication required");
+    expect(await call("wanderlog_list_trips")).toContain("Could not reach Wanderlog");
 
     expect(await call("wanderlog_list_trips")).toContain(queenstownTrip.key);
   });

@@ -19,7 +19,7 @@ const DEFAULT_USER_AGENT =
  *   - `connect.sid=s%3A...`               → passes through
  *   - `connect.sid=s%3A...; other=x`      → passes through
  *
- * Rejects empty strings and obviously malformed values.
+ * Rejects empty strings, obviously malformed values and characters a header cannot carry.
  */
 export function normalizeCookie(raw: string): string {
   const trimmed = raw.trim();
@@ -27,6 +27,14 @@ export function normalizeCookie(raw: string): string {
     throw new WanderlogValidationError(
       "WANDERLOG_COOKIE is empty",
       "Set WANDERLOG_COOKIE to the connect.sid cookie value from wanderlog.com.",
+    );
+  }
+
+  // fetch and ws quote a header value they reject, so it must not get that far
+  if (/[^ -~]/.test(trimmed)) {
+    throw new WanderlogValidationError(
+      "WANDERLOG_COOKIE contains a line break or another character that cannot be sent in an HTTP header",
+      "Copy the connect.sid value again, as a single line, from DevTools → Application → Cookies.",
     );
   }
 
