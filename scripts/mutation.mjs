@@ -14,6 +14,7 @@ import ts from "typescript";
  * @typedef {Record<string, number>} Baseline
  * @typedef {{ status: string, mutatorName: string, replacement?: string, location: { start: { line: number } } }} ReportedMutant
  * @typedef {{ files: Record<string, { mutants: ReportedMutant[] } | undefined> }} Report
+ * @typedef {{ status?: string, mutatorName?: string, replacement?: string, duration?: number, statusReason?: string, location?: { start?: { line?: number, column?: number } } }} LoggedMutant
  */
 
 /** @returns {unknown} */
@@ -134,9 +135,36 @@ async function ratchet(files, update) {
   return ok;
 }
 
+// The job log is all that can be read of a CI run, and Stryker's own names no mutant.
+// Reporting only: a missing report or field must not fail the run
+function logSlowMutants() {
+  if (!existsSync(REPORT)) return;
+  const report = /** @type {{ files?: Record<string, { mutants?: LoggedMutant[] }> }} */ (
+    parseJson(readFileSync(REPORT, "utf8"))
+  );
+  const mutants = Object.entries(report.files ?? {}).flatMap(([file, result]) =>
+    (result.mutants ?? []).map((mutant) => ({ file, ...mutant })),
+  );
+  const describe = (/** @type {LoggedMutant & { file: string }} */ m) => {
+    const at = `${m.file}:${String(m.location?.start?.line ?? "?")}:${String(m.location?.start?.column ?? "?")}`;
+    const replacement = (m.replacement ?? "?").replace(/\s+/g, " ").slice(0, 60);
+    const took = m.duration === undefined ? "?" : (m.duration / 1000).toFixed(1);
+    // A timeout's reason is short; a kill's is a whole failure message
+    const why = m.status === "Timeout" && m.statusReason ? `, ${m.statusReason}` : "";
+    return `  ${at} ${m.mutatorName ?? "?"} -> ${replacement} (${took} s${why})`;
+  };
+  const timedOut = mutants.filter((m) => m.status === "Timeout");
+  console.log(`${String(timedOut.length)} timed out:`);
+  for (const m of timedOut) console.log(describe(m));
+  console.log("Slowest mutants:");
+  const slowest = [...mutants].sort((a, b) => (b.duration ?? 0) - (a.duration ?? 0)).slice(0, 10);
+  for (const m of slowest) console.log(describe(m));
+}
+
 // Seconds per mutant relative to the usual file, measured from CI logs or a local
 // run, where far from usual. Mostly tests that wait out a timer when the mutant breaks them,
 // or, in server.ts, mutants that run on server creation and so face every related test
+// sharedb.ts's weight only matters when it isn't kept alone (ALONE, below)
 /** @type {Record<string, number>} */
 const SLOW = { "src/server.ts": 10, "src/tools/shared.ts": 2, "src/transport/sharedb.ts": 1.7 };
 
@@ -254,6 +282,7 @@ if (args[0] === "--hash") {
   );
   // Results from a run that was edited under it belong to neither version
   if (status !== 0 || inputsKey() !== key) rmSync(incremental, { force: true });
+  logSlowMutants();
   const passed = status === 0 && (await ratchet(files, process.argv.includes("--update-baseline")));
   process.exitCode = passed ? 0 : 1;
 }
