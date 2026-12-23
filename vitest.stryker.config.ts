@@ -20,11 +20,12 @@ class CheapestFirst extends BaseSequencer {
   }
 }
 
-const sequence = process.env["ORDER"] === "default" ? {} : { sequencer: CheapestFirst };
-
 export default mergeConfig(
   base,
   defineConfig({
-    test: { exclude: [...configDefaults.exclude, "tests/integration/**"], sequence },
+    test: {
+      exclude: [...configDefaults.exclude, "tests/integration/**"],
+      sequence: { sequencer: CheapestFirst },
+    },
   }),
 );

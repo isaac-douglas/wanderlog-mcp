@@ -309,6 +309,18 @@ describe("TripCache.read", () => {
     await expect(settlesAtOnce(reading)).resolves.toBe(restTrip);
   });
 
+  it("waits 5 seconds for the subscribe when no timeout is given", async () => {
+    const { cache, restTrip } = makeSlowCache(() => new Promise(() => undefined));
+    let settled = false;
+
+    const reading = cache.read("tripA").finally(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(settlesAtOnce(reading)).resolves.toBe(restTrip);
+  });
+
   it("propagates a subscribe failure that beats the timeout", async () => {
     const { cache } = makeSlowCache(() => {
       return Promise.reject(new Error("auth expired"));
