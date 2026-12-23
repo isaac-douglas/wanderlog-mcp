@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyOp } from "../../src/ot/apply.ts";
 import {
+  deltaOps,
   composeDelta,
   deltaPlainText,
   deltaToMarkdown,
@@ -435,5 +436,32 @@ describe("brackets at the end of a URL", () => {
 
   it.each([`[Alfama](${wiki})`, wiki])("reads %s back as written", (markdown) => {
     expect(deltaToMarkdown({ ops: markdownToDelta(markdown) })).toBe(markdown);
+  });
+});
+
+describe("markers inside a span of the same format, and other literals", () => {
+  const italic = (insert: string) => ({ insert, attributes: { italic: true } });
+  const bold = (insert: string) => ({ insert, attributes: { bold: true } });
+
+  it.each<[string, string, object[]]>([
+    ["underscores inside italic stars", "*a _b_ c*", [italic("a _b_ c")]],
+    ["stars inside italic underscores", "_a *b* c_", [italic("a *b* c")]],
+    ["a star left after bold", "**a***", [bold("a"), { insert: "*" }]],
+    [
+      "a URL glued to a word, later in the line",
+      "a xhttps://a.io",
+      [{ insert: "a xhttps://a.io" }],
+    ],
+    [
+      "a URL inside a link's label",
+      "[see https://a.io](https://b.io)",
+      [{ insert: "see https://a.io", attributes: { link: "https://b.io" } }],
+    ],
+  ])("keeps %s", (_what, markdown, ops) => {
+    expect(markdownToDelta(markdown)).toEqual(ops);
+  });
+
+  it.each([undefined, null, {}])("reads no ops from %j", (value) => {
+    expect(deltaOps(value)).toEqual([]);
   });
 });
