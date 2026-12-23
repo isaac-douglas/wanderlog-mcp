@@ -20,9 +20,11 @@ export const NOTE_MARKDOWN_HINT =
   "Supports Markdown: **bold**, _italic_, ~~strike~~, <u>underline</u>, [label](https://…) links (bare URLs become links), and lines starting with '- ' or '1. ' as bullet or numbered lists, indented two spaces per level. Escape a literal marker with a backslash.";
 
 const ESCAPABLE = "\\*_~<[]-.";
-const MARKDOWN_LINK = /^\[((?:\\.|[^\]\\])+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/;
+// The URL may hold parentheses in pairs, as Wikipedia's do
+const MARKDOWN_LINK =
+  /^\[((?:\\.|[^\]\\])+)\]\(((?:https?:\/\/|mailto:)(?:\([^\s()]*\)|[^\s)])+)\)/;
 const BARE_URL = /^https?:\/\/[^\s<>]+/;
-const URL_TRAILING_PUNCTUATION = /[.,;:!?'")\]]+$/;
+const URL_TRAILING_PUNCTUATION = /[.,;:!?'"]/;
 const LIST_LINE = /^((?: {2})*)(?:[-*] |(\d+)\. )/;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
@@ -104,7 +106,7 @@ function parseInline(src: string, attrs: Attributes, ops: DeltaOp[]): void {
     if (ch === "h" && !attrs["link"] && (i === 0 || /[\s(]/.test(src.charAt(i - 1)))) {
       const match = BARE_URL.exec(rest);
       if (match) {
-        const url = match[0].replace(URL_TRAILING_PUNCTUATION, "");
+        const url = trimUrl(match[0]);
         flush();
         pushInsert(ops, url, { ...attrs, link: url });
         i += url.length;
@@ -116,6 +118,17 @@ function parseInline(src: string, attrs: Attributes, ops: DeltaOp[]): void {
     i++;
   }
   flush();
+}
+
+/**
+ * A URL without what follows it in a sentence. A closing bracket stays when the
+ * URL opens it, and goes when it closes something around the URL.
+ */
+function trimUrl(url: string): string {
+  const last = url.slice(-1);
+  const opener = last === ")" ? "(" : last === "]" ? "[" : undefined;
+  const closesOutside = opener !== undefined && url.split(last).length > url.split(opener).length;
+  return closesOutside || URL_TRAILING_PUNCTUATION.test(last) ? trimUrl(url.slice(0, -1)) : url;
 }
 
 interface Span {

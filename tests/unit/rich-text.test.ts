@@ -399,3 +399,41 @@ describe("round trips that lose text or formatting", () => {
     expect(markdownToDelta(deltaToMarkdown({ ops }))).toEqual(ops);
   });
 });
+
+describe("brackets at the end of a URL", () => {
+  const wiki = "https://en.wikipedia.org/wiki/Alfama_(Lisbon)";
+  const link = (url: string) => ({ insert: url, attributes: { link: url } });
+
+  it.each<[string, string, object[]]>([
+    ["a balanced parenthesis", wiki, [link(wiki)]],
+    ["one in a sentence", `${wiki}.`, [link(wiki), { insert: "." }]],
+    ["one inside parentheses", `(${wiki})`, [{ insert: "(" }, link(wiki), { insert: ")" }]],
+    ["a balanced bracket", "https://a.io/?f[0]", [link("https://a.io/?f[0]")]],
+    [
+      "one inside square brackets",
+      "see https://a.io/x] now",
+      [{ insert: "see " }, link("https://a.io/x"), { insert: "] now" }],
+    ],
+    [
+      "punctuation after the surrounding one",
+      "(https://a.io/x?).",
+      [{ insert: "(" }, link("https://a.io/x"), { insert: "?)." }],
+    ],
+    [
+      "a Markdown link to such a URL",
+      `[Alfama](${wiki})`,
+      [{ insert: "Alfama", attributes: { link: wiki } }],
+    ],
+    [
+      "a Markdown link with an unmatched opening one",
+      "[a](https://a.io/(x)",
+      [{ insert: "a", attributes: { link: "https://a.io/(x" } }],
+    ],
+  ])("keeps or leaves out %s", (_what, markdown, ops) => {
+    expect(markdownToDelta(markdown)).toEqual(ops);
+  });
+
+  it.each([`[Alfama](${wiki})`, wiki])("reads %s back as written", (markdown) => {
+    expect(deltaToMarkdown({ ops: markdownToDelta(markdown) })).toBe(markdown);
+  });
+});

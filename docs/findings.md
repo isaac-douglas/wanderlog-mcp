@@ -7,7 +7,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline.
 3. Fixes, in this order: cookie leak; `success: false` and expired logins; duplicate and conflicting ops; write verification; the rest.
-4. Remaining gaps (#2-#5, #8, #9, #11-#15).
+4. Remaining gaps (#2-#5, #8, #9, #11-#14).
 5. MCP: annotations on every tool, failed auth probe not cached, exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
@@ -28,7 +28,6 @@ Still open:
 - #12 tick/edit OK; no add/remove item
 - #13 previews cut at 57 chars; no-op edit says "Updated" (tools/edit-note.ts:79,268)
 - #14 phantom duplicates after concurrent writes (transport/sharedb.ts:305-319); add_place notes stored "n\n\n" (tools/add-place.ts:217)
-- #15 URLs ending in ")" lose it (rich-text.ts:21,23)
 
 Serious:
 
