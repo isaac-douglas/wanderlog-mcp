@@ -77,6 +77,9 @@ interface PlainTarget {
 
 export type EditTarget = RichTextTarget | PlainTarget;
 
+/** Stands for an image or other embed: nothing a caller would search for. */
+const EMBED = "\uFFFC";
+
 function previewText(text: string): string {
   const flat = text.replace(/\n/g, " ").trim();
   return flat.length > 60 ? `${flat.slice(0, 57)}…` : flat;
@@ -92,7 +95,9 @@ function matchInDelta(
   let plainText = "";
   for (const op of ops) {
     boundaries.push(plainText.length);
-    plainText += typeof op.insert === "string" ? op.insert : "";
+    // An embed takes one Quill position, so it must take one here
+    if (typeof op.insert === "string") plainText += op.insert;
+    else if (op.insert !== undefined) plainText += EMBED;
   }
   const lowerText = plainText.toLowerCase();
   const matchStart = lowerText.indexOf(lowerQuery);

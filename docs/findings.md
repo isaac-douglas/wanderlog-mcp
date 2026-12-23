@@ -57,11 +57,10 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 4. tools/add-place.ts:199-241 failure between ops leaves a half-written place
 5. tools/add-place.ts:206 extra newline in note
 6. tools/annotate-place.ts:177 note ending in a list saved but reported failed
-7. tools/edit-note.ts:82 edit after an embed corrupts text
-8. add-expense.ts:140, add-journal.ts:168, edit-journal.ts:90,175 fail if budget/journal absent (may not occur live)
-9. add-hotel.ts:51 accepts 2026-02-30
-10. add-expense.ts:99, annotate-place.ts:100 ambiguous reply lacks isError
-11. transport/rest.ts:62 unknown trip gives no recovery hint
+7. add-expense.ts:140, add-journal.ts:168, edit-journal.ts:90,175 fail if budget/journal absent (may not occur live)
+8. add-hotel.ts:51 accepts 2026-02-30
+9. add-expense.ts:99, annotate-place.ts:100 ambiguous reply lacks isError
+10. transport/rest.ts:62 unknown trip gives no recovery hint
     Still unknown live: the rate-limit frame.
 
 ## Where the code breaks its own invariants (found while writing AGENTS.md)

@@ -153,9 +153,7 @@ describe("repeated edits never duplicate text", () => {
     expect(w.fake.ops).toEqual([]);
   });
 
-  // BUG: edit-note.ts matchInDelta measures offsets in plain text, but an image or other embed
-  // occupies one Quill position, so the edit lands one character early and corrupts the note.
-  it.fails("edit_note replaces the right characters after an embedded image", async () => {
+  it("edit_note replaces the right characters after an embedded image", async () => {
     const image = { insert: { image: "k" } };
     const trip = lisbonTrip();
     must(trip.itinerary.sections[S.day2]).blocks = [
