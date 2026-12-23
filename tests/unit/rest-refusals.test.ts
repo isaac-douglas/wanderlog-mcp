@@ -148,7 +148,7 @@ describe("a refused call", () => {
     expect(error).toMatchObject({
       code: "refused",
       message:
-        "Wanderlog refused GET /api/tripPlans/k, and whether the login is still valid could not be checked",
+        "Wanderlog refused GET /api/tripPlans/{key}, and whether the login is still valid could not be checked",
     });
     expect(error.followUps).toEqual(["Retry the same tool call in a moment."]);
   });
@@ -329,7 +329,7 @@ describe("the sign-in check itself", () => {
 
     await expect(client.listTrips()).rejects.toMatchObject({
       code: "parse_error",
-      message: "Failed to parse JSON from /api/tripPlans/home",
+      message: "Failed to parse JSON from GET /api/tripPlans/home",
     });
   });
 });

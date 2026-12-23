@@ -1,5 +1,6 @@
 // The safety rules of the live tests, proven offline: they are all that stands between a wrong
 // cookie or a stray key and someone's real trips.
+import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createContext } from "../../src/context.ts";
 import {
@@ -64,6 +65,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   await fake.close();
 });
 
@@ -166,7 +169,7 @@ describe("leftover cleanup", () => {
 
     const swept = await sweep(ctx);
 
-    expect(swept).toMatchObject({ removed: 1, refused: 1 });
+    expect(swept).toMatchObject({ removed: 1 });
     expect(fake.deletedTrips).toEqual(["stale"]);
     await expect(swept.assertGone()).rejects.toThrow(
       "Could not delete 1 throwaway trip(s): still listed",
@@ -190,7 +193,7 @@ describe("leftover cleanup", () => {
     const ctx = createContext();
     ctx.rest.deleteTrip = () => Promise.reject(new WanderlogNotFoundError("Trip", "stale"));
 
-    await expect(sweep(ctx)).resolves.toMatchObject({ removed: 0, refused: 0 });
+    await expect(sweep(ctx)).resolves.toMatchObject({ removed: 0 });
   });
 
   it("stops at a delete that fails for another reason", async () => {
@@ -199,6 +202,64 @@ describe("leftover cleanup", () => {
     ctx.rest.deleteTrip = () => Promise.reject(new WanderlogAuthError());
 
     await expect(sweep(ctx)).rejects.toThrow("session invalid");
+  });
+
+  it("fails the later check when a delete is answered but does nothing", async () => {
+    fake.addTrip(trip("stuck", mine));
+    const ctx = createContext();
+    ctx.rest.deleteTrip = () => Promise.resolve();
+
+    const swept = await sweep(ctx);
+
+    await expect(swept.assertGone()).rejects.toThrow("still listed");
+  });
+
+  it("logs how many leftovers could not be read, and does not delete them", async () => {
+    fake.addTrip(trip("SECRETKEY", mine));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const ctx = createContext();
+    ctx.rest.getTrip = () => Promise.reject(new WanderlogNotFoundError("Trip", "SECRETKEY"));
+
+    const swept = await sweep(ctx);
+
+    expect(warn.mock.calls).toEqual([["1 listed test trip(s) could not be read; not deleted"]]);
+    expect(fake.deletedTrips).toEqual([]);
+    await expect(swept.assertGone()).resolves.toBeUndefined();
+  });
+
+  it("logs a refusal by count alone", async () => {
+    fake.addTrip(trip("SECRETKEY", mine));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const ctx = createContext();
+    refuseDelete(ctx.rest, "SECRETKEY");
+
+    await sweep(ctx);
+
+    expect(warn.mock.calls).toEqual([
+      ["Wanderlog refused to delete 1 leftover test trip(s); checking again after the tests"],
+    ]);
+  });
+
+  it("does not repeat a key when reading a leftover fails", async () => {
+    fake.addTrip(trip("SECRETKEY", mine));
+    fake.failNextRequest("/api/tripPlans/SECRETKEY", 400);
+
+    const error = await sweep().then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+
+    expect(inspect(error, { depth: Infinity })).toContain("400 on GET /api/tripPlans/{key}");
+    expect(inspect(error, { depth: Infinity })).not.toContain("SECRETKEY");
+  });
+
+  it("does not quote a trip list that cannot be read", async () => {
+    const swept = await sweep();
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("SECRETKEY")));
+
+    await expect(swept.assertGone()).rejects.toThrow(
+      /^Could not check for leftover trips: no trip list \(HTTP 200\)$/,
+    );
   });
 
   it("leaves it to the trip list to judge a refusal in this run's sweep", async () => {

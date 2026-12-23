@@ -94,32 +94,39 @@ async function deleteIfPresent(
   }
 }
 
-/** Tries every match, so that one refusal does not keep the others from being deleted. */
+/**
+ * Tries every match, so that one refusal does not keep the others from being deleted. `tried`
+ * holds every key a delete was sent for, whatever the answer: only the list says what it did.
+ */
 async function deleteMatching(
   rest: CleanupRest,
   titlePrefix: string,
   matches: (trip: TripPlan) => boolean,
-): Promise<{ deleted: number; refused: string[] }> {
+): Promise<{ deleted: number; tried: string[]; refused: number; unreadable: number }> {
   let deleted = 0;
-  const refused: string[] = [];
+  let refused = 0;
+  let unreadable = 0;
+  const tried: string[] = [];
   for (const summary of await withBackoff(() => rest.listTrips())) {
     if (!titled(summary, titlePrefix)) continue;
     let trip: TripPlan;
     try {
       trip = await withBackoff(() => rest.getTrip(summary.key));
     } catch (err) {
-      if (err instanceof WanderlogNotFoundError) continue;
-      throw err;
+      if (!(err instanceof WanderlogNotFoundError)) throw err;
+      unreadable++;
+      continue;
     }
     if (!matches(trip)) continue;
+    tried.push(summary.key);
     try {
       if (await deleteIfPresent(rest, summary.key)) deleted++;
     } catch (err) {
       if (!isRefusedDelete(err)) throw err;
-      refused.push(summary.key);
+      refused++;
     }
   }
-  return { deleted, refused };
+  return { deleted, tried, refused, unreadable };
 }
 
 interface Account {
@@ -132,7 +139,9 @@ async function requireOwnTrips(config: Config): Promise<TripPlanSummary[]> {
   const response = await fetch(`${config.baseUrl}/api/tripPlans/home`, {
     headers: { Cookie: config.cookieHeader, "User-Agent": config.userAgent },
   });
-  const body = response.ok ? ((await response.json()) as { ownTripPlans?: unknown }) : {};
+  // A parse error quotes the body, keys and all, so it is dropped
+  const reply: unknown = response.ok ? await response.json().catch(() => ({})) : {};
+  const body = reply as { ownTripPlans?: unknown };
   if (!Array.isArray(body.ownTripPlans)) {
     throw new Error(
       `Could not check for leftover trips: no trip list (HTTP ${String(response.status)})`,
@@ -155,20 +164,30 @@ async function assertGone(
 
 /**
  * Deletes the leftovers of earlier runs. A refusal does not stop this one: `assertGone` is for
- * after the tests, and fails if a refused trip is still listed then.
+ * after the tests, and fails if a trip a delete was sent for is still listed then. Logs counts
+ * only, as a trip key is a secret.
  */
 export async function removeStaleTrips(
   account: { rest: CleanupRest & Account["rest"]; config: Config },
   user: User,
   now = Date.now(),
-): Promise<{ removed: number; refused: number; assertGone: () => Promise<void> }> {
-  const { deleted, refused } = await deleteMatching(account.rest, TITLE_PREFIX, (trip) =>
-    isStaleTestTrip(trip, user.id, now),
+): Promise<{ removed: number; assertGone: () => Promise<void> }> {
+  const { deleted, tried, refused, unreadable } = await deleteMatching(
+    account.rest,
+    TITLE_PREFIX,
+    (trip) => isStaleTestTrip(trip, user.id, now),
   );
-  const keys = new Set(refused);
+  if (refused > 0) {
+    console.warn(
+      `Wanderlog refused to delete ${String(refused)} leftover test trip(s); checking again after the tests`,
+    );
+  }
+  if (unreadable > 0) {
+    console.warn(`${String(unreadable)} listed test trip(s) could not be read; not deleted`);
+  }
+  const keys = new Set(tried);
   return {
     removed: deleted,
-    refused: keys.size,
     assertGone: () => assertGone(account, user, (trip) => keys.has(trip.key)),
   };
 }

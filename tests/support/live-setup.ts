@@ -33,12 +33,6 @@ export default async function setup(project: TestProject): Promise<() => Promise
   if (leftovers.removed > 0) {
     console.log(`Removed ${String(leftovers.removed)} leftover test trip(s)`);
   }
-  // Counts only: a trip key is a secret, and these logs may be public
-  if (leftovers.refused > 0) {
-    console.warn(
-      `Wanderlog refused to delete ${String(leftovers.refused)} leftover test trip(s); checking again after the tests`,
-    );
-  }
 
   return async () => {
     try {
