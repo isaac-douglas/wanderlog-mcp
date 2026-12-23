@@ -9,7 +9,12 @@ import { textResult } from "../../src/tools/tool-result.ts";
 describe("toolRegistrar", () => {
   it("rejects handler args that do not match the schema at compile time", () => {
     const tool = toolRegistrar(new McpServer({ name: "t", version: "0" }), {} as AppContext);
-    const config = { title: "t", description: "d", inputSchema: { key: z.string() } };
+    const config = {
+      title: "t",
+      description: "d",
+      inputSchema: { key: z.string() },
+      annotations: {},
+    };
     const done = (...received: unknown[]) => Promise.resolve(textResult(String(received.length)));
 
     expect(() => {
