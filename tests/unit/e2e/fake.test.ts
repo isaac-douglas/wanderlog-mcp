@@ -136,4 +136,32 @@ describe("fake server's protocol", () => {
     });
     await fake.close();
   });
+
+  it("refuses and reports a subscribe that names no trip", async () => {
+    const fake = await started();
+    const client = await connect(fake);
+    await client.received(1);
+    client.send({ a: "s", c: "TripPlans" });
+
+    expect(must((await client.received(2))[1]).error).toHaveProperty("message", expect.any(String));
+    expect(fake.problems).toEqual(["subscribe to unknown trip undefined"]);
+    await fake.close();
+  });
+
+  it.each(["d", "v", "op"])("refuses and reports an op frame without %s", async (field) => {
+    const fake = await started();
+    const client = await connect(fake);
+    await client.received(1);
+    const frame = { a: "op", d: KEY, v: 1, seq: 1, op: [] };
+    client.send(Object.fromEntries(Object.entries(frame).filter(([name]) => name !== field)));
+
+    const message = `op frame without ${field}`;
+    expect(must((await client.received(2))[1]).error).toEqual({
+      code: "ERR_OT_OP_NOT_APPLIED",
+      message,
+    });
+    expect(fake.problems).toEqual([`rejected op: ${message}`]);
+    expect(fake.ops).toEqual([]);
+    await fake.close();
+  });
 });

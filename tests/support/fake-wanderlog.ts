@@ -313,7 +313,7 @@ export class FakeWanderlog {
         if (frame.a === "hs") {
           send({ a: "hs", ...hello });
         } else if (frame.a === "s") {
-          const trip = this.trips.get(must(frame.d));
+          const trip = frame.d === undefined ? undefined : this.trips.get(frame.d);
           if (!authorized || !this.authValid) {
             if (this.authValid) this.problems.push(`bad cookie subscribe ${String(frame.d)}`);
             {
@@ -349,13 +349,15 @@ export class FakeWanderlog {
     frame: Frame,
     send: (frame: object) => void,
   ): Promise<void> {
-    const tripKey = must(frame.d);
-    const record: ReceivedOp = {
-      tripKey,
-      sentVersion: must(frame.v),
-      ops: must(frame.op),
-      accepted: false,
-    };
+    const { d: tripKey, v: sentVersion, op: sentOps } = frame;
+    if (tripKey === undefined || sentVersion === undefined || sentOps === undefined) {
+      const missing = (["d", "v", "op"] as const).filter((field) => frame[field] === undefined);
+      const message = `op frame without ${missing.join(", ")}`;
+      this.problems.push(`rejected op: ${message}`);
+      send({ ...frame, c: "TripPlans", error: { code: "ERR_OT_OP_NOT_APPLIED", message } });
+      return;
+    }
+    const record: ReceivedOp = { tripKey, sentVersion, ops: sentOps, accepted: false };
     this.ops.push(record);
     const fault = this.opFaults.shift();
     const header = { a: "op", c: "TripPlans", d: tripKey };
@@ -382,15 +384,15 @@ export class FakeWanderlog {
 
     try {
       const trip = this.stored(tripKey);
-      let ops = must(frame.op);
-      if (must(frame.v) > trip.version) {
+      let ops = sentOps;
+      if (sentVersion > trip.version) {
         const message = "Invalid op submitted. Op version newer than current snapshot";
         this.problems.push(`rejected op: ${message}`);
         refuse("ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT", message);
         return;
       }
       const missed: [number, Commit][] = [];
-      for (let v = must(frame.v); v < trip.version; v++) {
+      for (let v = sentVersion; v < trip.version; v++) {
         const commit = trip.history.get(v);
         if (!commit) throw new Error("Op version too old");
         missed.push([v, commit]);
