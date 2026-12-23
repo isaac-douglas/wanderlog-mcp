@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TripCache } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import type { Json0Op } from "../../src/ot/apply.ts";
@@ -7,6 +7,7 @@ import { submitOp } from "../../src/tools/shared.ts";
 import type { RestClient } from "../../src/transport/rest.ts";
 import type { ShareDBPool } from "../../src/transport/sharedb.ts";
 import { must } from "../support/must.ts";
+import { settlesAtOnce } from "../support/settles-at-once.ts";
 
 class FakeShareDBClient extends EventEmitter {
   public isSubscribed = false;
@@ -269,6 +270,14 @@ describe("TripCache subscription lifecycle", () => {
 });
 
 describe("TripCache.read", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   function makeSlowCache(subscribe: () => Promise<unknown>) {
     const restTrip = { title: "rest snapshot", itinerary: { sections: [] } };
     const rest = {
@@ -294,9 +303,10 @@ describe("TripCache.read", () => {
   it("falls back to REST when the cold subscribe outlasts the timeout", async () => {
     const { cache, restTrip } = makeSlowCache(() => new Promise(() => undefined));
 
-    const trip = await cache.read("tripA", 10);
+    const reading = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
 
-    expect(trip).toBe(restTrip);
+    await expect(settlesAtOnce(reading)).resolves.toBe(restTrip);
   });
 
   it("propagates a subscribe failure that beats the timeout", async () => {
@@ -304,7 +314,7 @@ describe("TripCache.read", () => {
       return Promise.reject(new Error("auth expired"));
     });
 
-    await expect(cache.read("tripA", 1000)).rejects.toThrow("auth expired");
+    await expect(settlesAtOnce(cache.read("tripA", 1000))).rejects.toThrow("auth expired");
   });
 
   it("logs, rather than leaks, a subscribe that fails after the REST fallback", async () => {
@@ -314,7 +324,9 @@ describe("TripCache.read", () => {
       () => new Promise((_resolve, reject) => (fail = reject)),
     );
 
-    await expect(cache.read("tripA", 10)).resolves.toBe(restTrip);
+    const reading = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(settlesAtOnce(reading)).resolves.toBe(restTrip);
     fail(new Error("socket dropped"));
 
     await vi.waitFor(() => {
