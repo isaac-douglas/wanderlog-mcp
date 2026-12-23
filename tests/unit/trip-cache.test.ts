@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { TripCache } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
+import { WanderlogError } from "../../src/errors.ts";
 import type { Json0Op } from "../../src/ot/apply.ts";
 import { submitOp } from "../../src/tools/shared.ts";
 import type { RestClient } from "../../src/transport/rest.ts";
@@ -299,6 +300,22 @@ describe("TripCache.read", () => {
     expect(trip).toBe(restTrip);
   });
 
+  it("logs a failure that has no code as unknown", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let fail!: (err: Error) => void;
+    const { cache } = makeSlowCache(() => new Promise((_resolve, reject) => (fail = reject)));
+
+    await cache.read("tripA", 10);
+    fail(new Error("SECRETKEY"));
+
+    await vi.waitFor(() => {
+      expect(log.mock.calls).toEqual([
+        ["[wanderdog] background subscribe for a trip failed (unknown)"],
+      ]);
+    });
+    log.mockRestore();
+  });
+
   it("propagates a subscribe failure that beats the timeout", async () => {
     const { cache } = makeSlowCache(() => {
       return Promise.reject(new Error("auth expired"));
@@ -315,10 +332,12 @@ describe("TripCache.read", () => {
     );
 
     await expect(cache.read("tripA", 10)).resolves.toBe(restTrip);
-    fail(new Error("socket dropped"));
+    fail(new WanderlogError("Trip SECRETKEY subscription closed", "ws_closed"));
 
     await vi.waitFor(() => {
-      expect(log).toHaveBeenCalledWith(expect.stringContaining("socket dropped"));
+      expect(log.mock.calls).toEqual([
+        ["[wanderdog] background subscribe for a trip failed (ws_closed)"],
+      ]);
     });
     log.mockRestore();
   });

@@ -28,11 +28,14 @@ interface RequestOptions {
 
 /**
  * How an error names a request. The text of errors reaches logs, and a trip or view key is enough
- * to read a trip, so the key is left out, with the query.
+ * to read a trip, so the key is left out, with the query and what was typed into a search.
  */
 function endpoint(method: string, path: string): string {
   const bare = path.replace(/\?.*/, "");
-  return `${method} ${bare.replace(/(\/api\/tripPlans\/)(?!home$|browse\/)[^/]+/, "$1{key}")}`;
+  const named = bare
+    .replace(/(\/api\/tripPlans\/)(?!home$|browse\/)[^/]+/, "$1{key}")
+    .replace(/(\/api\/geo\/autocomplete\/).+/, "$1{query}");
+  return `${method} ${named}`;
 }
 
 export class RestClient {

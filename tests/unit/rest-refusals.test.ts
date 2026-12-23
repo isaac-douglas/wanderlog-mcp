@@ -78,7 +78,7 @@ const calls: Call[] = [
     "geoAutocomplete",
     () => client.geoAutocomplete("q"),
     "refused",
-    "Wanderlog refused GET /api/geo/autocomplete/q",
+    "Wanderlog refused GET /api/geo/autocomplete/{query}",
   ],
   [
     "listGoodGuides",

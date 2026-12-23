@@ -93,6 +93,14 @@ describe.each(failures)("after %s", (_what, arrange, message) => {
 });
 
 describe("the endpoint named in an error", () => {
+  it("leaves out what was typed into the destination search", async () => {
+    fetchSpy.mockImplementation(() => json({}, 503));
+
+    await expect(client.geoAutocomplete("12 Home St/Flat 3")).rejects.toThrow(
+      /^Wanderlog server error 503 on GET \/api\/geo\/autocomplete\/\{query\}$/,
+    );
+  });
+
   it.each([
     ["the trip list", () => client.listTrips(), "/api/tripPlans/home"],
     ["a guide list", () => client.getGuidesForGeo(7), "/api/tripPlans/browse/guides/7"],
