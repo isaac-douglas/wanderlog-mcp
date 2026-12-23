@@ -238,4 +238,21 @@ describe("addNote through the server", () => {
     expect(result.text).toContain("Input validation error");
     expect(sentOps(w)).toEqual([]);
   });
+
+  it("says a note belongs on a day, not on the day's section", async () => {
+    const w = await toolWorld();
+    const { snapshot } = await w.ctx.tripCache.getEntry(KEY);
+    must(snapshot.itinerary.sections[S.day1]).heading = "Arrival";
+
+    const result = await w.call("wanderlog_add_note", {
+      trip_key: KEY,
+      text: "x",
+      section: "Arrival",
+    });
+
+    expect(result).toEqual({
+      isError: true,
+      text: 'Section "Arrival" is a dated section. Use the "day" parameter to add a note to an itinerary day.',
+    });
+  });
 });
