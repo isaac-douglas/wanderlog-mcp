@@ -42,7 +42,7 @@ describe("loadConfig", () => {
   it("loads with WANDERLOG_COOKIE set", () => {
     const config = loadConfig({
       WANDERLOG_COOKIE: "s%3Atest.signature",
-    } as NodeJS.ProcessEnv);
+    });
 
     expect(config.cookieHeader).toBe("connect.sid=s%3Atest.signature");
     expect(config.baseUrl).toBe("https://wanderlog.com");
@@ -51,14 +51,14 @@ describe("loadConfig", () => {
   });
 
   it("throws actionable error when WANDERLOG_COOKIE is missing", () => {
-    expect(() => loadConfig({} as NodeJS.ProcessEnv)).toThrow(WanderlogValidationError);
+    expect(() => loadConfig({})).toThrow(WanderlogValidationError);
   });
 
   it("allows base URL override", () => {
     const config = loadConfig({
       WANDERLOG_COOKIE: "s%3Atest.sig",
       WANDERLOG_BASE_URL: "https://staging.wanderlog.com",
-    } as NodeJS.ProcessEnv);
+    });
 
     expect(config.baseUrl).toBe("https://staging.wanderlog.com");
   });
