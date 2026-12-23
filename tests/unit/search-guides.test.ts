@@ -9,6 +9,7 @@ import {
 } from "../../src/tools/search-guides.ts";
 import type { GeoWithGoodGuides, GuidesForGeoResponse, WanderlogGuide } from "../../src/types.ts";
 import { must } from "../support/must.ts";
+import { failure, reply } from "../support/tool-context.ts";
 import type { GuideGeoRef, GuideSummary } from "../../src/types.ts";
 
 /** The JSON replies, with only the fields asserted here. */
@@ -386,5 +387,185 @@ describe("searchGuides (handler)", () => {
     // Detailed-only fields remain undefined:
     expect(must(body.guides[0]).author_name).toBeUndefined();
     expect(must(body.guides[0]).distinction).toBeUndefined();
+  });
+});
+
+describe("search_guides whole replies", () => {
+  const at = { latitude: 0, longitude: 0 };
+  const stub: WanderlogGuide = {
+    id: 1,
+    keyType: "view",
+    key: "abc",
+    type: "recommendations",
+    title: "Loop",
+    user: { id: 1, username: "u", name: "U" },
+  };
+  const bareGuide = {
+    guide_key: "abc",
+    title: "Loop",
+    author: "u",
+    place_count: null,
+    view_count: null,
+    like_count: null,
+    blurb: null,
+    url: "https://wanderlog.com/view/abc",
+    edited_at: null,
+  };
+  const geo = { id: 7, name: "Laos" };
+  const run = async (
+    args: Parameters<typeof searchGuides>[1],
+    overrides: Partial<AppContext["rest"]>,
+  ) => {
+    __resetCacheForTests();
+    return reply(await searchGuides(handlerCtx(overrides), args));
+  };
+  const json = (body: object) => ({ text: JSON.stringify(body, null, 2), isError: false });
+
+  it("lists guides concisely by default, with the geo Wanderlog sent", async () => {
+    const asked: number[] = [];
+    const result = await run(
+      { geo_id: 7 },
+      {
+        getGuidesForGeo: (id: number) => {
+          asked.push(id);
+          return Promise.resolve({ geo, guides: [stub] });
+        },
+      },
+    );
+
+    expect(asked).toEqual([7]);
+    expect(result).toEqual(
+      json({
+        kind: "guides",
+        geo: { geo_id: 7, name: "Laos", country: null, subcategory: null },
+        alternative_geos: [],
+        returned: 1,
+        total: 1,
+        guides: [bareGuide],
+      }),
+    );
+  });
+
+  it("adds the detailed fields as null when the guide has none", async () => {
+    const result = await run(
+      { geo_id: 7, response_format: "detailed" },
+      { getGuidesForGeo: () => Promise.resolve({ geo, guides: [stub] }) },
+    );
+
+    expect((JSON.parse(result.text) as GuidesReply).guides).toStrictEqual([
+      {
+        ...bareGuide,
+        author_name: "U",
+        profile_picture_url: null,
+        distinction: null,
+        header_image_url: null,
+      },
+    ]);
+  });
+
+  it("builds image addresses from their keys", () => {
+    const detailed = projectGuide(
+      { ...stub, headerImageKey: "h", user: { ...stub.user, profilePictureKey: "p" } },
+      "detailed",
+    );
+
+    expect(detailed.header_image_url).toBe("https://wanderlog.com/image/upload/h");
+    expect(detailed.profile_picture_url).toBe("https://wanderlog.com/image/upload/p");
+  });
+
+  it("offers the five most popular destinations when a geo has no guides", async () => {
+    const good = [
+      { id: 1, name: "Unranked" },
+      { id: 2, name: "B", popularity: 2, countryName: "X", subcategory: "city" },
+      { id: 3, name: "C", popularity: 3 },
+      { id: 4, name: "D", popularity: 4 },
+      { id: 5, name: "E", popularity: 5 },
+      { id: 6, name: "F", popularity: 6 },
+    ];
+    const offered = (id: number, name: string) => ({
+      geo_id: id,
+      name,
+      country: null,
+      subcategory: null,
+    });
+
+    const result = await run(
+      { geo_id: 9 },
+      {
+        listGoodGuides: () => Promise.resolve(good),
+        getGuidesForGeo: () => Promise.resolve({ geo, guides: [] }),
+      },
+    );
+
+    expect(result).toEqual(
+      json({
+        kind: "no_guides",
+        resolved_geo: offered(7, "Laos"),
+        alternative_geos_with_guides: [
+          offered(6, "F"),
+          offered(5, "E"),
+          offered(4, "D"),
+          offered(3, "C"),
+          { geo_id: 2, name: "B", country: "X", subcategory: "city" },
+        ],
+      }),
+    );
+  });
+
+  it("lets a failure other than not-found through", async () => {
+    const result = await run(
+      { geo_id: 7 },
+      { getGuidesForGeo: () => Promise.reject(new Error("socket hang up")) },
+    );
+
+    expect(result).toEqual(failure("Unexpected error: socket hang up"));
+  });
+
+  it("ranks candidates by popularity, missing last, and offers two others", async () => {
+    const result = await resolveGeo(
+      fakeCtx({
+        geoAutocomplete: () =>
+          Promise.resolve([
+            { id: 1, name: "Unranked", ...at },
+            { id: 2, name: "Top", popularity: 9, ...at },
+            { id: 3, name: "Second", popularity: 5, countryName: "Laos", ...at },
+          ]),
+      }),
+      { destination: "x" },
+    );
+
+    expect(result).toEqual({
+      geo: { geo_id: 2, name: "Top", country: null, subcategory: null },
+      alternative_geos: [
+        { geo_id: 3, name: "Second", country: "Laos", subcategory: null },
+        { geo_id: 1, name: "Unranked", country: null, subcategory: null },
+      ],
+    });
+  });
+
+  it("reads the top candidate's country", async () => {
+    const result = await resolveGeo(
+      fakeCtx({
+        geoAutocomplete: () =>
+          Promise.resolve([{ id: 1, name: "Hue", countryName: "Vietnam", ...at }]),
+      }),
+      { destination: "Hue" },
+    );
+
+    expect(result.geo.country).toBe("Vietnam");
+  });
+
+  it("explains an unknown destination", async () => {
+    expect(await run({ destination: "Atlantis" }, {})).toEqual(
+      failure(
+        'No geo found matching "Atlantis"\n\nTry a more specific name (include the country) or pass an explicit geo_id from a prior search.\n\nNext steps:\n• Retry wanderlog_search_guides with a more specific destination (include the country or region).',
+      ),
+    );
+  });
+
+  it("asks for exactly one way of naming the destination", async () => {
+    expect(await run({ destination: "Hue", geo_id: 7 }, {})).toEqual(
+      failure("Pass exactly one of destination or geo_id."),
+    );
   });
 });
