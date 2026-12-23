@@ -3,7 +3,7 @@ import type { AppContext } from "../context.js";
 import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { JournalStop, PlaceData } from "../types.js";
-import { findTripCenter, generateBlockId, submitOp } from "./shared.js";
+import { findTripCenter, generateBlockId, submitOp, requireDate, requireTime } from "./shared.js";
 import { findTripPlaces, getJournalStops, placeItineraryDate } from "./journal-shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
@@ -75,6 +75,8 @@ function existingStopOffset(stops: JournalStop[]): string {
 
 export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
+    requireDate("date", args.date);
+    requireTime("time", args.time);
     const entry = await ctx.tripCache.getEntry(args.trip_key);
     let searchedPlace: PlaceData | undefined;
     const existingBeforeLock = findTripPlaces(entry.snapshot, args.place);

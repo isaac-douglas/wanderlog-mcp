@@ -18,7 +18,7 @@ import {
   buildNoteDelta,
   buildNoteReplaceDelta,
   findBlockById,
-  isValidDate,
+  requireDate,
   submitOp,
 } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
@@ -89,12 +89,8 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
         `At least one of ${EDITABLE_FIELDS.join(", ")} must be provided`,
       );
     }
-    for (const field of ["depart_date", "arrive_date"] as const) {
-      const value = args[field];
-      if (value !== undefined && !isValidDate(value)) {
-        throw new WanderlogValidationError(`Invalid ${field}: "${value}". Use YYYY-MM-DD.`);
-      }
-    }
+    requireDate("depart_date", args.depart_date);
+    requireDate("arrive_date", args.arrive_date);
 
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;

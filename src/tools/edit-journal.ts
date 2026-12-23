@@ -5,7 +5,7 @@ import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { JournalStop } from "../types.js";
 import { findStopMatches, formatStop, formatStopCandidateList } from "./journal-shared.js";
-import { submitOp } from "./shared.js";
+import { submitOp, requireDate, requireTime } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
@@ -120,6 +120,9 @@ function buildStopOps(
 
 export async function editJournal(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
+    requireDate("date", args.date);
+    requireDate("new_date", args.new_date);
+    requireTime("new_time", args.new_time);
     const hasStopEdit =
       args.new_title !== undefined ||
       args.new_text !== undefined ||

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { requireDate } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const createTripInputSchema = {
@@ -61,6 +62,8 @@ interface Args {
 
 export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
+    requireDate("start_date", args.start_date);
+    requireDate("end_date", args.end_date);
     if (args.end_date < args.start_date) {
       throw new WanderlogValidationError(
         `end_date (${args.end_date}) is before start_date (${args.start_date})`,

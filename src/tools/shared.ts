@@ -598,22 +598,10 @@ export function validateChronology(
   endDate: string,
   endTime: string,
 ): void {
-  for (const [label, d] of [
-    [`${startLabel}_date`, startDate],
-    [`${endLabel}_date`, endDate],
-  ] as const) {
-    if (!isValidDate(d)) {
-      throw new WanderlogValidationError(`Invalid ${label}: "${d}". Use YYYY-MM-DD.`);
-    }
-  }
-  for (const [label, t] of [
-    [`${startLabel}_time`, startTime],
-    [`${endLabel}_time`, endTime],
-  ] as const) {
-    if (!TIME_REGEX.test(t)) {
-      throw new WanderlogValidationError(`Invalid ${label}: "${t}". Use HH:mm (00:00–23:59).`);
-    }
-  }
+  requireDate(`${startLabel}_date`, startDate);
+  requireDate(`${endLabel}_date`, endDate);
+  requireTime(`${startLabel}_time`, startTime);
+  requireTime(`${endLabel}_time`, endTime);
   // Zero-padded ISO "YYYY-MM-DDTHH:mm" sorts chronologically as a string.
   if (`${endDate}T${endTime}` < `${startDate}T${startTime}`) {
     throw new WanderlogValidationError(
@@ -677,16 +665,9 @@ export function buildChecklistBlock(
 const TIME_REGEX = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 export function validateTimeInputs(startTime?: string, endTime?: string): void {
-  if (startTime && !TIME_REGEX.test(startTime)) {
-    throw new WanderlogValidationError(
-      `Invalid start_time: "${startTime}". Hours must be between 00 and 23, and minutes between 00 and 59.`,
-    );
-  }
-  if (endTime && !TIME_REGEX.test(endTime)) {
-    throw new WanderlogValidationError(
-      `Invalid end_time: "${endTime}". Hours must be between 00 and 23, and minutes between 00 and 59.`,
-    );
-  }
+  // An empty string means no time, as the tools that take these read it
+  requireTime("start_time", startTime === "" ? undefined : startTime);
+  requireTime("end_time", endTime === "" ? undefined : endTime);
   // Format is validated above, so a lexicographic compare on zero-padded HH:mm
   // is equivalent to a chronological compare.
   if (startTime && endTime && startTime >= endTime) {
@@ -707,6 +688,22 @@ export function isValidDate(dateStr: string): boolean {
   const date = new Date(Date.UTC(year, month - 1, day));
   return (
     date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+}
+
+/** Refuses a date that is given but is not one on the calendar. */
+export function requireDate(field: string, value: string | undefined): void {
+  if (value === undefined || isValidDate(value)) return;
+  throw new WanderlogValidationError(
+    `Invalid ${field}: "${value}" is not a date on the calendar. Use a real date as YYYY-MM-DD.`,
+  );
+}
+
+/** Refuses a time that is given but is not one of the day: 24:00 is not. */
+export function requireTime(field: string, value: string | undefined): void {
+  if (value === undefined || TIME_REGEX.test(value)) return;
+  throw new WanderlogValidationError(
+    `Invalid ${field}: "${value}" is not a time of day. Use HH:mm from 00:00 to 23:59.`,
   );
 }
 

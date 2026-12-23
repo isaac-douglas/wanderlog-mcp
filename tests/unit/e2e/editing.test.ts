@@ -453,8 +453,7 @@ describe("dates", () => {
     expect(w.fake.ops).toEqual([]);
   });
 
-  // BUG: add-hotel.ts never checks that the dates exist, so "2026-02-30" is stored.
-  it.fails("add_hotel rejects a date that does not exist", async () => {
+  it("add_hotel rejects a date that does not exist", async () => {
     const w = await world();
 
     const result = await w.call("wanderlog_add_hotel", {

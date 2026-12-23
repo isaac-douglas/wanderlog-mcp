@@ -14,6 +14,7 @@ import type {
 } from "../types.js";
 import type { RestClient } from "../transport/rest.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { requireDate } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
@@ -163,6 +164,8 @@ function validateArgs(args: SearchHotelsArgs): SearchHotelsArgs & {
     SearchHotelsArgs[K]
   >;
 } {
+  requireDate("check_in", args.check_in);
+  requireDate("check_out", args.check_out);
   const modesSet = [args.destination !== undefined, args.geo_id !== undefined].filter(
     Boolean,
   ).length;

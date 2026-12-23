@@ -4,7 +4,7 @@ import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { isPlaceBlock } from "../types.js";
-import { generateBlockId, requireUserId, submitOp } from "./shared.js";
+import { generateBlockId, requireUserId, submitOp, requireDate } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addExpenseInputSchema = {
@@ -73,6 +73,7 @@ interface Args {
 
 export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
+    requireDate("date", args.date);
     const userId = requireUserId(ctx);
     const expenseDate = args.date ?? new Date().toISOString().slice(0, 10);
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {

@@ -271,7 +271,11 @@ describe("editFlight: refusals", () => {
 
     const { result, sent } = await edit({ [field]: "2026-02-30" }, trip);
 
-    expect(reply(result)).toEqual(failure(`Invalid ${field}: "2026-02-30". Use YYYY-MM-DD.`));
+    expect(reply(result)).toEqual(
+      failure(
+        `Invalid ${field}: "2026-02-30" is not a date on the calendar. Use a real date as YYYY-MM-DD.`,
+      ),
+    );
     expect(sent).toEqual([]);
   });
 

@@ -72,8 +72,7 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 4. tools/add-place.ts:199-241 failure between ops leaves a half-written place
 5. tools/add-place.ts:206 extra newline in note
 6. add-expense.ts:140, add-journal.ts:168, edit-journal.ts:90,175 fail if budget/journal absent (may not occur live)
-7. add-hotel.ts:51 accepts 2026-02-30
-8. add-expense.ts:99, annotate-place.ts:100 ambiguous reply lacks isError
+7. add-expense.ts:99, annotate-place.ts:100 ambiguous reply lacks isError
    Still unknown live: the rate-limit frame.
 
 ## Where the code breaks its own invariants (found while writing AGENTS.md)
@@ -155,7 +154,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 - tools/journal-shared.ts `findTripPlaces` matches by substring only: with "Castle" and "Castle Cafe" in a trip, `add_journal` can never pick "Castle" (it has no other filter)
 - tools/edit-expense.ts `new_amount` / `new_currency` on an expense with no `amount` object fails: the op reaches into the missing object (hypothetical data, `types.ts` says it is optional)
 - tools/edit-flight.ts a stored `depart` / `arrive` that is a string is spread into `{"0": …}` and written back, both by an edit that leaves it alone and by one that changes that endpoint (hypothetical data)
-- tools/add-journal.ts, edit-journal.ts, add-expense.ts, edit-expense.ts accept impossible dates (2026-02-30), and the journal tools impossible times (99:99, 25:61); each reports success
 
 ## Bugs found while covering search, section and ordering tools (marked `it.fails`)
 

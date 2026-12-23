@@ -249,7 +249,7 @@ describe("addPlace through the server", () => {
     [
       "a time out of range",
       { end_time: "24:00" },
-      'Invalid end_time: "24:00". Hours must be between 00 and 23, and minutes between 00 and 59.',
+      'Invalid end_time: "24:00" is not a time of day. Use HH:mm from 00:00 to 23:59.',
     ],
   ])("refuses %s without writing", async (_what, args, message) => {
     const w = await toolWorld();

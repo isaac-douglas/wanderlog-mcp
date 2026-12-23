@@ -4,7 +4,7 @@ import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { Expense } from "../types.js";
 import { findExpenseMatches, formatCandidateList, formatExpense } from "./expenses-shared.js";
-import { submitOp } from "./shared.js";
+import { submitOp, requireDate } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
@@ -158,6 +158,8 @@ function buildEditOps(
 
 export async function editExpense(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
+    requireDate("date", args.date);
+    requireDate("new_date", args.new_date);
     const hasNewValue =
       args.new_description !== undefined ||
       args.new_amount !== undefined ||
