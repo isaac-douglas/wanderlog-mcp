@@ -145,7 +145,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 
 ## Bugs found while covering bookings, budget and journal tools (marked `it.fails`)
 
-- tools/journal-shared.ts `findTripPlaces` matches by substring only: with "Castle" and "Castle Cafe" in a trip, `add_journal` can never pick "Castle" (it has no other filter)
 - tools/edit-expense.ts `new_amount` / `new_currency` on an expense with no `amount` object fails: the op reaches into the missing object (hypothetical data, `types.ts` says it is optional)
 - tools/edit-flight.ts a stored `depart` / `arrive` that is a string is spread into `{"0": …}` and written back, both by an edit that leaves it alone and by one that changes that endpoint (hypothetical data)
 
