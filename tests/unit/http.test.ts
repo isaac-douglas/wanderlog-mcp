@@ -1,5 +1,11 @@
 import { once } from "node:events";
-import { createServer, request as httpRequest, type Server, type ServerResponse } from "node:http";
+import {
+  createServer,
+  request as httpRequest,
+  type Server,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -547,12 +553,11 @@ describe("HTTP MCP requests", () => {
 
   it("leaves a response that already started alone when handling then fails", async () => {
     const closeServer = vi.spyOn(McpServer.prototype, "close");
-    vi.spyOn(StreamableHTTPServerTransport.prototype, "handleRequest").mockImplementation(
-      (_req, res) => {
-        res.writeHead(202).end("partial");
-        return Promise.reject(new Error("late"));
-      },
-    );
+    const handled = vi.spyOn(StreamableHTTPServerTransport.prototype, "handleRequest");
+    handled.mockImplementation((_req, res) => {
+      res.writeHead(202).end("partial");
+      return Promise.reject(new Error("late"));
+    });
 
     await expect(listTrips()).resolves.toEqual({ status: 202, body: "partial" });
     expect(logs.error).toHaveLength(1);
@@ -792,16 +797,15 @@ describe("HTTP hardening", () => {
   /** Leaves every request unanswered until the returned function is called. */
   function holdRequests() {
     const held: ServerResponse[] = [];
-    vi.spyOn(StreamableHTTPServerTransport.prototype, "handleRequest").mockImplementation(
-      (_req, res) => {
-        held.push(res);
-        return Promise.resolve();
-      },
-    );
+    const handled = vi.spyOn(StreamableHTTPServerTransport.prototype, "handleRequest");
+    handled.mockImplementation((_req, res) => {
+      held.push(res);
+      return Promise.resolve();
+    });
     const finish = () => {
       for (const res of held.splice(0)) res.writeHead(200).end();
     };
-    return { held, finish };
+    return { held, finish, handled };
   }
   /** A tool call's kind of request: only a POST holds its session. */
   const post = (cookie: string) => send("/mcp", { auth: `Bearer s%3A${cookie}` });
@@ -821,7 +825,9 @@ describe("HTTP hardening", () => {
     await remove("100");
     expect(closeAll).toHaveBeenCalledOnce();
     const dropped = closeAll.mock.contexts[0] as { get: (key: string) => unknown };
-    expect(() => dropped.get("trip")).toThrow("This session was closed");
+    expect(() => dropped.get("trip")).toThrow(
+      expect.objectContaining({ message: "This session was closed", code: "ws_closed" }) as Error,
+    );
 
     getUser.mockClear();
     await remove("0");
@@ -850,9 +856,12 @@ describe("HTTP hardening", () => {
   it("refuses a header that only seems to hold the session cookie", async () => {
     await start();
 
-    await expect(
-      send("/mcp", { method: "DELETE", auth: "Bearer xconnect.sid=s%3A7" }),
-    ).resolves.toMatchObject({ status: 403 });
+    const response = await send("/mcp", { method: "DELETE", auth: "Bearer xconnect.sid=s%3A7" });
+
+    expect(response.status).toBe(403);
+    expect(JSON.stringify(response.body)).toContain(
+      "WANDERLOG_COOKIE does not look like a connect.sid cookie",
+    );
     expect(fake.requests).toEqual([]);
   });
 
@@ -957,6 +966,84 @@ describe("HTTP hardening", () => {
     await vi.waitFor(() => {
       expect(fake.connectionCount).toBe(0);
     });
+  });
+
+  it.each(["new", "already open"])(
+    "keeps a session until the last request on it ends, the login %s",
+    async (state) => {
+      const getUser = await anyCookie();
+      await start();
+      if (state === "already open") await remove("ua");
+      // The sign-in is not answered until both requests are waiting for it
+      if (state === "new") {
+        let read = 0;
+        must(server).on("request", (req: IncomingMessage) => req.on("end", () => read++));
+        getUser.mockImplementationOnce(async () => {
+          await vi.waitFor(() => {
+            expect(read).toBe(2);
+          });
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return { id: 1, username: "u" };
+        });
+      }
+      const { held, finish } = holdRequests();
+      const arrive = async (n: number) => {
+        await vi.waitFor(() => {
+          expect(held).toHaveLength(n);
+        });
+      };
+
+      const first = post("ua");
+      const second = post("ua");
+      await arrive(2);
+      must(held.shift()).writeHead(200).end();
+      await Promise.race([first, second]);
+      // A request that is not a POST lets go once, not twice
+      const other = remove("ua");
+      await arrive(2);
+      must(held.pop()).writeHead(200).end();
+      await other;
+      const rest = [post("ub"), post("uc")];
+      await arrive(3);
+
+      await expect(post("ud")).resolves.toEqual(busy);
+      finish();
+      await Promise.all([first, second, ...rest]);
+    },
+  );
+
+  it("counts a session's idle time from the end of its last request", async () => {
+    const getUser = await anyCookie();
+    await start();
+    const { held, finish, handled } = holdRequests();
+    const long = post("ua");
+    await vi.waitFor(() => {
+      expect(held).toHaveLength(1);
+    });
+    await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    /** Serves a request at once, leaving the first one held. */
+    const serve = async (cookie: string) => {
+      const reply = remove(cookie);
+      await vi.waitFor(() => {
+        expect(held).toHaveLength(2);
+      });
+      must(held.pop()).writeHead(200).end();
+      await reply;
+    };
+    await serve("ub");
+    await serve("uc");
+    finish();
+    await long;
+
+    // ub is now the longest unused, and ua is not due to be swept
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+    handled.mockRestore();
+    await remove("ud");
+    getUser.mockClear();
+    await remove("ua");
+    expect(getUser).not.toHaveBeenCalled();
+    await remove("ub");
+    expect(getUser).toHaveBeenCalledOnce();
   });
 
   it("lets a GET stream, which calls nothing, hold no session", async () => {

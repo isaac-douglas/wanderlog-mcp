@@ -107,6 +107,8 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 - A cookie is accepted as `?token=`, which proxies and access logs record.
 - No limit on failed logins per client: each new cookie costs one request to Wanderlog. A limit needs to know which proxy header to trust.
 - No limit on requests or open GET streams per session. The server never writes to such a stream, so it could answer 405.
+- Sessions: 3 per user and 100 in all, both guesses. A client that sends a fourth cookie value while three of the same user are mid-call gets 503 with `Retry-After: 5`.
+- Only a POST holds its session: a GET stream may stay open for ever and the server never writes to it.
 
 ## Refusals, 2026-12-23
 
