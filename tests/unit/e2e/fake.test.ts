@@ -148,7 +148,19 @@ describe("fake server's protocol", () => {
     await fake.close();
   });
 
-  it.each(["d", "v", "op"])("refuses and reports an op frame without %s", async (field) => {
+  it.each(["not json", "null"])("closes on and reports the frame %s", async (text) => {
+    const fake = await started();
+    const client = await connect(fake);
+    await client.received(1);
+    const closed = new Promise((resolve) => client.socket.once("close", resolve));
+    client.socket.send(text);
+
+    await closed;
+    expect(fake.problems).toEqual([`malformed frame ${text}`]);
+    await fake.close();
+  });
+
+  it.each(["d", "v", "seq", "op"])("refuses and reports an op frame without %s", async (field) => {
     const fake = await started();
     const client = await connect(fake);
     await client.received(1);

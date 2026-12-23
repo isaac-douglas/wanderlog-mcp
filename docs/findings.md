@@ -46,6 +46,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - If it can't be confirmed, say so plainly in the tool result; never report success.
 - Never auto-revert or "repair" content we didn't write (could be another editor's change).
 - Measure added latency before deciding whether to check every write or only after signs of concurrency.
+- move_place checks only our local copy after a move, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here.
 - Test with the fake server's opt-in lost-ack / applied-but-rejected / stored-twice controls, then live.
 
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
