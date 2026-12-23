@@ -95,7 +95,11 @@ async function ratchet(files, update) {
   return ok;
 }
 
-/** Each file's expected run time: its mutants, counting those outside every function 5 times. */
+// Seconds per mutant relative to the usual file, measured from CI logs, where
+// far from usual. Mostly tests that wait out a timer when the mutant breaks them
+const SLOW = { "src/server.ts": 2.5, "src/tools/shared.ts": 2, "src/transport/sharedb.ts": 6 };
+
+/** Each file's expected run time: its mutants, weighted by how slow each is to test. */
 async function weigh(files) {
   const mutants = await mutantsIn(files);
   return new Map(
@@ -113,7 +117,7 @@ async function weigh(files) {
         if (fileName !== file) continue;
         const at = source.getPositionOfLineAndCharacter(location.start.line, location.start.column);
         // Code that runs on import is tested against every related test, not just a few
-        weight += bodies.some(([from, to]) => at >= from && at < to) ? 1 : 5;
+        weight += bodies.some(([from, to]) => at >= from && at < to) ? (SLOW[file] ?? 1) : 8;
       }
       return [file, weight];
     }),
