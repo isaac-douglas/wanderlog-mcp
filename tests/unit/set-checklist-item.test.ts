@@ -283,7 +283,7 @@ describe("setChecklistItem through the server", () => {
     const trip = lisbonTrip();
     const food = must(trip.itinerary.sections[S.food]);
     food.blocks.push(
-      checklist(900, `T  ${"t".repeat(70)}`, [`zz  \n ${"i".repeat(60)}`]),
+      checklist(900, `  T  ${"t".repeat(70)} `, [`zz  \n ${"i".repeat(60)}`]),
       checklist(
         901,
         undefined,
