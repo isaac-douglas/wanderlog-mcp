@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ws from "ws";
 import { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
 import { must } from "../support/must.ts";
+import { settlesAtOnce } from "../support/settles-at-once.ts";
 
 vi.mock("ws", async () => {
   const { EventEmitter } = await import("node:events");
@@ -92,7 +93,7 @@ async function subscribedClient() {
   completeHandshake(latestSocket());
   await flush();
   latestSocket().receive(SUBSCRIBE_ACK);
-  await subscribed;
+  await settlesAtOnce(subscribed);
   return client;
 }
 
@@ -121,7 +122,7 @@ describe("ShareDBClient connection lifecycle", () => {
     expect(socket.sentActions()).toEqual(["hs"]);
 
     socket.receive(HS);
-    await expect(connected).resolves.toBeUndefined();
+    await settlesAtOnce(expect(connected).resolves.toBeUndefined());
     client.close();
   });
 
@@ -140,7 +141,7 @@ describe("ShareDBClient connection lifecycle", () => {
     const staleSocket = latestSocket();
     const firstFailed = expect(first).rejects.toMatchObject({ code: "ws_timeout" });
     await vi.advanceTimersByTimeAsync(10_000);
-    await firstFailed;
+    await settlesAtOnce(firstFailed);
 
     const subscribed = client.subscribe();
     const current = latestSocket();
@@ -148,7 +149,7 @@ describe("ShareDBClient connection lifecycle", () => {
     completeHandshake(current);
     await flush();
     current.receive(SUBSCRIBE_ACK);
-    await subscribed;
+    await settlesAtOnce(subscribed);
 
     const timerBefore = reconnectTimerOf(client);
     expect(() => {
@@ -178,7 +179,7 @@ describe("ShareDBClient connection lifecycle", () => {
     expect(FakeWebSocket.instances).toHaveLength(2);
 
     completeHandshake(latestSocket());
-    await toolConnect;
+    await settlesAtOnce(toolConnect);
     await flush();
     latestSocket().receive(SUBSCRIBE_ACK);
     await flush();
@@ -215,7 +216,9 @@ describe("ShareDBClient connection lifecycle", () => {
 
     expect(socket.sentActions().filter((x) => x === "s")).toHaveLength(1);
     socket.receive(SUBSCRIBE_ACK);
-    await expect(Promise.all([a, b])).resolves.toEqual([{ title: "t" }, { title: "t" }]);
+    await settlesAtOnce(
+      expect(Promise.all([a, b])).resolves.toEqual([{ title: "t" }, { title: "t" }]),
+    );
     client.close();
   });
 });
@@ -228,19 +231,19 @@ describe("ShareDBClient connect failures", () => {
   ])("maps a %i upgrade response", async (statusCode, expected) => {
     const connected = new ShareDBClient(config, "tripA").connect();
     latestSocket().emit("unexpected-response", {}, { statusCode });
-    await expect(connected).rejects.toMatchObject(expected);
+    await settlesAtOnce(expect(connected).rejects.toMatchObject(expected));
   });
 
   it("rejects with the socket's own error", async () => {
     const connected = new ShareDBClient(config, "tripA").connect();
     latestSocket().emit("error", new Error("ECONNREFUSED"));
-    await expect(connected).rejects.toThrow("ECONNREFUSED");
+    await settlesAtOnce(expect(connected).rejects.toThrow("ECONNREFUSED"));
   });
 
   it("rejects when the handshake cannot be sent", async () => {
     const connected = new ShareDBClient(config, "tripA").connect();
     latestSocket().receive(INIT); // still CONNECTING, so send() throws
-    await expect(connected).rejects.toThrow("WebSocket is not open");
+    await settlesAtOnce(expect(connected).rejects.toThrow("WebSocket is not open"));
   });
 
   it.each([
@@ -252,10 +255,12 @@ describe("ShareDBClient connect failures", () => {
     socket.open();
     socket.receive(INIT);
     socket.receive(frame);
-    await expect(connected).rejects.toMatchObject({
-      code,
-      message: expect.stringContaining(message) as unknown,
-    });
+    await settlesAtOnce(
+      expect(connected).rejects.toMatchObject({
+        code,
+        message: expect.stringContaining(message) as unknown,
+      }),
+    );
   });
 
   it("ignores frames that aren't JSON objects", async () => {
@@ -268,7 +273,7 @@ describe("ShareDBClient connect failures", () => {
     socket.receive(42);
     socket.receive(INIT);
     socket.receive(HS);
-    await expect(connected).resolves.toBeUndefined();
+    await settlesAtOnce(expect(connected).resolves.toBeUndefined());
     client.close();
   });
 });
@@ -276,7 +281,7 @@ describe("ShareDBClient connect failures", () => {
 describe("ShareDBClient subscribe", () => {
   it("returns the cached snapshot without asking again", async () => {
     const client = await subscribedClient();
-    await expect(client.subscribe()).resolves.toEqual({ title: "t" });
+    await settlesAtOnce(expect(client.subscribe()).resolves.toEqual({ title: "t" }));
     expect(latestSocket().sentActions()).toEqual(["hs", "s"]);
     expect(client.version).toBe(7);
     client.close();
@@ -288,7 +293,7 @@ describe("ShareDBClient subscribe", () => {
     completeHandshake(latestSocket());
     await flush();
     latestSocket().receive({ a: "s", c: "TripPlans", d: "tripA" });
-    await expect(subscribed).rejects.toMatchObject({ code: "subscribe_failed" });
+    await settlesAtOnce(expect(subscribed).rejects.toMatchObject({ code: "subscribe_failed" }));
     expect(client.isSubscribed).toBe(false);
     client.close();
   });
@@ -299,7 +304,7 @@ describe("ShareDBClient subscribe", () => {
     const failed = expect(subscribed).rejects.toMatchObject({ code: "subscribe_timeout" });
     completeHandshake(latestSocket());
     await vi.advanceTimersByTimeAsync(10_000);
-    await failed;
+    await settlesAtOnce(failed);
     client.close();
   });
 
@@ -307,7 +312,7 @@ describe("ShareDBClient subscribe", () => {
     const client = await subscribedClient();
     latestSocket().receive({ ...SUBSCRIBE_ACK, data: { v: 99, data: { title: "other" } } });
     latestSocket().receive({ a: "p", c: "TripPlans", d: "tripA" });
-    await expect(client.subscribe()).resolves.toEqual({ title: "t" });
+    await settlesAtOnce(expect(client.subscribe()).resolves.toEqual({ title: "t" }));
     expect(client.version).toBe(7);
     client.close();
   });
@@ -361,14 +366,16 @@ describe("ShareDBClient submit", () => {
   });
 
   it("refuses to submit before subscribing", async () => {
-    await expect(new ShareDBClient(config, "tripA").submit(op)).rejects.toMatchObject({
-      code: "not_subscribed",
-    });
+    await settlesAtOnce(
+      expect(new ShareDBClient(config, "tripA").submit(op)).rejects.toMatchObject({
+        code: "not_subscribed",
+      }),
+    );
   });
 
   it("refuses an empty op", async () => {
     const client = await subscribedClient();
-    await expect(client.submit([])).rejects.toMatchObject({ code: "empty_op" });
+    await settlesAtOnce(expect(client.submit([])).rejects.toMatchObject({ code: "empty_op" }));
     client.close();
   });
 
@@ -387,7 +394,7 @@ describe("ShareDBClient submit", () => {
     });
     // The server transformed our op past two concurrent ones before applying it
     latestSocket().receive(ack(1, { v: 9 }));
-    await expect(submitted).resolves.toBeUndefined();
+    await settlesAtOnce(expect(submitted).resolves.toBeUndefined());
     expect(client.version).toBe(10);
     client.close();
   });
@@ -400,11 +407,11 @@ describe("ShareDBClient submit", () => {
     socket.receive({ ...HS, id: "hs-session" });
     await flush();
     socket.receive(SUBSCRIBE_ACK);
-    await subscribed;
+    await settlesAtOnce(subscribed);
 
     const submitted = client.submit(op);
     socket.receive(ack(1, { src: "hs-session" }));
-    await expect(submitted).resolves.toBeUndefined();
+    await settlesAtOnce(expect(submitted).resolves.toBeUndefined());
     client.close();
   });
 
@@ -425,7 +432,7 @@ describe("ShareDBClient submit", () => {
     expect(remote).toHaveBeenCalledWith(op, 10);
 
     latestSocket().receive(ack(1, { v: 12 }));
-    await expect(submitted).resolves.toBeUndefined();
+    await settlesAtOnce(expect(submitted).resolves.toBeUndefined());
     expect(client.version).toBe(13);
     client.close();
   });
@@ -437,11 +444,13 @@ describe("ShareDBClient submit", () => {
     const timers = vi.getTimerCount();
 
     latestSocket().receive({ error: { message: "Op rejected" }, seq: 1 });
-    await expect(first).rejects.toMatchObject({ code: "ws_op_rejected", message: "Op rejected" });
+    await settlesAtOnce(
+      expect(first).rejects.toMatchObject({ code: "ws_op_rejected", message: "Op rejected" }),
+    );
     expect(vi.getTimerCount()).toBe(timers - 1);
 
     latestSocket().receive(ack(2));
-    await expect(second).resolves.toBeUndefined();
+    await settlesAtOnce(expect(second).resolves.toBeUndefined());
     client.close();
   });
 
@@ -466,7 +475,7 @@ describe("ShareDBClient submit", () => {
 
     latestSocket().receive(frame);
 
-    for (const result of await results) {
+    for (const result of await settlesAtOnce(results)) {
       expect(result).toMatchObject({ status: "rejected", reason: { code, message } });
     }
     client.close();
@@ -476,14 +485,14 @@ describe("ShareDBClient submit", () => {
     const client = await subscribedClient();
     const failed = expect(client.submit(op)).rejects.toMatchObject({ code: "submit_timeout" });
     await vi.advanceTimersByTimeAsync(10_000);
-    await failed;
+    await settlesAtOnce(failed);
     client.close();
   });
 
   it("fails at once when the socket is no longer open", async () => {
     const client = await subscribedClient();
     latestSocket().readyState = 3;
-    await expect(client.submit(op)).rejects.toMatchObject({ code: "ws_not_open" });
+    await settlesAtOnce(expect(client.submit(op)).rejects.toMatchObject({ code: "ws_not_open" }));
     client.close();
   });
 
@@ -491,7 +500,9 @@ describe("ShareDBClient submit", () => {
     const client = await subscribedClient();
     const submitted = client.submit(op);
     client.close();
-    await expect(submitted).rejects.toMatchObject({ code: "ws_closed", message: "Client closed" });
+    await settlesAtOnce(
+      expect(submitted).rejects.toMatchObject({ code: "ws_closed", message: "Client closed" }),
+    );
   });
 });
 
@@ -545,7 +556,7 @@ describe("ShareDBClient errors name what went wrong", () => {
     const client = new ShareDBClient(config, "tripA");
     const failed = expect(client.connect()).rejects.toThrow(message);
     await happen();
-    await failed;
+    await settlesAtOnce(failed);
     client.close();
   });
 
@@ -556,7 +567,7 @@ describe("ShareDBClient errors name what went wrong", () => {
       message: "WebSocket closed",
     });
     latestSocket().terminate();
-    await failed;
+    await settlesAtOnce(failed);
     expect(client.isSubscribed).toBe(false);
     client.close();
   });
@@ -564,19 +575,23 @@ describe("ShareDBClient errors name what went wrong", () => {
   it("when an op cannot be sent", async () => {
     const client = await subscribedClient();
     latestSocket().readyState = 3;
-    await expect(client.submit(change)).rejects.toThrow(
-      "WebSocket is not open — cannot send frame",
+    await settlesAtOnce(
+      expect(client.submit(change)).rejects.toThrow("WebSocket is not open — cannot send frame"),
     );
     expect(vi.getTimerCount()).toBe(0);
     client.close();
   });
 
   it("when a submit is not possible", async () => {
-    await expect(new ShareDBClient(config, "tripA").submit(change)).rejects.toThrow(
-      "Cannot submit op before subscribing to the trip",
+    await settlesAtOnce(
+      expect(new ShareDBClient(config, "tripA").submit(change)).rejects.toThrow(
+        "Cannot submit op before subscribing to the trip",
+      ),
     );
     const client = await subscribedClient();
-    await expect(client.submit([])).rejects.toThrow("Cannot submit an empty op array");
+    await settlesAtOnce(
+      expect(client.submit([])).rejects.toThrow("Cannot submit an empty op array"),
+    );
     client.close();
   });
 
@@ -587,12 +602,12 @@ describe("ShareDBClient errors name what went wrong", () => {
     await flush();
     expect(latestSocket().sent.at(-1)).toEqual({ a: "s", c: "TripPlans", d: "tripA" });
     await vi.advanceTimersByTimeAsync(10_000);
-    await unanswered;
+    await settlesAtOnce(unanswered);
 
     const empty = expect(client.subscribe()).rejects.toThrow("Subscribe ack missing snapshot");
     await flush();
     latestSocket().receive({ a: "s", c: "TripPlans", d: "tripA" });
-    await empty;
+    await settlesAtOnce(empty);
     client.close();
   });
 });
@@ -602,7 +617,7 @@ describe("ShareDBClient socket and timer hygiene", () => {
     const client = await subscribedClient();
     const submitted = client.submit(change);
     latestSocket().receive(opFrame(1));
-    await submitted;
+    await settlesAtOnce(submitted);
 
     expect(vi.getTimerCount()).toBe(0);
     client.close();
@@ -611,7 +626,7 @@ describe("ShareDBClient socket and timer hygiene", () => {
   it("terminates a socket that fails to connect, and drops its timer", async () => {
     const failed = expect(new ShareDBClient(config, "tripA").connect()).rejects.toThrow("refused");
     latestSocket().emit("error", new Error("refused"));
-    await failed;
+    await settlesAtOnce(failed);
 
     expect(latestSocket().readyState).toBe(3);
     // Only a socket that had connected is retried
@@ -632,11 +647,11 @@ describe("ShareDBClient socket and timer hygiene", () => {
     const failed = expect(client.connect()).rejects.toThrow("refused");
     const old = latestSocket() as FakeSocket & { listenerCount(event: string): number };
     old.emit("error", new Error("refused"));
-    await failed;
+    await settlesAtOnce(failed);
 
     const second = client.connect();
     completeHandshake(latestSocket());
-    await second;
+    await settlesAtOnce(second);
 
     expect(["message", "close", "unexpected-response"].map((e) => old.listenerCount(e))).toEqual([
       0, 0, 0,
@@ -653,7 +668,7 @@ describe("ShareDBClient socket and timer hygiene", () => {
 
     client.close();
 
-    await failed;
+    await settlesAtOnce(failed);
     expect(client.isSubscribed).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -674,7 +689,7 @@ describe("ShareDBClient socket and timer hygiene", () => {
     completeHandshake(latestSocket());
     await flush();
     latestSocket().receive({ code: 4001 });
-    await failed;
+    await settlesAtOnce(failed);
 
     expect(vi.getTimerCount()).toBe(0);
     client.close();
@@ -701,11 +716,11 @@ describe("ShareDBClient incoming frames", () => {
     socket.receive({ ...HS, id: "other" });
     await flush();
     socket.receive(SUBSCRIBE_ACK);
-    await subscribed;
+    await settlesAtOnce(subscribed);
 
     const submitted = client.submit(change);
     socket.receive(opFrame(1));
-    await expect(submitted).resolves.toBeUndefined();
+    await settlesAtOnce(expect(submitted).resolves.toBeUndefined());
     client.close();
   });
 
@@ -715,7 +730,7 @@ describe("ShareDBClient incoming frames", () => {
 
     latestSocket().receive(opFrame(1, { code: 1 }));
 
-    await expect(submitted).resolves.toBeUndefined();
+    await settlesAtOnce(expect(submitted).resolves.toBeUndefined());
     client.close();
   });
 
@@ -733,7 +748,7 @@ describe("ShareDBClient incoming frames", () => {
     const client = await subscribedClient();
     const submitted = client.submit(change);
     latestSocket().receive(opFrame(1, { v: 7 }));
-    await submitted;
+    await settlesAtOnce(submitted);
 
     latestSocket().receive(opFrame(1, { v: 3 }));
 
@@ -763,7 +778,7 @@ describe("ShareDBClient incoming frames", () => {
     const listener = remoteListener(client);
     const failed = expect(client.submit(change)).rejects.toBeInstanceOf(Error);
     await fail();
-    await failed;
+    await settlesAtOnce(failed);
 
     latestSocket().receive(opFrame(1, { op: change }));
 
