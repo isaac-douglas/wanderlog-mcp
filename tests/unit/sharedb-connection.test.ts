@@ -397,6 +397,15 @@ describe("ShareDBClient remote ops", () => {
     client.close();
   });
 
+  it("takes an op without a seq for somebody else's", async () => {
+    const { client, listener } = await listening();
+
+    latestSocket().receive({ a: "op", c: "TripPlans", d: "tripA", v: 7, op: remoteOp });
+
+    expect(listener).toHaveBeenCalledWith(remoteOp, 8);
+    client.close();
+  });
+
   // A committed op takes a version even when it changes nothing
   it("counts an op frame that carries no operations, without emitting it", async () => {
     const { client, listener } = await listening();
