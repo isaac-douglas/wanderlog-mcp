@@ -351,9 +351,15 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       this.diverged = true;
       return;
     }
+    // A frame with no op creates or deletes the document, or is a late ack: either way our
+    // copy no longer follows
+    if (!op) {
+      this.diverged = true;
+      return;
+    }
     // An op nobody hears (it can share a packet with the subscribe ack) leaves the version
     // where the snapshot is, so the server still transforms what we send next.
-    if (op && op.length > 0 && !this.emit("remoteOp", op, v + 1)) {
+    if (op.length > 0 && !this.emit("remoteOp", op, v + 1)) {
       this.diverged = true;
       return;
     }

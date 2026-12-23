@@ -397,6 +397,27 @@ describe("ShareDBClient remote ops", () => {
     client.close();
   });
 
+  it.each([{ create: { type: "json0", data: {} } }, { del: true }])(
+    "needs a new snapshot after another client's frame without ops: %j",
+    async (change) => {
+      const { client, listener } = await listening();
+
+      latestSocket().receive({
+        a: "op",
+        c: "TripPlans",
+        d: "tripA",
+        v: 7,
+        src: "b",
+        seq: 1,
+        ...change,
+      });
+
+      expect(listener).not.toHaveBeenCalled();
+      expect(client.needsRefetch).toBe(true);
+      client.close();
+    },
+  );
+
   // A committed op takes a version even when it changes nothing
   it("counts an op frame that carries no operations, without emitting it", async () => {
     const { client, listener } = await listening();
