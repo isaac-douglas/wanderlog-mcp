@@ -8,6 +8,7 @@ import type { PlaceData } from "../types.js";
 import {
   buildNoteDelta,
   buildPlaceBlock,
+  describeTimes,
   findBlockById,
   findDaySectionByDate,
   findPlacesToVisitSection,
@@ -68,7 +69,9 @@ export const addPlaceInputSchema = {
     .string()
     .regex(/^\d{2}:\d{2}$/, "must be HH:mm")
     .optional()
-    .describe("Optional end time in HH:mm format (e.g. '11:30'). Only used with start_time."),
+    .describe(
+      "Optional end time in HH:mm format (e.g. '11:30'). Saved with or without start_time.",
+    ),
 };
 
 export const addPlaceDescription = `
@@ -251,8 +254,8 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
     });
 
     const parts = [`Added ${detail.name} to ${mutation.labelList} in "${mutation.tripTitle}".`];
-    if (args.start_time) {
-      parts.push(`Scheduled: ${args.start_time}${args.end_time ? `–${args.end_time}` : ""}.`);
+    if (args.start_time || args.end_time) {
+      parts.push(`Scheduled: ${describeTimes(args.start_time, args.end_time)}.`);
     }
     if (args.note) {
       const preview = args.note.length > 60 ? `${args.note.slice(0, 57)}…` : args.note;

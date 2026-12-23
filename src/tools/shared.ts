@@ -691,6 +691,12 @@ export function isValidDate(dateStr: string): boolean {
   );
 }
 
+/** A place's time window, whichever ends it has, for a reply. */
+export function describeTimes(start: string | undefined, end: string | undefined): string {
+  if (start === undefined) return `ends ${String(end)}`;
+  return end === undefined ? start : `${start}–${end}`;
+}
+
 /** Refuses a date that is given but is not one on the calendar. */
 export function requireDate(field: string, value: string | undefined): void {
   if (value === undefined || isValidDate(value)) return;

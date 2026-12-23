@@ -202,10 +202,9 @@ describe("addPlace through the server", () => {
 
     const result = await market(w, { end_time: "09:00" });
 
-    // Whether the reply should mention it is open (docs/findings.md)
-    expect(result.isError).toBe(false);
-    expect(result.text).toContain('Added Time Out Market to day 2026-05-04 in "Lisbon Getaway".');
-    expect(result.text).not.toContain("undefined");
+    expect(result).toEqual(
+      ok('Added Time Out Market to day 2026-05-04 in "Lisbon Getaway". Scheduled: ends 09:00.'),
+    );
     w.expectTrip(w.before, (t) =>
       blocksOf(t, S.day2).push(newPlaceBlock("Time Out Market", { endTime: "09:00" })),
     );

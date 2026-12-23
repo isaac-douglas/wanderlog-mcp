@@ -144,9 +144,7 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 - tools/remove-place.ts:67 an ambiguous reply counts the candidates `resolvePlaceRef` kept (10 at most), not the matches
 - tools/remove-place.ts:106 a place removed from the untitled list is reported as from "normal" (the section type), a name no tool accepts
 - tools/shared.ts `findBlockTargetSection` and tools/add-place.ts: a section heading two lists share is reported as "not found" (add_note, add_place; add_checklist shares the code)
-- tools/annotate-place.ts given only end_time or only start_time checks it against nothing, so it can save a backwards time range and report success
 - Already listed under invariant 2, now with a test: annotate_place names a block that is not a place "block #<id>"
-- Open question, no test: add_place and annotate_place save an end_time given alone but leave it out of the reply, and add_place's schema says end_time is "Only used with start_time"
 - Test follow-up: move the hand-made `AppContext`s in tests/unit onto tests/support/tool-context.ts, add-checklist.test.ts first (its `applyLocalOp` does nothing)
 
 ## Bugs found while covering bookings, budget and journal tools (marked `it.fails`)
