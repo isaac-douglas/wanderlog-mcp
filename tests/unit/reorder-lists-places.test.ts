@@ -317,6 +317,31 @@ describe("reorder_sections replies", () => {
     expect(submitted).toEqual([]);
   });
 
+  it("puts the list right before the one that now follows it, past sections in between", async () => {
+    const trip = lisbonTrip();
+    const [notes, flights, hotels, places, food, sights, ...days] = trip.itinerary.sections;
+    trip.itinerary.sections = [notes, flights, food, hotels, sights, places, ...days].map((s) =>
+      must(s),
+    );
+
+    const { result, submitted } = await move("Notes", 2, trip);
+
+    expect(result).toEqual(placed("Notes", 2));
+    expect(submitted).toEqual([[{ p: [...SECTIONS, 0], lm: 3 }]]);
+  });
+
+  it("accepts position 1 for the only custom list", async () => {
+    const trip = lisbonTrip();
+    trip.itinerary.sections = trip.itinerary.sections.filter(
+      (_section, index) => index !== S.notes && index !== S.sights,
+    );
+
+    const { result, submitted } = await move("Food", 1, trip);
+
+    expect(result).toEqual(placed("Food", 1));
+    expect(submitted).toEqual([]);
+  });
+
   it("can place an untitled list", async () => {
     const trip = lisbonTrip();
     must(trip.itinerary.sections[S.sights]).heading = "";
@@ -369,8 +394,11 @@ describe("reorder_sections replies", () => {
     expect(submitted).toEqual([]);
   });
 
-  it("reports a list that did not end up there", async () => {
-    const world = toolContext(lisbonTrip(), { apply: (snapshot) => snapshot });
+  it.each<[string, (trip: TripPlan) => TripPlan]>([
+    ["the order did not change", (trip) => trip],
+    ["the lists are gone", (trip) => ({ ...trip, itinerary: { sections: [] } })],
+  ])("reports a list that is not where asked when %s", async (_case, apply) => {
+    const world = toolContext(lisbonTrip(), { apply });
 
     const result = await reorderSections(world.ctx, {
       trip_key: "T",
