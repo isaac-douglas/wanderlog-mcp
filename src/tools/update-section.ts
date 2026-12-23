@@ -2,7 +2,13 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { isCustomSection, resolveSectionRef, submitOp } from "./shared.js";
+import {
+  isCustomSection,
+  resolveSectionRef,
+  submitOp,
+  findPlacesToVisitSection,
+  headingLabel,
+} from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const updateSectionInputSchema = {
@@ -60,9 +66,9 @@ export async function updateSection(ctx: AppContext, args: Args): Promise<ToolRe
         const reason =
           section.mode === "dayPlan"
             ? `Day sections cannot be renamed here. Use wanderlog_rename_day to change a day's heading instead.`
-            : section.heading === "Places to visit"
-              ? `The "Places to visit" section cannot be renamed — it is the trip's default place list. Use wanderlog_get_trip to see your custom sections.`
-              : `The "${section.heading || section.type}" section is a system section and cannot be renamed. Use wanderlog_get_trip to see your custom sections.`;
+            : findPlacesToVisitSection(trip)?.index === index
+              ? `The "${headingLabel(section)}" section cannot be renamed — it is the trip's default place list. Use wanderlog_get_trip to see your custom sections.`
+              : `The "${headingLabel(section)}" section is a system section and cannot be renamed. Use wanderlog_get_trip to see your custom sections.`;
         throw new WanderlogValidationError(reason);
       }
       const oldHeading = section.heading;

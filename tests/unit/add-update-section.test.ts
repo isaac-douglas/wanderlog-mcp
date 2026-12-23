@@ -570,8 +570,7 @@ describe("update_section", () => {
     );
   });
 
-  // Known bug (docs/findings.md): a default list with no heading is called a "system section"
-  it.fails("names the default list when it has no heading", async () => {
+  it("names the default list when it has no heading", async () => {
     const { result } = await rename("Places to visit", "x", headed(""));
 
     expect(result.text).toContain("default place list");
@@ -627,8 +626,7 @@ describe("delete_section", () => {
     expect(submitted).toEqual([]);
   });
 
-  // Known bug (docs/findings.md): a list with no heading is named by its type, "normal"
-  it.fails("calls a protected list with no heading untitled", async () => {
+  it("calls a protected list with no heading untitled", async () => {
     const { result } = await remove("places", headed(""));
 
     expect(result).toEqual(failure(protectedSection("(untitled)")));

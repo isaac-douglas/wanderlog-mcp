@@ -87,9 +87,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
             const name = isPlaceBlock(c.block)
               ? c.block.place.name
               : `block #${String(c.block.id)}`;
-            const loc = c.section.date
-              ? `day ${c.section.date}`
-              : c.section.heading || "unscheduled";
+            const loc = c.section.date ? `day ${c.section.date}` : c.section.heading || "untitled";
             return `  ${String(i + 1)}. ${name} (${loc})`;
           });
           return {

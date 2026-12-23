@@ -80,3 +80,20 @@ describe("the default list", () => {
     expect(result.text).toContain(" to the (untitled) list in ");
   });
 });
+
+describe("reorder_sections and the Notes block", () => {
+  it("counts only lists, so position 2 of two lists is the last", async () => {
+    const w = await startWorld(lisbonTrip());
+
+    const result = await w.call("wanderlog_reorder_sections", {
+      trip_key: KEY,
+      section: "Sights",
+      position: 3,
+    });
+
+    expect(result).toEqual({
+      isError: true,
+      text: "Custom-list position must be an integer from 1 to 2; received 3.",
+    });
+  });
+});

@@ -255,9 +255,19 @@ export function isCustomSection(trip: TripPlan, index: number): boolean {
   return findPlacesToVisitSection(trip)?.index !== index;
 }
 
+/**
+ * A section's heading for a reply. A booking section without one is named by its
+ * kind; a list never is, as no tool accepts "normal" for one.
+ */
+export function headingLabel(section: { heading?: string; type?: string }): string {
+  const { heading, type = "" } = section;
+  if (heading) return heading;
+  return SYSTEM_SECTION_TYPES.has(type) ? type : "(untitled)";
+}
+
 export function describeSection(section: Section): string {
   if (section.mode === "dayPlan" && section.date) return `day ${section.date}`;
-  return `section "${section.heading || "(untitled)"}"`;
+  return `section "${headingLabel(section)}"`;
 }
 
 export function findBlockById(

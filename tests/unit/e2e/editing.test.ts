@@ -642,8 +642,8 @@ describe("requests for the state that already holds", () => {
     ],
     [
       "wanderlog_reorder_sections",
-      { section: "Food", position: 2 },
-      'Placed custom section "Food" at position 2 in "Lisbon Getaway".',
+      { section: "Food", position: 1 },
+      'Placed custom section "Food" at position 1 in "Lisbon Getaway".',
     ],
     [
       "wanderlog_edit_expense",

@@ -382,7 +382,7 @@ describe("annotatePlace through the server", () => {
 
     // isError is left open: the lack of it is e2e bug 10
     expect(result.text).toBe(
-      'Multiple places match "Castle":\n  1. Castle (Places to visit)\n  2. Castle (Food)\n  3. Castle (unscheduled)\n  4. Castle (day 2026-05-04)\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st Castle").',
+      'Multiple places match "Castle":\n  1. Castle (Places to visit)\n  2. Castle (Food)\n  3. Castle (untitled)\n  4. Castle (day 2026-05-04)\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st Castle").',
     );
     expect(sentOps(w)).toEqual([]);
   });

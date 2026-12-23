@@ -6,7 +6,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef, type PlaceRefMatch } from "../resolvers/place-ref.js";
 import type { Block, Section, TripPlan } from "../types.js";
 import { isPlaceBlock, isTransitBlock } from "../types.js";
-import { submitOp } from "./shared.js";
+import { submitOp, headingLabel } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
@@ -235,5 +235,5 @@ function formatSection(section: Section): string {
   if (section.mode === "dayPlan" && section.date) {
     return `day ${section.date}`;
   }
-  return `"${section.heading || section.type}"`;
+  return `"${headingLabel(section)}"`;
 }

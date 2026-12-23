@@ -34,7 +34,6 @@ Serious:
 
 1. The live service itself can lose acked writes, or store a rejected one, on simultaneous commits. Verify after conflicts. (A note seen twice and every later write then failing was our own cache; fixed.)
 
-Minor: renaming "Places to visit" fails as a "system section" (update-section.ts:67); "Notes" counts as a custom list when reordering.
 Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 ## ShareDB versions (sharedb 9.0.0 client, `lib/client/doc.js`)
@@ -141,8 +140,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 
 ## Bugs found while covering shared code, places and notes tools (marked `it.fails`)
 
-- tools/remove-place.ts:67 an ambiguous reply counts the candidates `resolvePlaceRef` kept (10 at most), not the matches
-- tools/remove-place.ts:106 a place removed from the untitled list is reported as from "normal" (the section type), a name no tool accepts
 - Already listed under invariant 2, now with a test: annotate_place names a block that is not a place "block #<id>"
 - Test follow-up: move the hand-made `AppContext`s in tests/unit onto tests/support/tool-context.ts, add-checklist.test.ts first (its `applyLocalOp` does nothing)
 
@@ -155,8 +152,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 ## Bugs found while covering search, section and ordering tools (marked `it.fails`)
 
 - tools/search-guides.ts `response_format` says `detailed` adds blurb, like_count and edited_at; concise replies already carry them (and url).
-- Already listed above, now with a test: create_trip's "Town, State, null", and update_section calling an unheaded default list a "system section".
+- Already listed above, now with a test: create_trip's "Town, State, null".
 - tools/create-trip.ts: a create that returns no key is reported as success, "(0 days). Key: ".
 - tools/search-hotels.ts `aggregateFacets`: an offer whose amount arrives as null is counted in all four price buckets, each with null bounds.
-- A list with no heading is named by its type, "normal" (move_block replies, delete_section and update_section refusals), not "(untitled)".
-- Already listed above, now with a test: "Notes" counts as a custom list in reorder_sections.
