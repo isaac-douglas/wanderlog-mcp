@@ -7,7 +7,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes: duplicate and conflicting ops, `{ops}` rich text and write verification are done; the rest is next, after the live fetch test (see "Write verification").
-4. Remaining gaps (#2-#5, #8, #9, #11-#15).
+4. Remaining gaps (#2-#4, #8, #9, #11, #12, #14).
 5. MCP: exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
@@ -21,14 +21,14 @@ Still open:
 - #2 exact renamed heading works; hyphen for en dash "not found"; default/"Places to visit" adds silently go to the other, untitled list (tools/shared.ts:176,306)
 - #3 notes and checklists can't move: "No itinerary block matching" (resolvers/place-ref.ts:202)
 - #4 no position parameter on add_note/add_place
-- #5 edit across link/bold refused; edit inside a run strips its formatting/link (tools/edit-note.ts:230,248)
+- edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
+- edit_note line breaks all end like the first changed line, so replacing across a list of mixed kinds (bulleted, then numbered) gives later new lines the first kind (rich-text.ts `replaceInDelta`)
+- edit_note around a bare URL, not chased (rich-text.ts `replaceInDelta`): text typed against the front of a URL leaves it linked unless `old_text` includes the URL; text outside `old_text` glued to the end of an edited URL does not join its link; text added right after a URL that `old_text` does not include stays plain even where it extends the address, while text that `new_text` glues onto a quoted URL joins its link; only `http(s)` text linked to itself (or to itself plus "/") follows an edit, any other link is treated as a label; a URL typed against the text before it (`📍https://…`) loses its link if `old_text` includes it and changes reach past both sides of it (or `old_text` also ends partway through a later URL), because one span is retyped
 - #8 no custom places
 - #9 lists OK; no way to write a section's own note
 - #11 concise cuts notes and shows 5 checklist items (formatters/trip-summary.ts:199,223,250); detailed is complete
 - #12 tick/edit OK; no add/remove item
-- #13 previews cut at 57 chars; no-op edit says "Updated" (tools/edit-note.ts:79,268)
 - #14 add_place notes stored "n\n\n" (tools/add-place.ts:217)
-- #15 URLs ending in ")" lose it (rich-text.ts:21,23)
 
 Serious:
 
@@ -48,6 +48,16 @@ A write that needs a new snapshot tries twice to read it; if both fail, the erro
 Our own op is applied to the cache as sent only if the ack's `v` is the version it was written for and nothing else had arrived; otherwise the trip is fetched afresh (upstream transforms its in-flight op instead; a new snapshot needs no json0 transform in `src` and no assumption that Wanderlog transforms as we would). A rate-limited op is resent at the version it was written for, so that the server moves it past edits made during the backoff.
 
 Not confirmed live: that Wanderlog's ack `v` for a transformed op is the version it was applied at (the protocol test checks one case), and that missed ops always precede the ack (if not, we see a gap and refetch).
+
+## Lagging reads (live runs on 3a302c5, 2026-12-23)
+
+Run 51416324310 failed and runs 51417007490, 51417659301 and 51418299806 of the same commit passed: 1 run in 4. The two failures, in a suite that had also passed earlier that day: a REST read straight after an acked `add_expense` did not show the expense (it was there later), and an `add_place` op was refused with `ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT` for a version Wanderlog's own frames had given us. Inferred, not proven: Wanderlog sometimes reads the document from a copy that is behind what it has acked. A second possible cause for the refusal: an earlier write that Wanderlog acked and then lost (seen before, see above), which would leave our version ahead of the server's for good. Then the retry is refused too, the cached trip is dropped, and the next read starts from the server's version. The client cannot run ahead on its own: the version comes only from the `s` frame, our own ack and a remote op at exactly our version.
+
+So a read, REST or snapshot, may be behind an ack. The client remembers the highest version it has heard of for each trip, asks again (after 250 and 750 ms) for an older snapshot, and uses it with a line on stderr if nothing newer comes.
+
+A refusal as "newer" is retried once after 750 ms at the same version and under the same `src` and `seq`, as is a rate-limited send. Stock ShareDB (`lib/submit-request.js`) refuses this way before applying anything, and acks a repeated `(src, seq)` for the version it first took without applying it again. Neither is proven of Wanderlog, which has reported a conflict for an op it had applied.
+
+The live tests' REST checks read again for a few seconds (`tests/support/read-back.ts`) and print `read-back ok: N tries` or `read-back never matched` for each, so the lag can be counted from the run logs. A write that never lands still fails.
 
 ## Write verification (`src/tools/write-check.ts`, built 2026-12-23)
 
@@ -74,12 +84,10 @@ Cost, measured against the fake on one machine: one more round trip for each wri
 
 4. tools/add-place.ts:199-241 a refusal between ops leaves a half-written place (a cut connection is now recovered; the error says only part was saved)
 5. tools/add-place.ts:206 extra newline in note
-6. tools/annotate-place.ts:177 note ending in a list saved but reported failed
-7. tools/edit-note.ts:82 edit after an embed corrupts text
-8. add-expense.ts:140, add-journal.ts:168, edit-journal.ts:90,175 fail if budget/journal absent (may not occur live)
-9. add-hotel.ts:51 accepts 2026-02-30
-10. add-expense.ts:99, annotate-place.ts:100 ambiguous reply lacks isError
-    Still unknown live: the rate-limit frame.
+6. add-expense.ts:140, add-journal.ts:168, edit-journal.ts:90,175 fail if budget/journal absent (may not occur live)
+7. add-hotel.ts:51 accepts 2026-02-30
+8. add-expense.ts:99, annotate-place.ts:100 ambiguous reply lacks isError
+   Still unknown live: the rate-limit frame.
 
 ## Where the code breaks its own invariants (found while writing AGENTS.md)
 
@@ -112,7 +120,8 @@ Cost, measured against the fake on one machine: one more round trip for each wri
 
 ## First live run on GitHub, 2026-12-22 (run 51191414822): 62 passed, 6 failed. Cookie and account guard work.
 
-- CONFIRMED LIVE: a transformed rich-text op reaches the other client as {ops:[...]}, which src/ot/apply.ts now applies (fixed).
+- CONFIRMED LIVE: a transformed rich-text op reaches the other client as {ops:[...]}. Read every rich-text value or payload through `deltaOps` (src/rich-text.ts).
+- ASSUMED, confirm live: a stored field can also be a bare array of ops (not seen by us). A rich-text op on one leaves `{ops}` behind (the reference type does), so our writes replace such a field whole (`od`/`oi`), keeping it an array; that write does not merge with a concurrent one.
 - Live differs from the fake: bad cookie -> 200 (not 401); unknown trip -> 200 (not 404); new trip has TWO default lists (second heading ""); placeCount changes after add_place (server-side).
 - Suspected: the second default list is treated as a deletable custom list.
 
@@ -146,12 +155,10 @@ Cost, measured against the fake on one machine: one more round trip for each wri
 
 ## Bugs found while covering shared code, places and notes tools (marked `it.fails`)
 
-- tools/edit-note.ts:84 `matchInDelta` takes offsets from a lower-cased copy; "İ" lower-cases to two units, so edit_note after one replaces the wrong characters
 - tools/remove-place.ts:67 an ambiguous reply counts the candidates `resolvePlaceRef` kept (10 at most), not the matches
 - tools/remove-place.ts:106 a place removed from the untitled list is reported as from "normal" (the section type), a name no tool accepts
 - tools/shared.ts `findBlockTargetSection` and tools/add-place.ts: a section heading two lists share is reported as "not found" (add_note, add_place; add_checklist shares the code)
 - tools/annotate-place.ts given only end_time or only start_time checks it against nothing, so it can save a backwards time range and report success
-- tools/edit-note.ts `matchInDelta` stops at the first match in a note: with two matches in one note it changes the first and reports success, though the description promises to act only on a single match
 - Already listed under invariant 2, now with a test: annotate_place names a block that is not a place "block #<id>"
 - Open question, no test: add_place and annotate_place save an end_time given alone but leave it out of the reply, and add_place's schema says end_time is "Only used with start_time"
 - Test follow-up: move the hand-made `AppContext`s in tests/unit onto tests/support/tool-context.ts, add-checklist.test.ts first (its `applyLocalOp` does nothing)

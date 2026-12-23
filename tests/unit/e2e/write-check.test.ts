@@ -1,6 +1,12 @@
 // What a write tool says, and what ends up in the trip, when the service misbehaves.
-import { describe, expect, it, vi } from "vitest";
-import { startWorld, until } from "../../support/harness.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  LAG_WAITS_MS,
+  startWorld,
+  until,
+  realSetTimeout,
+  skipLagWaits,
+} from "../../support/harness.ts";
 import type { FetchMode } from "../../support/fake-wanderlog.ts";
 import { must } from "../../support/must.ts";
 import {
@@ -14,6 +20,8 @@ import {
   S,
 } from "../../support/trips.ts";
 import type { TripPlan } from "../../../src/types.ts";
+
+beforeEach(skipLagWaits);
 
 const trip_key = KEY;
 const untouched = lisbonTrip();
@@ -59,13 +67,13 @@ const unheard = (w: W, section: number = S.food) => {
 
 /** Shortens the fetch timeout, and lets the test fire the ack timeout itself. */
 function holdTimeouts(): { expire: () => void } {
-  const real = globalThis.setTimeout;
   let fire: (() => void) | undefined;
   // Extra arguments are passed on: fetch's own timers depend on them
   vi.spyOn(globalThis, "setTimeout").mockImplementation(
     (fn: () => void, ms?: number, ...args: []) => {
       if (ms === 10_000) fire ??= fn;
-      return real(fn, ms === 3_000 ? 20 : ms, ...args);
+      const wait = ms === 3_000 ? 20 : LAG_WAITS_MS.includes(ms ?? 0) ? 0 : ms;
+      return realSetTimeout(fn, wait, ...args);
     },
   );
   return {
@@ -281,7 +289,8 @@ describe("a server that does not answer the fetch", () => {
     expect(w.fake.ops).toHaveLength(1);
   });
 
-  it("sends again after a lost ack once the trip shows the write is missing", async () => {
+  // Without the log, a copy that is behind looks the same as a write that never landed
+  it("does not send again after a lost ack when only the trip could say it is missing", async () => {
     const w = await world();
     w.fake.fetchMode = "error";
     const timers = holdTimeouts();
@@ -291,8 +300,9 @@ describe("a server that does not answer the fetch", () => {
     await until(() => w.fake.ops.length === 1);
     timers.expire();
 
-    expect(await pending).toEqual(added);
-    w.expectTrip(untouched, ourNote);
+    expect(await pending).toEqual(unconfirmed);
+    expect(w.fake.ops).toHaveLength(1);
+    w.expectTrip(untouched);
   });
 });
 
@@ -369,5 +379,91 @@ describe("moving and reordering while someone else edits the same list", () => {
 
     expect(result.isError, result.text).toBe(false);
     expect(JSON.stringify(blocksOf(w.fake.trip(KEY), S.day1)[0])).toContain("Sam: ");
+  });
+});
+
+describe("copies of the trip that lag behind", () => {
+  it("does not call an acked write missing on the word of an old snapshot", async () => {
+    const w = await world();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    unheard(w);
+    w.fake.fetchMode = "error";
+    // Every snapshot the check can get, over both looks
+    w.fake.staleNextSnapshots(6, 2);
+
+    expect(await addNote(w)).toEqual(unconfirmed);
+
+    expect(w.fake.ops).toHaveLength(1);
+    w.expectTrip(untouched, (t) => {
+      withTheirs(S.food)(t);
+      ourNote(t);
+    });
+    expect(logged).toHaveBeenCalledTimes(2);
+  });
+
+  // As ShareDB's client does, ours applies the ops a fetch sends, which brings the copy up to date
+  it("catches an old snapshot up with the ops in the log", async () => {
+    const w = await world();
+    unheard(w);
+    w.fake.staleNextSnapshots(3, 2);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    expect(await addNote(w)).toEqual(added);
+
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(w.fake.ops).toHaveLength(1);
+    await w.expectInSync(KEY);
+  });
+
+  it("asks again for a snapshot older than the write it has an ack for", async () => {
+    const w = await world();
+    unheard(w);
+    w.fake.staleNextSnapshots(2, 2);
+
+    expect(await addNote(w)).toEqual(added);
+
+    expect(w.fake.staleServed).toBe(2);
+    expect(w.fake.ops).toHaveLength(1);
+    await w.expectInSync(KEY);
+  });
+
+  it("looks a second time before calling a write missing after a lost ack", async () => {
+    const w = await world();
+    const timers = holdTimeouts();
+    w.fake.ignoreNextOp({ applied: true });
+    // As old as the version written for, so nothing says it is behind
+    w.fake.staleNextSnapshots(1);
+
+    const pending = addNote(w);
+    await until(() => w.fake.ops.length === 1);
+    timers.expire();
+
+    expect(await pending).toEqual(added);
+    expect(w.fake.ops).toHaveLength(1);
+    w.expectTrip(untouched, ourNote);
+  });
+
+  it("remembers what has been acked across a new subscription", async () => {
+    const w = await world();
+    await addNote(w);
+    w.ctx.tripCache.invalidate(KEY);
+    w.fake.staleNextSnapshots(2);
+
+    await w.ctx.tripCache.get(KEY);
+
+    await w.expectInSync(KEY);
+    expect(w.fake.staleServed).toBe(2);
+  });
+
+  it("uses an old copy rather than none when nothing newer comes", async () => {
+    const w = await world();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await addNote(w);
+    w.ctx.tripCache.invalidate(KEY);
+    w.fake.staleNextSnapshots(3);
+
+    expect(await w.ctx.tripCache.get(KEY)).toEqual(w.fake.tripAt(KEY, 1));
+    expect(w.fake.staleServed).toBe(3);
+    expect(logged).toHaveBeenCalledTimes(1);
   });
 });

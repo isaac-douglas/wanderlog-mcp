@@ -59,6 +59,7 @@ export interface LogEntry {
 export interface SentOp {
   v: number;
   seq: number;
+  /** The session it was first sent in; unset only if the server never gave us one. */
   src: string | undefined;
 }
 
@@ -85,6 +86,8 @@ export interface ShareDBClientEvents {
 const socketError = (err: unknown) =>
   new WanderlogError(`WebSocket connection failed${codeSuffix(err)}`, "ws_error");
 
+const VERSION_AHEAD = "ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT";
+
 /**
  * ShareDB JSONv0 client bound to a single trip key.
  * Exposes subscribe() for the initial snapshot, submit() for outgoing ops
@@ -98,6 +101,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   private closedByUser = false;
   private reconnectAttempts = 0;
   private seqCounter = 0;
+  private lastSentOp: SentOp | undefined;
   private snapshot?: TripPlan;
   private _version = 0;
   /** Our copy of the document is known to have missed something. */
@@ -112,13 +116,12 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     | undefined;
   private pendingFetch:
     { from: number; log: Map<number, LogEntry>; finish: (answered: boolean) => void } | undefined;
-  private lastSentOp: SentOp | undefined;
   private readonly pendingOps = new Map<
     number,
     {
       sentVersion: number;
-      /** Set when resending: the session that first sent the op, which the ack then names. */
-      resentFor: string | undefined;
+      /** Set on a resend. */
+      src: string | undefined;
       resolve: () => void;
       reject: (err: Error) => void;
       timer: NodeJS.Timeout;
@@ -340,9 +343,10 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         const pending = attributed;
         this.pendingOps.delete(frame.seq);
         clearTimeout(pending.timer);
-        pending.reject(
-          new WanderlogError(`Wanderlog rejected the edit${suffix}`, "ws_op_rejected"),
-        );
+        // ShareDB refuses this one before applying anything, so it gets its own code
+        const ahead = (frame.error as { code?: unknown }).code === VERSION_AHEAD;
+        const code = ahead ? "version_ahead" : "ws_op_rejected";
+        pending.reject(new WanderlogError(`Wanderlog rejected the edit${suffix}`, code));
         return;
       }
 
@@ -395,18 +399,19 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     if (this.pendingFetch && v >= this.pendingFetch.from) {
       this.pendingFetch.log.set(v, { v, src, seq });
     }
-    const sent = seq === undefined ? undefined : this.pendingOps.get(seq);
-    const ours =
-      src === this.sessionId || (sent?.resentFor !== undefined && src === sent.resentFor);
+    // A frame without a seq becomes NaN, under which no pending op is filed
+    const sent = this.pendingOps.get(Number(seq));
+    const ours = src === this.sessionId || (sent?.src !== undefined && src === sent.src);
     const pending = ours ? sent : undefined;
 
     if (seq !== undefined && pending) {
       this.pendingOps.delete(seq);
       clearTimeout(pending.timer);
       // Applied at another version than we wrote it for: the server moved it past other
-      // edits, so what we sent is no longer what the document holds.
-      if (frame.v !== pending.sentVersion) this.diverged = true;
-      this._version = frame.v + 1;
+      // edits, so what we sent is no longer what the document holds. An op sent twice can also
+      // be acked for the version it took the first time, behind edits we have since applied.
+      if (frame.v !== pending.sentVersion || frame.v < this._version) this.diverged = true;
+      this._version = Math.max(this._version, frame.v + 1);
       pending.resolve();
       return;
     }
@@ -548,8 +553,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   /**
    * Submit a JSON0 op array to the server. Resolves when the server acks.
    * `atVersion` is the version the ops were written for; the server moves them past anything
-   * newer. `resendOf` sends an op again under its first identity, as ShareDB's own client does
-   * after a reconnect, so that a ShareDB server can tell it already has it.
+   * newer. `resendOf` sends an op again under its first identity, as ShareDB's own client does,
+   * so that a server which already has it acks it instead of applying it twice.
    * Throws if not subscribed, if the WebSocket is closed, or on ack timeout.
    *
    * On successful ack, the local version is bumped to `frame.v + 1`.
@@ -563,15 +568,14 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     }
 
     const seq = resendOf?.seq ?? (this.seqCounter += 1);
-    const resentFor = resendOf?.src;
-    this.lastSentOp = { v: atVersion, seq, src: resentFor ?? this.sessionId };
+    this.lastSentOp = { v: atVersion, seq, src: resendOf?.src ?? this.sessionId };
     const frame = {
       a: "op",
       c: "TripPlans",
       d: this.tripKey,
       v: atVersion,
       seq,
-      ...(resentFor === undefined ? {} : { src: resentFor }),
+      ...(resendOf?.src === undefined ? {} : { src: resendOf.src }),
       x: {},
       op: ops,
     };
@@ -581,7 +585,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         this.pendingOps.delete(seq);
         reject(new WanderlogError("Submit op timeout", "submit_timeout"));
       }, 10_000);
-      this.pendingOps.set(seq, { sentVersion: atVersion, resentFor, resolve, reject, timer });
+      const src = resendOf?.src;
+      this.pendingOps.set(seq, { sentVersion: atVersion, src, resolve, reject, timer });
       try {
         this.send(frame);
       } catch (err) {

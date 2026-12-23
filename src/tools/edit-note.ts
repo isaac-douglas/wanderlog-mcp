@@ -3,11 +3,10 @@ import type { AppContext } from "../context.js";
 import { WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
-import type { NoteBlock, QuillDelta, TripPlan } from "../types.js";
+import type { NoteBlock, RichText, TripPlan } from "../types.js";
 import { isChecklistBlock, isPlaceBlock } from "../types.js";
-import { type DeltaOp, markdownToDelta } from "../rich-text.js";
+import { deltaOps, quillText, replaceInDelta, richTextEdit, toDelta } from "../rich-text.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
-import { extractDeltaText } from "./remove-note.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
@@ -22,7 +21,7 @@ export const editNoteInputSchema = {
   new_text: z
     .string()
     .describe(
-      "Replacement text. Supports inline Markdown: **bold**, _italic_, ~~strike~~, <u>underline</u> and [label](https://…) links. To change list formatting, rewrite the whole note instead.",
+      "Replacement text. Supports inline Markdown: **bold**, _italic_, ~~strike~~, <u>underline</u> and [label](https://…) links. New text takes the formatting where the change starts, so plain text never removes formatting: to do that, or to change list formatting, rewrite the note (wanderlog_remove_note then wanderlog_add_note; wanderlog_annotate_place for a place). To change a link's target, pass [text](url). Text added after bold or italic words quoted in old_text continues their formatting. Added text joins a link only if old_text starts in that link: quote the plain text before it to stay out.",
     ),
   day: z
     .string()
@@ -57,9 +56,11 @@ interface RichTextTarget {
   sectionIndex: number;
   blockIndex: number;
   fieldPath: (string | number)[];
+  stored: RichText | undefined;
   offset: number;
   matchedLen: number;
-  crossesBoundary: boolean;
+  /** How often the query occurs in this one field; only a single one may be edited. */
+  occurrences: number;
 }
 
 interface PlainTarget {
@@ -72,40 +73,68 @@ interface PlainTarget {
   oldValue: string;
   offset: number;
   matchedLen: number;
+  /** How often the query occurs in this one field; only a single one may be edited. */
+  occurrences: number;
 }
 
 export type EditTarget = RichTextTarget | PlainTarget;
 
-function previewText(text: string): string {
-  const flat = text.replace(/\n/g, " ").trim();
-  return flat.length > 60 ? `${flat.slice(0, 57)}…` : flat;
+const flatten = (text: string): string => text.replace(/\n/g, " ").trim();
+
+/** At most sixty characters of a note, around `offset` when the start would not show it. */
+function previewText(delta: RichText | undefined, offset: number, matchedLen: number): string {
+  const text = quillText(deltaOps(delta));
+  const start = offset + matchedLen > 57 ? Math.max(0, offset - 20) : 0;
+  const cut = start + 60 < text.trimEnd().length;
+  const shown = text.slice(start, cut ? start + 57 : undefined).replaceAll("\uFFFC", "");
+  return `${start > 0 ? "…" : ""}${flatten(shown)}${cut ? "…" : ""}`;
 }
 
-function matchInDelta(
-  delta: QuillDelta | undefined,
-  query: string,
-): { offset: number; matchedLen: number; crossesBoundary: boolean } | null {
-  const ops = delta?.ops ?? [];
-  const lowerQuery = query.toLowerCase();
-  const boundaries: number[] = [];
-  let plainText = "";
-  for (const op of ops) {
-    boundaries.push(plainText.length);
-    plainText += typeof op.insert === "string" ? op.insert : "";
+/** Lower case, one code point at a time, with each one's offset in `text`. */
+function foldCase(text: string): { folded: string; offsets: Map<number, number> } {
+  let folded = "";
+  let offset = 0;
+  // Where a folded character starts, the offset it came from
+  const offsets = new Map<number, number>([[0, 0]]);
+  for (const char of text) {
+    // A final sigma is the same letter as the others
+    folded += char.toLowerCase().replace("ς", "σ");
+    offset += char.length;
+    offsets.set(folded.length, offset);
   }
-  const lowerText = plainText.toLowerCase();
-  const matchStart = lowerText.indexOf(lowerQuery);
-  if (matchStart === -1) return null;
-  const matchEnd = matchStart + lowerQuery.length;
-  const crossesBoundary = boundaries.some((b) => b > matchStart && b < matchEnd);
-  return { offset: matchStart, matchedLen: lowerQuery.length, crossesBoundary };
+  return { folded, offsets };
+}
+
+/**
+ * Where `query` occurs in `text`, ignoring case, in offsets into `text`: "İ"
+ * lower-cases to two units, so offsets in a lower-cased copy are not those.
+ */
+function findMatch(
+  text: string,
+  query: string,
+): { offset: number; matchedLen: number; occurrences: number } | null {
+  const { folded, offsets } = foldCase(text);
+  const needle = foldCase(query).folded;
+  const matches: { offset: number; matchedLen: number }[] = [];
+  for (let at = folded.indexOf(needle); at !== -1; at = folded.indexOf(needle, at + 1)) {
+    const start = offsets.get(at);
+    const end = offsets.get(at + needle.length);
+    // Both ends must fall between characters, not inside what one folded to
+    if (start !== undefined && end !== undefined) {
+      matches.push({ offset: start, matchedLen: end - start });
+    }
+  }
+  const [first] = matches;
+  return first ? { ...first, occurrences: matches.length } : null;
+}
+
+function matchInDelta(delta: RichText | undefined, query: string) {
+  return findMatch(quillText(deltaOps(delta)), query);
 }
 
 export function findEditTargets(trip: TripPlan, query: string, day?: string): EditTarget[] {
   const sections = trip.itinerary.sections;
   const targets: EditTarget[] = [];
-  const lowerQuery = query.toLowerCase();
-
   let sectionIndices: number[];
   if (day) {
     const resolved = resolveDay(trip, day);
@@ -128,13 +157,14 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
           targets.push({
             kind: "rich-text",
             label: "note",
-            preview: `Note: "${previewText(extractDeltaText(delta))}"`,
+            preview: `Note: "${previewText(delta, m.offset, m.matchedLen)}"`,
             sectionIndex: si,
             blockIndex: bi,
             fieldPath: [...blockBase, "text"],
+            stored: delta,
             offset: m.offset,
             matchedLen: m.matchedLen,
-            crossesBoundary: m.crossesBoundary,
+            occurrences: m.occurrences,
           });
         }
       } else if (isPlaceBlock(block)) {
@@ -145,13 +175,14 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
             targets.push({
               kind: "rich-text",
               label: `"${block.place.name}" annotation`,
-              preview: `"${block.place.name}" annotation: "${previewText(extractDeltaText(delta))}"`,
+              preview: `"${block.place.name}" annotation: "${previewText(delta, m.offset, m.matchedLen)}"`,
               sectionIndex: si,
               blockIndex: bi,
               fieldPath: [...blockBase, "text"],
+              stored: delta,
               offset: m.offset,
               matchedLen: m.matchedLen,
-              crossesBoundary: m.crossesBoundary,
+              occurrences: m.occurrences,
             });
           }
         }
@@ -159,18 +190,17 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
         const cb = block;
         // Checklist title (plain string)
         const title = cb.title ?? "";
-        if (title !== "" && title.toLowerCase().includes(lowerQuery)) {
-          const offset = title.toLowerCase().indexOf(lowerQuery);
+        const inTitle = findMatch(title, query);
+        if (inTitle) {
           targets.push({
             kind: "plain",
             label: "checklist title",
-            preview: `Checklist title: "${previewText(title)}"`,
+            preview: `Checklist title: "${previewText(toDelta([{ insert: title }]), inTitle.offset, inTitle.matchedLen)}"`,
             sectionIndex: si,
             blockIndex: bi,
             fieldPath: [...blockBase, "title"],
             oldValue: title,
-            offset,
-            matchedLen: query.length,
+            ...inTitle,
           });
         }
         // Checklist items
@@ -180,13 +210,14 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
             targets.push({
               kind: "rich-text",
               label: "checklist item",
-              preview: `Checklist item: "${previewText(extractDeltaText(item.text))}"`,
+              preview: `Checklist item: "${previewText(item.text, m.offset, m.matchedLen)}"`,
               sectionIndex: si,
               blockIndex: bi,
               fieldPath: [...blockBase, "items", ii, "text"],
+              stored: item.text,
               offset: m.offset,
               matchedLen: m.matchedLen,
-              crossesBoundary: m.crossesBoundary,
+              occurrences: m.occurrences,
             });
           }
         }
@@ -195,6 +226,39 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
   }
 
   return targets;
+}
+
+/** The ops that make the edit; none when the note already reads that way. */
+function editOps(target: EditTarget, newText: string): Json0Op[] {
+  if (target.kind === "rich-text") {
+    const { stored, offset, matchedLen } = target;
+    const change = replaceInDelta(deltaOps(stored), offset, matchedLen, newText);
+    return change.length === 0 ? [] : [richTextEdit(target.fieldPath, stored, change)];
+  }
+  const { fieldPath, oldValue, offset, matchedLen } = target;
+  const newValue = oldValue.slice(0, offset) + newText + oldValue.slice(offset + matchedLen);
+  return newValue === oldValue ? [] : [{ p: fieldPath, od: oldValue, oi: newValue }];
+}
+
+/** What to do when the caller meant to change formatting and nothing changed. */
+function formattingAdvice(target: EditTarget): string {
+  if (target.kind === "plain") return "";
+  const kept = " Plain new_text keeps the formatting and links that are there";
+  const retarget = " To change a link's target, pass [text](url).";
+  if (target.label === "checklist item") {
+    return `${kept}, and no tool can remove them from a checklist item.${retarget}`;
+  }
+  const tool =
+    target.label === "note"
+      ? "wanderlog_remove_note and then wanderlog_add_note"
+      : "wanderlog_annotate_place";
+  return `${kept}; to remove them, rewrite it with ${tool}.${retarget}`;
+}
+
+/** A text as quoted back: on one line, and only its two ends when very long. */
+function quoted(text: string): string {
+  const flat = flatten(text);
+  return flat.length > 500 ? `${flat.slice(0, 250)}…${flat.slice(-250)}` : flat;
 }
 
 export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult> {
@@ -218,34 +282,29 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
         };
       }
       const target = defined(targets[0]);
-      if (target.kind === "rich-text" && target.crossesBoundary) {
+      if (target.occurrences > 1) {
         return {
           response: errorResult(
-            `Cannot replace "${args.old_text}": the match crosses a formatting boundary (e.g. a link or bold section). Use a more specific substring that stays within one formatting run.`,
+            `"${args.old_text}" occurs ${String(target.occurrences)} times in one ${target.label}, and nothing was changed:\n  ${target.preview}\n\nCall again with a longer substring, including some of the text around the one you mean.`,
           ),
         };
       }
-      let ops: Json0Op[];
-      if (target.kind === "rich-text") {
-        const deltaOps: DeltaOp[] = [];
-        if (target.offset > 0) deltaOps.push({ retain: target.offset });
-        deltaOps.push({ delete: target.matchedLen });
-        if (args.new_text) deltaOps.push(...markdownToDelta(args.new_text, { blocks: false }));
-        ops = [{ p: target.fieldPath, t: "rich-text", o: deltaOps }];
-      } else {
-        const newValue =
-          target.oldValue.slice(0, target.offset) +
-          args.new_text +
-          target.oldValue.slice(target.offset + target.matchedLen);
-        ops = [{ p: target.fieldPath, od: target.oldValue, oi: newValue }];
+      const ops = editOps(target, args.new_text);
+      if (ops.length === 0) {
+        return {
+          response: textResult(
+            `Nothing changed: the ${target.label} in "${trip.title}" already reads that way.${formattingAdvice(target)}`,
+          ),
+        };
       }
       await submit(ops);
       return { targetLabel: target.label, tripTitle: trip.title };
     });
     if ("response" in result) return result.response;
 
-    const oldPreview = previewText(args.old_text);
-    const newPreview = previewText(args.new_text || "(empty)");
+    // Nearly always whole: cut short, a change near the end would read as no change
+    const oldPreview = quoted(args.old_text);
+    const newPreview = quoted(args.new_text || "(empty)");
     return textResult(
       `Updated ${result.targetLabel} in "${result.tripTitle}". Changed "${oldPreview}" → "${newPreview}".`,
     );

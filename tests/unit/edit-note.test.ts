@@ -11,7 +11,7 @@ import {
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
-import type { TripPlan } from "../../src/types.ts";
+import type { Block, TripPlan } from "../../src/types.ts";
 import { editNote, findEditTargets } from "../../src/tools/edit-note.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
@@ -98,25 +98,6 @@ describe("findEditTargets — note blocks", () => {
     const target = must(results[0]);
     expect(target.offset).toBe(0);
     expect(target.matchedLen).toBe("Check out the".length);
-  });
-
-  it("detects cross-boundary match (span two ops)", () => {
-    const trip = fresh(mixedBlocksTrip);
-    // "Check out the Nakamise" spans op[0] ("Check out the ") and op[1] ("Nakamise...")
-    const results = findEditTargets(trip, "Check out the Nakamise");
-    expect(results).toHaveLength(1);
-    const target = must(results[0]);
-    if (target.kind !== "rich-text") throw new Error("expected rich-text");
-    expect(target.crossesBoundary).toBe(true);
-  });
-
-  it("does not flag as cross-boundary when match is within one op", () => {
-    const trip = fresh(mixedBlocksTrip);
-    const results = findEditTargets(trip, "Nakamise shopping street");
-    expect(results).toHaveLength(1);
-    const target = must(results[0]);
-    if (target.kind !== "rich-text") throw new Error("expected rich-text");
-    expect(target.crossesBoundary).toBe(false);
   });
 
   it("filters by day", () => {
@@ -308,7 +289,7 @@ describe("editNote", () => {
     expect(op.t).toBe("rich-text");
   });
 
-  it("rejects cross-boundary match with clear error", async () => {
+  it("replaces a match that runs across formatting", async () => {
     const { ctx, submittedOps } = makeFakeContext(mixedBlocksTrip);
     // "Check out the Nakamise" spans two ops
     const result = await editNote(ctx, {
@@ -316,9 +297,8 @@ describe("editNote", () => {
       old_text: "Check out the Nakamise",
       new_text: "Visit the",
     });
-    expect(result.isError).toBe(true);
-    expect(must(result.content[0]).text).toContain("formatting boundary");
-    expect(submittedOps).toHaveLength(0);
+    expect(result.isError).toBeUndefined();
+    expect(submittedOps).toHaveLength(1);
   });
 
   it("respects day filter", async () => {
@@ -497,15 +477,95 @@ describe("editNote through the server", () => {
     expect(sentOps(w)).toEqual([[op]]);
   });
 
-  it("shortens long and multi-line text in the reply", async () => {
+  it("quotes both texts whole, on one line, so that a late difference shows", async () => {
     const trip = lisbonTrip();
-    const long = `${"a".repeat(30)}\n${"b".repeat(40)}`;
+    const long = `${"a".repeat(40)}\n${"b".repeat(40)} at 10`;
     must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, `${long}\n`));
     const w = await toolWorld(trip);
+    const flat = `${"a".repeat(40)} ${"b".repeat(40)} at`;
 
-    expect(await edit(w, long, "c".repeat(60))).toEqual(
-      updated("note", `${"a".repeat(30)} ${"b".repeat(26)}…`, "c".repeat(60)),
+    expect(await edit(w, long, long.replace("10", "11"))).toEqual(
+      updated("note", `${flat} 10`, `${flat} 11`),
     );
+  });
+
+  it.each<[string, string, string]>([
+    ["late in a long note", `${"a".repeat(100)} zz end`, `…${"a".repeat(19)} zz end`],
+    [
+      "in the middle of a long note",
+      `${"a".repeat(100)} zz ${"b".repeat(100)}`,
+      `…${"a".repeat(19)} zz ${"b".repeat(34)}…`,
+    ],
+    ["just past the cut", `${"a".repeat(56)}zz tail`, `…${"a".repeat(20)}zz tail`],
+    ["ending at the cut", `${"a".repeat(55)}zz tail`, `${"a".repeat(55)}zz…`],
+  ])("shows the matched part of each match %s", async (_what, value, preview) => {
+    const trip = lisbonTrip();
+    const day = must(trip.itinerary.sections[S.day2]);
+    day.blocks.push(noteBlock(900, `${value}\n`), noteBlock(901, "zz\n"));
+    const w = await toolWorld(trip);
+
+    const result = await edit(w, "zz", "x");
+
+    expect(result.text).toContain(`  1. Note: "${preview}"\n  2. Note: "zz"`);
+  });
+
+  it.each([
+    [500, "x".repeat(500)],
+    [501, `${"x".repeat(250)}…${"x".repeat(250)}`],
+  ])("quotes a text of %d characters within a limit", async (length, quoted) => {
+    const w = await toolWorld();
+
+    expect(await edit(w, "tram 15", "x".repeat(length))).toEqual(
+      updated("note", "tram 15", quoted),
+    );
+  });
+
+  it("leaves an embed out of a preview", async () => {
+    const trip = lisbonTrip();
+    const day = must(trip.itinerary.sections[S.day2]);
+    day.blocks.push(
+      { id: 900, type: "note", text: { ops: [{ insert: { image: "k" } }, { insert: "zz\n" }] } },
+      noteBlock(901, "zz\n"),
+    );
+    const w = await toolWorld(trip);
+
+    expect((await edit(w, "zz", "x")).text).toContain('  1. Note: "zz"\n');
+  });
+
+  const plainKeeps = "Plain new_text keeps the formatting and links that are there";
+  const rewriteNote = `${plainKeeps}; to remove them, rewrite it with wanderlog_remove_note and then wanderlog_add_note. To change a link's target, pass [text](url).`;
+
+  it.each<[string, string, string, string, string]>([
+    ["the same words", "tram 15", "tram 15", "note", ` ${rewriteNote}`],
+    [
+      "the same words in another case than asked for",
+      "TRAM 15",
+      "tram 15",
+      "note",
+      ` ${rewriteNote}`,
+    ],
+    [
+      "the same annotation",
+      "Buy tickets",
+      "Buy tickets",
+      '"Belem Tower" annotation',
+      ` ${plainKeeps}; to remove them, rewrite it with wanderlog_annotate_place. To change a link's target, pass [text](url).`,
+    ],
+    [
+      "the same checklist item",
+      "transit",
+      "transit",
+      "checklist item",
+      ` ${plainKeeps}, and no tool can remove them from a checklist item. To change a link's target, pass [text](url).`,
+    ],
+    ["the same checklist title", "one", "one", "checklist title", ""],
+  ])("says nothing changed, and sends nothing, for %s", async (_what, from, to, label, advice) => {
+    const w = await toolWorld();
+
+    expect(await edit(w, from, to)).toEqual(
+      ok(`Nothing changed: the ${label} in "Lisbon Getaway" already reads that way.${advice}`),
+    );
+    expect(sentOps(w)).toEqual([]);
   });
 
   it("previews each match, flattened and cut at sixty characters", async () => {
@@ -554,21 +614,26 @@ describe("editNote through the server", () => {
     );
   });
 
-  const bolded = [
-    { insert: "see " },
-    { insert: "map", attributes: { bold: true } },
-    { insert: "\n" },
-  ];
-
-  it.each<[string, object[], string, boolean]>([
-    ["ends where bold begins", bolded, "see ", false],
-    ["starts where bold begins", bolded, "map", false],
-    ["spans the start of bold", bolded, "e map", true],
-    ["follows an embed", [{ insert: { image: "k" } }, { insert: "see map\n" }], "see map", false],
-  ])("knows whether a match that %s crosses a run", (_what, ops, query, crosses) => {
+  it("keeps the formatting of what an edit inside and across runs leaves", async () => {
     const trip = lisbonTrip();
-    must(trip.itinerary.sections[S.day2]).blocks.push({ id: 900, type: "note", text: { ops } });
-    expect(findEditTargets(trip, query, "day 2")).toMatchObject([{ crossesBoundary: crosses }]);
+    const linked = { insert: "the old map", attributes: { link: "https://m.example" } };
+    must(trip.itinerary.sections[S.day2]).blocks.push({
+      id: 900,
+      type: "note",
+      text: { ops: [{ insert: "see " }, linked, { insert: " today\n" }] },
+    });
+    const w = await toolWorld(trip);
+
+    await edit(w, "old", "new");
+    await edit(w, "map today", "plan now");
+
+    expect(must(w.fake.trip(KEY).itinerary.sections[S.day2]).blocks[0]).toHaveProperty("text", {
+      ops: [
+        { insert: "see " },
+        { insert: "the new plan now", attributes: { link: "https://m.example" } },
+        { insert: "\n" },
+      ],
+    });
   });
 
   it("tolerates text that is missing", () => {
@@ -602,22 +667,31 @@ describe("editNote through the server", () => {
     ]);
   });
 
-  // BUG: matchInDelta stops at the first match in a note, so the second is neither edited nor
-  // reported, though the tool promises to act only on a single match
-  it.fails("does not pick one of two matches in the same note", async () => {
+  it.each<[string, Block, string, string]>([
+    ["in a note", noteBlock(900, "zz then ZZ\n"), "note", 'Note: "zz then ZZ"'],
+    ["that overlap", noteBlock(900, "zzz\n"), "note", 'Note: "zzz"'],
+    [
+      "in a checklist title",
+      checklist(900, "zz or zz", []),
+      "checklist title",
+      'Checklist title: "zz or zz"',
+    ],
+  ])("does not pick one of two matches %s", async (_what, block, label, preview) => {
     const trip = lisbonTrip();
-    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, "zz then zz\n"));
+    must(trip.itinerary.sections[S.day2]).blocks.push(block);
     const w = await toolWorld(trip);
 
     const result = await edit(w, "zz", "x");
 
-    expect(result.isError).toBe(true);
+    expect(result).toEqual(
+      failed(
+        `"zz" occurs 2 times in one ${label}, and nothing was changed:\n  ${preview}\n\nCall again with a longer substring, including some of the text around the one you mean.`,
+      ),
+    );
     expect(sentOps(w)).toEqual([]);
   });
 
-  // BUG: matchInDelta finds the offset in a lower-cased copy, and "İ" lower-cases to two units,
-  // so every offset after one is shifted and the wrong characters are replaced
-  it.fails("replaces the right characters after a dotted capital I", async () => {
+  it("replaces the right characters after a dotted capital I", async () => {
     const trip = lisbonTrip();
     must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, "İstanbul tour\n"));
     const w = await toolWorld(trip);
@@ -626,6 +700,34 @@ describe("editNote through the server", () => {
 
     expect(sentOps(w)).toEqual([
       [delta(S.day2, 0, [{ retain: 9 }, { delete: 4 }, { insert: "walk" }])],
+    ]);
+  });
+
+  it.each([
+    ["a query holding the dotted capital itself", "İstanbul tour\n", "İSTANBUL", 0, 8],
+    ["a final sigma", "ΟΔΟΣ ΑΘΗΝΑΣ\n", "οδος", 0, 4],
+    ["a character outside the BMP before it", "😀 İ tour\n", "tour", 5, 4],
+  ])("measures the match in the stored text for %s", (_what, value, query, offset, matchedLen) => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, value));
+    expect(findEditTargets(trip, query, "day 2")).toMatchObject([{ offset, matchedLen }]);
+  });
+
+  it.each(["i", "\u0307stanbul"])("does not match %j, half of a dotted capital", (query) => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, "İstanbul\n"));
+    expect(findEditTargets(trip, query, "day 2")).toEqual([]);
+  });
+
+  it("replaces the right part of a checklist title after a dotted capital I", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push(checklist(900, "İstanbul tour", []));
+    const w = await toolWorld(trip);
+
+    await edit(w, "tour", "walk");
+
+    expect(sentOps(w)).toEqual([
+      [{ p: blockPath(S.day2, 0, "title"), od: "İstanbul tour", oi: "İstanbul walk" }],
     ]);
   });
 

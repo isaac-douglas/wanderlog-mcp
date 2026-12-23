@@ -79,7 +79,7 @@ Tool descriptions, parameter docs and error messages are prompts for other agent
 - A refused session or unknown trip gets HTTP **200** `{success: false, error}`, so a status check sees neither: check `success`. `GET /api/user` with a bad cookie gets 200 `{success: true, user: null}`. No refused delete has been seen; it is assumed to look the same.
 - The WebSocket **accepts** a made-up cookie at upgrade, and a subscribe then returned the whole document of our own throwaway trip: for that trip the key alone was enough to read it. Treat trip keys as secrets.
 - A new trip has two default lists, the second headed `""`. The server updates `placeCount` itself; our cached trip does not follow (1 on the server, 0 cached after `add_place`).
-- A transformed rich-text op arrives as `{o: {ops: [...]}}`, not a bare array. `ot/apply.ts` applies both.
+- A transformed rich-text op arrives as `{o: {ops: [...]}}`, not a bare array. Read rich text, stored or in a payload, through `deltaOps` (`src/rich-text.ts`), and write edits with `richTextEdit`.
 
 **Reported or assumed, not confirmed by us:**
 

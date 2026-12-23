@@ -6,6 +6,8 @@ import type { Geo, TripPlan } from "../types.js";
 
 const COLD_READ_TIMEOUT_MS = 5_000;
 const TIMED_OUT = Symbol("timed out");
+/** Waits before asking again for a snapshot that came back older than one we know of. */
+const OLD_COPY_RETRY_DELAYS_MS = [250, 750];
 
 export interface CacheEntry {
   snapshot: TripPlan;
@@ -37,6 +39,9 @@ const isLive = ({ client, writing }: CacheEntry) =>
 export class TripCache {
   private readonly entries = new Map<string, CacheEntry>();
   private readonly subscribing = new Map<string, Promise<CacheEntry>>();
+
+  /** The newest version of each trip we have heard of; outlives the entry. */
+  private readonly versions = new Map<string, number>();
 
   constructor(
     private readonly rest: RestClient,
@@ -104,6 +109,37 @@ export class TripCache {
     }
   }
 
+  /** Records that `version` of the trip has existed, so that nothing older is current. */
+  sawVersion(tripKey: string, version: number): void {
+    this.versions.set(tripKey, Math.max(version, this.versions.get(tripKey) ?? 0));
+  }
+
+  /**
+   * A subscribed client and its snapshot. Wanderlog can serve a copy older than what it has
+   * already acknowledged, so such a one is asked for again, a bounded number of times. The
+   * last is used even so, and said so: edits sent for it are transformed, and it beats nothing.
+   */
+  private async subscribeCurrent(tripKey: string) {
+    for (let attempt = 0; ; attempt++) {
+      const client = this.pool.get(tripKey);
+      let snapshot: TripPlan;
+      try {
+        snapshot = await client.subscribe();
+      } catch (err) {
+        this.pool.evict(tripKey, client);
+        throw err;
+      }
+      if (client.version >= (this.versions.get(tripKey) ?? 0)) return { client, snapshot };
+      const delay = OLD_COPY_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined) {
+        console.error("[wanderdog] Wanderlog is still serving an old copy of a trip; using it.");
+        return { client, snapshot };
+      }
+      this.pool.evict(tripKey, client);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+
   private async subscribeAndCache(tripKey: string, knownGeos?: Geo[]): Promise<CacheEntry> {
     // REST pre-check: fails fast with 404 → WanderlogNotFoundError.
     // Without this, a bogus trip key hangs on the WS subscribe timeout.
@@ -111,16 +147,15 @@ export class TripCache {
     // WebSocket snapshot doesn't include — we store them for search biasing.
     const geos = knownGeos ?? (await this.rest.getTripWithResources(tripKey)).geos;
 
-    const client = this.pool.get(tripKey);
+    const { client, snapshot } = await this.subscribeCurrent(tripKey);
     try {
-      const snapshot = await client.subscribe();
-
       const remoteOpListener = (ops: Json0Op[], version: number) => {
         const current = this.entries.get(tripKey);
         if (current?.client !== client) return;
         try {
           current.snapshot = applyOp(current.snapshot, ops);
           current.version = version;
+          this.sawVersion(tripKey, version);
         } catch {
           this.deleteEntry(tripKey);
         }
@@ -167,6 +202,7 @@ export class TripCache {
    * entry is marked `outOfDate` and left as it was.
    */
   applyLocalOp(tripKey: string, ops: Json0Op[], newVersion: number): void {
+    this.sawVersion(tripKey, newVersion);
     const entry = this.entries.get(tripKey);
     if (!entry) return;
     // A cached version already this new means another edit arrived right behind our ack
