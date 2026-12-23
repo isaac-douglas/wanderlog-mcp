@@ -62,3 +62,20 @@ describe("a refused delete", () => {
     expect(world.fake.deletedTrips).toEqual([]);
   });
 });
+
+describe("deleting a trip someone else owns", () => {
+  it("sends nothing, so the user stays on the trip", async () => {
+    const world = await startWorld({ trip: { ...lisbonTrip(), userId: 7 }, friend: true });
+
+    const result = await world.call("wanderlog_delete_trip", {
+      trip_key: KEY,
+      confirm_title: "Lisbon Getaway",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("you do not own");
+    expect(world.fake.requests.filter((r) => r.method === "DELETE")).toEqual([]);
+    expect(world.fake.leftTrips).toEqual([]);
+    expect((await world.call("wanderlog_list_trips")).text).toContain(KEY);
+  });
+});

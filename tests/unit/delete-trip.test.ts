@@ -14,11 +14,18 @@ interface Calls {
 
 function makeFakeContext(
   title: string,
-  opts: { deleteThrows?: Error } = {},
+  opts: { deleteThrows?: Error; ownerId?: unknown; userId?: number } = {},
 ): { ctx: AppContext; calls: Calls } {
   const calls: Calls = {};
-  const trip = { id: 1, key: "abc", title, itinerary: { sections: [] } } as unknown as TripPlan;
+  const trip = {
+    id: 1,
+    key: "abc",
+    title,
+    userId: opts.ownerId,
+    itinerary: { sections: [] },
+  } as unknown as TripPlan;
   const ctx = {
+    userId: opts.userId,
     rest: {
       deleteTrip(tripKey: string) {
         if (opts.deleteThrows) return Promise.reject(opts.deleteThrows);
@@ -68,6 +75,34 @@ describe("deleteTrip", () => {
     expect(result.isError).toBe(true);
     expect(calls).toEqual({});
   });
+
+  it("refuses a trip someone else owns, before anything else and without sending", async () => {
+    const { ctx, calls } = makeFakeContext("Iceland 2027", { ownerId: 7, userId: 42 });
+    const result = await deleteTrip(ctx, { trip_key: "abc", confirm_title: "wrong" });
+    expect(result.isError).toBe(true);
+    expect(must(result.content[0]).text).toBe(
+      'Nothing was deleted: you do not own "Iceland 2027". For anyone but the owner, Wanderlog\'s delete request removes them from the trip instead of deleting it, so it was not sent.\n\nOnly the owner can delete this trip. To leave it, use "Leave trip" on wanderlog.com.',
+    );
+    expect(calls).toEqual({});
+  });
+
+  it.each([
+    ["the signed-in user owns it", 42],
+    ["the trip names no owner", undefined],
+    ["the owner is null", null],
+  ])("deletes when %s", async (_case, ownerId) => {
+    const { ctx, calls } = makeFakeContext("Iceland 2027", { ownerId, userId: 42 });
+    const result = await deleteTrip(ctx, { trip_key: "abc", confirm_title: "Iceland 2027" });
+    expect(result.isError).toBeUndefined();
+    expect(calls.deletedKey).toBe("abc");
+  });
+
+  it("sends nothing when it cannot tell who is signed in", async () => {
+    const { ctx, calls } = makeFakeContext("Iceland 2027", { ownerId: 7 });
+    const result = await deleteTrip(ctx, { trip_key: "abc", confirm_title: "Iceland 2027" });
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual({});
+  });
 });
 
 describe("deleteTrip through the server", () => {
@@ -82,7 +117,9 @@ describe("deleteTrip through the server", () => {
     const w = await toolWorld();
 
     expect(await remove(w)).toEqual(
-      ok('Deleted trip "Lisbon Getaway" (key lisbontripkey). This cannot be undone.'),
+      ok(
+        'Deleted trip "Lisbon Getaway" (key lisbontripkey). This server cannot undo it; wanderlog.com may keep it recoverable for a limited time.',
+      ),
     );
     expect(w.fake.deletedTrips).toEqual([KEY]);
     expect(w.ctx.pool.has(KEY)).toBe(false);

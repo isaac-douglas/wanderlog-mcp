@@ -118,8 +118,8 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - Observed live: "Leave trip" sends the same `DELETE /api/tripPlans/{key}` as deleting a trip (from the site's code). Sent by a member who does not own the trip, it only removes them (seen twice): the trip and its other members stay intact. The one-off script that did this is in git history (`scripts/account-cleanup.mjs`).
 - Strongly suggested by two runs: a signed-in `GET /api/tripPlans/{editKey}` by a non-member adds them back as an editor, as if they had opened an edit link, and its response still shows them absent. An account was gone right after leaving, then a member again seconds after one such read; leaving again without that read worked. We found no explicit join request in the site's code. So never read a trip to check that someone left it: check the account's trip lists.
 - Likely consequence for this server: `wanderlog_get_trip` (and any tool that loads a trip) on someone else's edit key would join the user to their trip. Whether the ShareDB subscribe does the same as the REST read is untested.
+- From the site's code, not yet observed live: a deleted trip stays recoverable for a limited time, so `delete_trip` promises neither permanence nor recovery.
 - Observed live: a trip can be read with its key alone, without signing in, and each such read raises `viewCount`.
-- BUG: `wanderlog_delete_trip` (src/tools/delete-trip.ts) never checks who owns the trip. On a trip the user only edits it would presumably leave the trip, yet report it as deleted.
 
 ## Found while applying the strictest lint set (behaviour left as it was)
 

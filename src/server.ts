@@ -367,7 +367,7 @@ export function buildServer(ctx: AppContext): McpServer {
   tool(
     "wanderlog_delete_trip",
     {
-      title: "Permanently delete a Wanderlog trip",
+      title: "Delete a Wanderlog trip",
       description: deleteTripDescription,
       inputSchema: deleteTripInputSchema,
       annotations: {
