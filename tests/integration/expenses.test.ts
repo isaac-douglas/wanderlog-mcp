@@ -7,6 +7,7 @@ import { removeExpense } from "../../src/tools/remove-expense.ts";
 import type { Expense, TripPlan } from "../../src/types.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
 import { must } from "../support/must.ts";
+import { readBack } from "../support/read-back.ts";
 
 /**
  * Live round-trip for the budget-expense tools against the real Wanderlog API.
@@ -49,12 +50,16 @@ describe("Expense tools (live round-trip)", () => {
     if (res.isError) throw new Error(`add_expense failed: ${must(res.content[0]).text}`);
     expect(must(res.content[0]).text).not.toContain("linked to");
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const e = expenseByDesc(trip, "Ramen lunch");
-    expect(e).toBeDefined();
-    expect(must(e)["blockId"]).toBeNull();
-    expect(must(e).amount).toEqual({ amount: 42.5, currencyCode: "USD" });
-    expect(must(e).category).toBe("food");
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const e = expenseByDesc(trip, "Ramen lunch");
+        expect(e).toBeDefined();
+        expect(must(e)["blockId"]).toBeNull();
+        expect(must(e).amount).toEqual({ amount: 42.5, currencyCode: "USD" });
+        expect(must(e).category).toBe("food");
+      },
+    );
   }, 30_000);
 
   it("list_expenses shows the expense", async () => {
@@ -78,18 +83,22 @@ describe("Expense tools (live round-trip)", () => {
     });
     if (res.isError) throw new Error(`edit_expense failed: ${must(res.content[0]).text}`);
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const e = expenseByDesc(trip, "Ramen + beer");
-    expect(e).toBeDefined();
-    expect(must(e).amount).toEqual({ amount: 50, currencyCode: "JPY" }); // currency uppercased
-    expect(must(e).category).toBe("drinks");
-    // new_date updates BOTH fields — the budget UI displays associatedDate.
-    expect(must(e).date).toBe("2099-02-02");
-    expect(must(e).associatedDate).toBe("2099-02-02");
-    // Unknown fields we never touched must survive the edit.
-    expect(must(e)["paidByUser"]).toBeDefined();
-    expect(must(e)["splitWith"]).toBeDefined();
-    expect("blockId" in must(e)).toBe(true);
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const e = expenseByDesc(trip, "Ramen + beer");
+        expect(e).toBeDefined();
+        expect(must(e).amount).toEqual({ amount: 50, currencyCode: "JPY" }); // currency uppercased
+        expect(must(e).category).toBe("drinks");
+        // new_date updates BOTH fields — the budget UI displays associatedDate.
+        expect(must(e).date).toBe("2099-02-02");
+        expect(must(e).associatedDate).toBe("2099-02-02");
+        // Unknown fields we never touched must survive the edit.
+        expect(must(e)["paidByUser"]).toBeDefined();
+        expect(must(e)["splitWith"]).toBeDefined();
+        expect("blockId" in must(e)).toBe(true);
+      },
+    );
   }, 30_000);
 
   it("edit_expense returns not-found for a non-matching description", async () => {
@@ -108,7 +117,11 @@ describe("Expense tools (live round-trip)", () => {
     const res = await removeExpense(ctx, { trip_key: must(tripKey), description: "Ramen + beer" });
     if (res.isError) throw new Error(`remove_expense failed: ${must(res.content[0]).text}`);
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    expect(expenseByDesc(trip, "Ramen + beer")).toBeUndefined();
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        expect(expenseByDesc(trip, "Ramen + beer")).toBeUndefined();
+      },
+    );
   }, 30_000);
 });

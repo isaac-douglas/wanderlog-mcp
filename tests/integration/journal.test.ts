@@ -8,6 +8,7 @@ import { removeJournal } from "../../src/tools/remove-journal.ts";
 import type { JournalStop, TripPlan } from "../../src/types.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
 import { must } from "../support/must.ts";
+import { readBack } from "../support/read-back.ts";
 
 /**
  * Live round-trip for the journal tools against the real Wanderlog API.
@@ -53,14 +54,18 @@ describe("Journal tools (live round-trip)", () => {
     if (res.isError) throw new Error(`add_journal failed: ${must(res.content[0]).text}`);
     expect(must(res.content[0]).text).toContain("reused a place already in your trip");
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const stop = stopByTitle(trip, "tokyo tower");
-    expect(stop).toBeDefined();
-    expect(must(stop).type).toBe("confirmed");
-    expect(must(stop).place?.name).toMatch(/Tokyo Tower/);
-    expect(must(stop).dateTime).toBe("2099-03-02T08:30");
-    expect(must(stop).media).toEqual([]);
-    expect(must(stop).text?.ops?.[0]?.insert).toBe("Visited the tower at dawn.");
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const stop = stopByTitle(trip, "tokyo tower");
+        expect(stop).toBeDefined();
+        expect(must(stop).type).toBe("confirmed");
+        expect(must(stop).place?.name).toMatch(/Tokyo Tower/);
+        expect(must(stop).dateTime).toBe("2099-03-02T08:30");
+        expect(must(stop).media).toEqual([]);
+        expect(must(stop).text?.ops?.[0]?.insert).toBe("Visited the tower at dawn.");
+      },
+    );
   }, 30_000);
 
   it("add_journal prompts (no mutation) for a place not in the itinerary", async () => {
@@ -68,8 +73,12 @@ describe("Journal tools (live round-trip)", () => {
     expect(res.isError).toBe(true);
     expect(must(res.content[0]).text).toContain("isn't a place in");
     // unchanged: still exactly the one Tokyo Tower stop
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    expect(trip.itinerary.journal?.stops ?? []).toHaveLength(1);
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        expect(trip.itinerary.journal?.stops ?? []).toHaveLength(1);
+      },
+    );
   }, 20_000);
 
   it("list_journal shows the stop", async () => {
@@ -90,14 +99,18 @@ describe("Journal tools (live round-trip)", () => {
     });
     if (res.isError) throw new Error(`edit_journal failed: ${must(res.content[0]).text}`);
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const stop = stopByTitle(trip, "sunrise");
-    expect(stop).toBeDefined();
-    expect(must(stop).title).toBe("Tokyo Tower (sunrise)");
-    expect(must(stop).text?.ops?.[0]?.insert).toBe("Beat the crowds before 9am.");
-    expect(must(stop).dateTime).toBe("2099-03-01T08:30"); // date changed, time preserved
-    expect(must(stop).place?.name).toMatch(/Tokyo Tower/); // place preserved
-    expect(trip.itinerary.journal?.summary).toBe("Three days in Tokyo.");
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const stop = stopByTitle(trip, "sunrise");
+        expect(stop).toBeDefined();
+        expect(must(stop).title).toBe("Tokyo Tower (sunrise)");
+        expect(must(stop).text?.ops?.[0]?.insert).toBe("Beat the crowds before 9am.");
+        expect(must(stop).dateTime).toBe("2099-03-01T08:30"); // date changed, time preserved
+        expect(must(stop).place?.name).toMatch(/Tokyo Tower/); // place preserved
+        expect(trip.itinerary.journal?.summary).toBe("Three days in Tokyo.");
+      },
+    );
   }, 30_000);
 
   it("edit_journal returns not-found for a non-matching title", async () => {
@@ -114,7 +127,11 @@ describe("Journal tools (live round-trip)", () => {
     const res = await removeJournal(ctx, { trip_key: must(tripKey), title: "sunrise" });
     if (res.isError) throw new Error(`remove_journal failed: ${must(res.content[0]).text}`);
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    expect(trip.itinerary.journal?.stops ?? []).toHaveLength(0);
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        expect(trip.itinerary.journal?.stops ?? []).toHaveLength(0);
+      },
+    );
   }, 30_000);
 });
