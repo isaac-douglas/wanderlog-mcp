@@ -71,14 +71,16 @@ function navigateParent(doc: JsonContainer, path: (string | number)[]): JsonCont
 function applyRichTextOp(parent: JsonContainer, key: string | number, payload: unknown): void {
   const target = Array.isArray(parent) ? parent[key as number] : parent[key as string];
 
-  if (!Array.isArray(payload)) return;
+  // The server sends a payload it had to transform as {ops: [...]} rather than a bare array
+  const change = Array.isArray(payload) ? payload : (payload as { ops?: unknown } | null)?.ops;
+  if (!Array.isArray(change)) return;
   let current: DeltaOp[] = [];
   if (target && typeof target === "object" && "ops" in (target as Record<string, unknown>)) {
     const ops = (target as { ops: unknown }).ops;
     if (Array.isArray(ops)) current = ops as DeltaOp[];
   }
 
-  const newDelta = { ops: composeDelta(current, payload as DeltaOp[]) };
+  const newDelta = { ops: composeDelta(current, change as DeltaOp[]) };
   if (Array.isArray(parent)) {
     parent[key as number] = newDelta;
   } else {

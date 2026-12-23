@@ -569,8 +569,8 @@ describe("applyOp – rejected ops", () => {
     );
   });
 
-  it.fails("applies a rich-text payload sent as a Delta object, as the reference type does", () => {
-    // BUG: an {ops: [...]} payload is silently dropped, leaving the cache stale.
+  it("applies a rich-text payload sent as a Delta object, as the reference type does", () => {
+    // The server sends this form for a payload it had to transform
     const next = applyOp(asDoc({ text: { ops: [{ insert: "b" }] } }), [
       { p: ["text"], t: "rich-text", o: { ops: [{ insert: "a" }] } },
     ]);

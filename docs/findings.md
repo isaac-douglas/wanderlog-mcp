@@ -6,7 +6,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline.
-3. Fixes, in this order: cookie leak; `{ops}` rich text ignored; `success: false` and expired logins; duplicate and conflicting ops; write verification; the rest.
+3. Fixes, in this order: cookie leak; `success: false` and expired logins; duplicate and conflicting ops; write verification; the rest.
 4. Remaining gaps (#2-#5, #8, #9, #11-#15).
 5. MCP: annotations on every tool, failed auth probe not cached, exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
 
@@ -53,7 +53,6 @@ Not confirmed live: that Wanderlog's ack `v` for a transformed op is the version
 - If it can't be confirmed, say so plainly in the tool result; never report success.
 - Never auto-revert or "repair" content we didn't write (could be another editor's change).
 - Measure added latency before deciding whether to check every write or only after signs of concurrency.
-- move_place, sort_day, reorder_places, reorder_sections, delete_section, update_trip_dates, add_place, annotate_place, remove_place, remove_note, remove_expense, remove_journal and edit_flight check only our local copy after a write, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here. Suggested fix: `submitOp` invalidates whenever the callback throws after a successful submit.
 - Test with the fake server's opt-in lost-ack / applied-but-rejected / stored-twice controls, then live.
 
 Where this stands (2026-12-23): not built. In place beneath it: versions are tracked, a race around a write fetches a new snapshot, and a rejection drops the cache. Still open:
@@ -89,7 +88,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 
 ## Bugs found while covering core logic (marked `it.fails`)
 
-- ot/apply.ts:77 rich-text {ops} payload silently ignored (Wanderlog really sends this shape: see the first live run)
 - resolvers/day.ts:85 "Jan 1" on a Dec-Jan trip -> out of range
 - resolvers/flight-ref.ts:83 undated flights sort first; :109 "0042" misses stored "0042"
 - resolvers/place-ref.ts:256 "cafe on 2026-05-03" -> none; :112 "Stratford on Avon" -> none; :56 "Second Cup" -> none; :144 "last hotel" -> returns the first
@@ -105,7 +103,7 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 
 ## First live run on GitHub, 2026-12-22 (run 51191414822): 62 passed, 6 failed. Cookie and account guard work.
 
-- CONFIRMED LIVE: a transformed rich-text op reaches the other client as {ops:[...]}, which src/ot/apply.ts silently ignores. TOP-PRIORITY FIX: concurrent edits to one note leave our copy stale.
+- CONFIRMED LIVE: a transformed rich-text op reaches the other client as {ops:[...]}, which src/ot/apply.ts now applies (fixed).
 - Live differs from the fake: bad cookie -> 200 (not 401); unknown trip -> 200 (not 404); new trip has TWO default lists (second heading ""); placeCount changes after add_place (server-side).
 - transport/rest.ts:96 listTrips and :374 deleteTrip ignore success:false (pinned). Suspected: the second default list is treated as a deletable custom list.
 - Login expiring after startup is never rechecked. Refusals are 200s, so list_trips says "No trips found", get_trip "not found", and deletes probably report success. Fix with the success:false bugs: check `success` in one place in RestClient, and treat a refused session as an auth error everywhere.
