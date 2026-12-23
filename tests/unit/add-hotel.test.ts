@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { addHotel } from "../../src/tools/add-hotel.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { anyId, blocksOf, KEY, LISBON, lisbonTrip, place, S } from "../support/trips.ts";
@@ -80,8 +80,10 @@ describe("addHotel", () => {
       .filter((s) => s.type !== "hotels")
       .slice(0, keep);
     const made = world(trip, { photos: ["k1"] });
+    vi.spyOn(Math, "random").mockReturnValue(0.25);
 
     const result = await addHotel(made.ctx, STAY);
+    vi.restoreAllMocks();
 
     expect(result).toEqual(booked);
     const path = ["itinerary", "sections", index];
@@ -90,7 +92,7 @@ describe("addHotel", () => {
         {
           p: path,
           li: {
-            id: anyId,
+            id: 250_000_000,
             type: "hotels",
             mode: "placeList",
             heading: "Hotels and lodging",
