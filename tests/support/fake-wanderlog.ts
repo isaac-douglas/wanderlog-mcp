@@ -43,6 +43,8 @@ interface StoredTrip {
   doc: TripPlan;
   version: number;
   history: Map<number, Commit>;
+  /** The document at each version, as JSON. */
+  docs: Map<number, string>;
   geos: Geo[];
   friend: boolean;
 }
@@ -165,6 +167,7 @@ export class FakeWanderlog {
       doc: structuredClone(trip),
       version: 1,
       history: new Map(),
+      docs: new Map([[1, JSON.stringify(trip)]]),
       geos: options.geos ?? [],
       friend: options.friend ?? false,
     });
@@ -172,6 +175,13 @@ export class FakeWanderlog {
 
   trip(tripKey: string): TripPlan {
     return structuredClone(this.stored(tripKey).doc);
+  }
+
+  /** The document as it was when `version` was the current one. */
+  tripAt(tripKey: string, version: number): TripPlan {
+    const doc = this.stored(tripKey).docs.get(version);
+    if (doc === undefined) throw new Error(`fake has no version ${String(version)}`);
+    return JSON.parse(doc) as TripPlan;
   }
 
   version(tripKey: string): number {
@@ -310,6 +320,7 @@ export class FakeWanderlog {
     trip.doc = applyStrict(trip.doc, commit.ops);
     trip.doc.placeCount += countPlaces(trip.doc) - before;
     trip.history.set(trip.version, commit);
+    trip.docs.set(trip.version + 1, JSON.stringify(trip.doc));
     return trip.version++;
   }
 
