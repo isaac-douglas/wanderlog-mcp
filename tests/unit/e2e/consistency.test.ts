@@ -448,9 +448,8 @@ describe("rejected writes", () => {
     await w.expectInSync(KEY);
   });
 
-  // BUG: shared.ts treats ws_op_rejected as proof the op did not apply and keeps the cache,
-  // but the live service can apply an op and still report a conflict.
-  it.fails("reads the truth after a conflict that had applied", async () => {
+  // The live service can apply an op and still report a conflict
+  it("reads the truth after a conflict that had applied", async () => {
     const w = await world();
     w.fake.conflictNextOp({ applied: true });
     expect(await addNote(w, "Landed")).toEqual(conflict);
@@ -471,8 +470,7 @@ describe("rejected writes", () => {
     await expectReadable(w);
   });
 
-  // BUG: the same missing invalidation, with another editor's write arriving on the same op.
-  it.fails("reads both edits after a conflict that applied during a race", async () => {
+  it("reads both edits after a conflict that applied during a race", async () => {
     const w = await world();
     w.fake.conflictNextOp({ applied: true, winner: theirs });
     await addNote(w, "Landed");

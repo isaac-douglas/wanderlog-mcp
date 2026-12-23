@@ -50,8 +50,9 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
  * - Per-trip mutex: concurrent calls on the same trip serialize automatically.
  * - When `submit` returns, the stable entry holds the server's document: our batch applied to
  *   it, or a new snapshot if anything else was committed around the batch.
- * - Ambiguous submit failures and local apply failures invalidate the cache.
- * - Confirmed server rejections and callback errors leave the cache intact.
+ * - Server rejections, ambiguous submit failures and local apply failures invalidate the cache:
+ *   Wanderlog can report an op as rejected and have applied it.
+ * - Failures before the op was processed and callback errors leave the cache intact.
  */
 export async function submitOp<T>(
   ctx: AppContext,
@@ -68,7 +69,7 @@ export async function submitOp<T>(
         }
         await submitWithRateLimitRetry(client, ops);
       } catch (err) {
-        if (!isConfirmedNonApplication(err)) {
+        if (!isNeverProcessed(err)) {
           ctx.tripCache.invalidate(tripKey);
         }
         throw err;
@@ -99,15 +100,10 @@ export async function submitOp<T>(
   });
 }
 
-const CONFIRMED_NON_APPLICATION_CODES = new Set([
-  "empty_op",
-  "rate_limited",
-  "ws_not_open",
-  "ws_op_rejected",
-]);
+const NEVER_PROCESSED_CODES = new Set(["empty_op", "rate_limited", "ws_not_open"]);
 
-function isConfirmedNonApplication(err: unknown): boolean {
-  return err instanceof WanderlogError && CONFIRMED_NON_APPLICATION_CODES.has(err.code);
+function isNeverProcessed(err: unknown): boolean {
+  return err instanceof WanderlogError && NEVER_PROCESSED_CODES.has(err.code);
 }
 
 const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000];

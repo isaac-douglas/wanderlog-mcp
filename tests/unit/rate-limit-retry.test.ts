@@ -94,7 +94,7 @@ describe("submitOp rate-limit retry", () => {
     expect(fake.invalidateCount()).toBe(0);
   });
 
-  it.each(["empty_op", "ws_not_open", "ws_op_rejected"])(
+  it.each(["empty_op", "ws_not_open"])(
     "preserves the cache after confirmed non-application error %s",
     async (code) => {
       const fake = makeFakeContext([new WanderlogError("rejected", code)]);
@@ -107,6 +107,19 @@ describe("submitOp rate-limit retry", () => {
       expect(fake.invalidateCount()).toBe(0);
     },
   );
+
+  // The live service has applied ops it reported as rejected, so a rejection proves nothing
+  it("neither retries nor trusts the cache after a rejected op", async () => {
+    const fake = makeFakeContext([new WanderlogError("rejected", "ws_op_rejected")]);
+    await settlesAtOnce(
+      expect(submitOp(fake.ctx, "tripA", (_entry, submit) => submit(ops))).rejects.toMatchObject({
+        code: "ws_op_rejected",
+      }),
+    );
+    expect(fake.submitCalls()).toBe(1);
+    expect(fake.invalidateCount()).toBe(1);
+    expect(fake.applyLocalOpCount()).toBe(0);
+  });
 
   it("invalidates after an ambiguous non-rate-limit error", async () => {
     const fake = makeFakeContext([new WanderlogError("Submit op timeout", "submit_timeout")]);

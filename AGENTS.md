@@ -34,7 +34,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 8. **All mutations go through `submitOp` in `src/tools/shared.ts`.** That helper holds the per-trip mutex, wraps the submit in try/catch, and invalidates the cache on failure. Do NOT call `ShareDBClient.submit()` directly from a tool: it bypasses parallel-safety and cache-consistency guarantees.
    - Creating or deleting a trip and setting the currency preference are REST calls, not ops.
 9. Failed submits must invalidate the cache (`tripCache.invalidate(tripKey)`) so the next read refetches a fresh snapshot.
-   - Note: `submitOp` keeps the cache for `empty_op`, `rate_limited`, `ws_not_open` and `ws_op_rejected`, which it treats as confirmed not applied. Live testing contradicts that for some rejections (see below).
+   - Note: `submitOp` keeps the cache for `empty_op`, `rate_limited` and `ws_not_open`, which mean the server never processed the op. A rejection (`ws_op_rejected`) drops it: Wanderlog has applied ops it reported as rejected. A callback that throws after a successful submit does not drop it.
 10. Error frames in `ShareDBClient.handleFrame` must be matched by `seq` first; only fall back to `failAllPending` when the error can't be attributed. One op's error must not kill unrelated in-flight ops.
     - Note: bare `{code}` frames (no `a`) fail all pending ops without checking `seq`.
 
