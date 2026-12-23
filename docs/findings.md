@@ -4,7 +4,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 
 ## Order of work
 
-1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done, whole repo.
+1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline.
 3. Fixes, in this order: cookie leak; `{ops}` rich text ignored; `success: false` and expired logins; duplicate and conflicting ops; write verification; the rest.
 4. Remaining gaps (#2-#5, #8, #9, #11-#15).
@@ -71,7 +71,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - ot/apply.ts:28 errors expose internal ShareDB paths.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
 - Cosmetic: "1 items", "1 days".
-- Raw IDs/paths reach the LLM: `block #<id>` (annotate-place.ts:91,110; add-expense.ts:88), ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
+- Raw IDs/paths reach the LLM: `block #<id>` (annotate-place.ts:89,103; add-expense.ts:88), ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
 - RestClient never checks `success`: a 200 with success:false passes for delete and currency calls.
 - Bare `{code}` frames fail all pending ops without checking seq (invariant 10).
 - probe.mjs sends WANDERLOG_COOKIE unnormalized (no connect.sid= prefix for the .env.example form).

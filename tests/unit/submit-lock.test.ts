@@ -48,7 +48,7 @@ function makeFakeContext(
       client = {
         isSubscribed: true,
         version: 0,
-        async submit(_ops: Json0Op[]) {
+        async submit() {
           const thisCall = callIndex++;
           const activeForTrip = (activeByTrip.get(tripKey) ?? 0) + 1;
           activeByTrip.set(tripKey, activeForTrip);

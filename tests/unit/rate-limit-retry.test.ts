@@ -20,7 +20,7 @@ function makeFakeContext(failures: (Error | null)[]): {
   const fakeClient = {
     isSubscribed: true,
     version: 0,
-    submit(_ops: Json0Op[]): Promise<void> {
+    submit(): Promise<void> {
       const failure = failures[callIndex++];
       if (failure) return Promise.reject(failure);
       this.version += 1;

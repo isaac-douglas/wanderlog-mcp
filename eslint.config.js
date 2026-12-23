@@ -1,12 +1,13 @@
 import eslint from "@eslint/js";
+import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 import globals from "globals";
 
 const strykerReason = {
-  create: (context) => ({
+  create: (/** @type {import("eslint").Rule.RuleContext} */ context) => ({
     Program() {
       for (const { value, loc } of context.sourceCode.getAllComments()) {
-        if (/^\s*Stryker disable\b/.test(value) && !/:\s*\S/.test(value)) {
+        if (loc && /^\s*Stryker disable\b/.test(value) && !/:\s*\S/.test(value)) {
           context.report({
             loc,
             message: "Say why: `Stryker disable next-line <mutator>: reason`",
@@ -17,7 +18,7 @@ const strykerReason = {
   }),
 };
 
-export default tseslint.config(
+export default defineConfig(
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   ...tseslint.configs.stylisticTypeChecked,
@@ -25,10 +26,10 @@ export default tseslint.config(
     linterOptions: { reportUnusedDisableDirectives: "error" },
   },
   {
-    files: ["**/*.ts"],
+    files: ["**/*.{ts,js,mjs,cjs}"],
     languageOptions: {
       parserOptions: {
-        project: "./tsconfig.check.json",
+        project: ["./tsconfig.check.json", "./tsconfig.scripts.json"],
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -41,11 +42,6 @@ export default tseslint.config(
     },
   },
   {
-    // Plain JavaScript (scripts, config files) is outside the TypeScript projects
-    files: ["**/*.{js,mjs,cjs}"],
-    ...tseslint.configs.disableTypeChecked,
-  },
-  {
     languageOptions: {
       globals: {
         ...globals.node,
@@ -55,14 +51,6 @@ export default tseslint.config(
   {
     rules: {
       "@typescript-eslint/no-explicit-any": "error",
-      "@typescript-eslint/no-unused-vars": [
-        "error",
-        {
-          argsIgnorePattern: "^_",
-          varsIgnorePattern: "^_",
-          caughtErrorsIgnorePattern: "^_",
-        },
-      ],
     },
   },
   {
@@ -95,13 +83,6 @@ export default tseslint.config(
     },
   },
   {
-    ignores: [
-      "dist/",
-      "coverage/",
-      "reports/",
-      ".stryker-tmp/",
-      "node_modules/",
-      "tests/fixtures/",
-    ],
+    ignores: ["dist/", "coverage/", "reports/", ".stryker-tmp/", "node_modules/"],
   },
 );

@@ -10,13 +10,20 @@ const lanes = [
   ["build", "test:integration:fake"],
 ];
 
+const npmCli = process.env["npm_execpath"];
+if (npmCli === undefined) throw new Error("run this through npm: npm run verify");
+
+/**
+ * @param {string} step
+ * @returns {Promise<{ step: string, ok: boolean }>}
+ */
 function run(step) {
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = spawn(process.execPath, [process.env.npm_execpath, "run", step]);
+    const child = spawn(process.execPath, [String(npmCli), "run", step]);
     let output = "";
-    child.stdout.on("data", (chunk) => (output += chunk));
-    child.stderr.on("data", (chunk) => (output += chunk));
+    child.stdout.on("data", (chunk) => (output += String(chunk)));
+    child.stderr.on("data", (chunk) => (output += String(chunk)));
     child.on("close", (code) => {
       const ok = code === 0;
       const seconds = ((Date.now() - started) / 1000).toFixed(1);
@@ -28,6 +35,7 @@ function run(step) {
   });
 }
 
+/** @param {string[]} steps */
 async function runLane(steps) {
   const results = [];
   for (const step of steps) {

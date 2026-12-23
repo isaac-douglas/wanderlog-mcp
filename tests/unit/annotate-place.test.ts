@@ -35,7 +35,7 @@ function makeCtx(note: string) {
   const client = {
     isSubscribed: true,
     version: 1,
-    submit(_ops: Json0Op[]) {
+    submit() {
       this.version++;
       return Promise.resolve();
     },
