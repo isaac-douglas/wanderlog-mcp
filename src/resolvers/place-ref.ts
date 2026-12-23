@@ -1,13 +1,14 @@
-import type { Block, Section, TripPlan } from "../types.js";
+import type { Block, PlaceData, Section, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
 import { resolveDay } from "./day.js";
+import { defined } from "../guards.js";
 
-export type PlaceRefMatch = {
+export interface PlaceRefMatch {
   sectionIndex: number;
   blockIndex: number;
   section: Section;
   block: Block;
-};
+}
 
 export type PlaceRefResult =
   | { kind: "unique"; match: PlaceRefMatch }
@@ -42,7 +43,10 @@ const WORD_ORDINALS: Record<string, number> = {
   tenth: 10,
 };
 
-type ParsedOrdinal = { position: number | "last"; rest: string };
+interface ParsedOrdinal {
+  position: number | "last";
+  rest: string;
+}
 
 /**
  * Detects an ordinal prefix on a normalized ref. Returns the 1-based position
@@ -61,15 +65,15 @@ export function parseOrdinal(ref: string): ParsedOrdinal | null {
 
   const numMatch = /^(\d+)(?:st|nd|rd|th)\s+(.+)$/.exec(ref);
   if (numMatch) {
-    const n = Number.parseInt(numMatch[1]!, 10);
-    if (n >= 1) return { position: n, rest: numMatch[2]!.trim() };
+    const n = Number.parseInt(defined(numMatch[1]), 10);
+    if (n >= 1) return { position: n, rest: defined(numMatch[2]).trim() };
   }
 
   const wordMatch = /^([a-z]+)\s+(.+)$/.exec(ref);
   if (wordMatch) {
-    const word = wordMatch[1]!;
+    const word = defined(wordMatch[1]);
     const n = WORD_ORDINALS[word];
-    if (n !== undefined) return { position: n, rest: wordMatch[2]!.trim() };
+    if (n !== undefined) return { position: n, rest: defined(wordMatch[2]).trim() };
   }
 
   return null;
@@ -120,7 +124,7 @@ export function resolvePlaceRef(trip: TripPlan, ref: string): PlaceRefResult {
     if (index < 0 || index >= candidates.length) {
       return { kind: "none" };
     }
-    return { kind: "unique", match: candidates[index]! };
+    return { kind: "unique", match: defined(candidates[index]) };
   }
 
   return finalize(candidates);
@@ -180,11 +184,9 @@ function firstBlockOfSectionType(
   blockPredicate?: (b: Block) => boolean,
 ): PlaceRefMatch[] {
   const sections = trip.itinerary.sections;
-  for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
-    const section = sections[sectionIndex]!;
+  for (const [sectionIndex, section] of sections.entries()) {
     if (!sectionPredicate(section)) continue;
-    for (let blockIndex = 0; blockIndex < section.blocks.length; blockIndex++) {
-      const block = section.blocks[blockIndex]!;
+    for (const [blockIndex, block] of section.blocks.entries()) {
       if (blockPredicate && !blockPredicate(block)) continue;
       return [{ sectionIndex, blockIndex, section, block }];
     }
@@ -195,12 +197,12 @@ function firstBlockOfSectionType(
 function matchPlaceName(trip: TripPlan, ref: string, mode: "exact" | "substring"): PlaceRefMatch[] {
   const matches: PlaceRefMatch[] = [];
   const sections = trip.itinerary.sections;
-  for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
-    const section = sections[sectionIndex]!;
-    for (let blockIndex = 0; blockIndex < section.blocks.length; blockIndex++) {
-      const block = section.blocks[blockIndex]!;
+  for (const [sectionIndex, section] of sections.entries()) {
+    for (const [blockIndex, block] of section.blocks.entries()) {
       if (!isPlaceBlock(block)) continue;
-      const name = normalize(block.place.name ?? "");
+      // Real trips are not guaranteed to name every place
+      const place: Partial<PlaceData> = block.place;
+      const name = normalize(place.name ?? "");
       if (!name) continue;
       const hit = mode === "exact" ? name === ref : name.includes(ref);
       if (hit) {
@@ -241,8 +243,9 @@ function tryResolveDay(trip: TripPlan, ref: string): Section | null {
 }
 
 function finalize(candidates: PlaceRefMatch[]): PlaceRefResult {
-  if (candidates.length === 0) return { kind: "none" };
-  if (candidates.length === 1) return { kind: "unique", match: candidates[0]! };
+  const [first, ...others] = candidates;
+  if (!first) return { kind: "none" };
+  if (others.length === 0) return { kind: "unique", match: first };
   return {
     kind: "ambiguous",
     candidates: candidates.slice(0, MAX_AMBIGUOUS_CANDIDATES),

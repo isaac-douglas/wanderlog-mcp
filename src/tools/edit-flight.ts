@@ -55,18 +55,18 @@ At least one field to change must be provided. If the flight reference matches m
 flight, returns the candidates without making changes.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   flight: string;
-  depart_airport?: string;
-  depart_date?: string;
-  depart_time?: string;
-  arrive_airport?: string;
-  arrive_date?: string;
-  arrive_time?: string;
-  confirmation_number?: string;
-  notes?: string;
-};
+  depart_airport?: string | undefined;
+  depart_date?: string | undefined;
+  depart_time?: string | undefined;
+  arrive_airport?: string | undefined;
+  arrive_date?: string | undefined;
+  arrive_time?: string | undefined;
+  confirmation_number?: string | undefined;
+  notes?: string | undefined;
+}
 
 type EndpointKey = "depart" | "arrive";
 
@@ -101,7 +101,7 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
       const blockId = match.block.id;
       const block = assertBlockAtPath(trip, match.sectionIndex, match.blockIndex, blockId);
       if (!isFlightBlock(block)) {
-        throw new WanderlogError(`Block ${blockId} is no longer a flight`, "stale_target");
+        throw new WanderlogError(`Block ${String(blockId)} is no longer a flight`, "stale_target");
       }
 
       const nextDepart = mergeEndpoint(
@@ -176,7 +176,7 @@ function resolveUniqueFlight(trip: TripPlan, ref: string, tripKey: string) {
   }
   if (resolved.kind === "ambiguous") {
     const candidates = resolved.candidates
-      .map((candidate, index) => `  ${index + 1}. ${describeFlight(candidate.block)}`)
+      .map((candidate, index) => `  ${String(index + 1)}. ${describeFlight(candidate.block)}`)
       .join("\n");
     throw new WanderlogValidationError(
       `The flight reference "${ref}" is ambiguous:\n${candidates}`,
@@ -208,18 +208,20 @@ function endpointOps(
   key: EndpointKey,
   next: AirportEndpoint,
 ): Json0Op[] {
-  const existing = block[key] as Record<string, unknown> | undefined | null;
+  // Unchecked network data: the type says AirportEndpoint, but verify
+  const existing: unknown = block[key];
   if (!existing || typeof existing !== "object") {
     const op: Json0Op = { p: [...blockPath, key], oi: next };
     if (key in block) op.od = existing ?? null;
     return Object.keys(next).length > 0 ? [op] : [];
   }
   const ops: Json0Op[] = [];
+  const stored = new Map<string, unknown>(Object.entries(existing));
   for (const field of ["date", "time", "airport"] as const) {
     const value = next[field];
-    if (value === undefined || value === existing[field]) continue;
+    if (value === undefined || value === stored.get(field)) continue;
     const op: Json0Op = { p: [...blockPath, key, field], oi: value };
-    if (field in existing) op.od = existing[field];
+    if (stored.has(field)) op.od = stored.get(field);
     ops.push(op);
   }
   return ops;

@@ -50,7 +50,7 @@ against Google Places near the trip's destination. Ferries, buses and trains sha
 Returns confirmation with the resolved route and departure time.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   type: "ferry" | "bus" | "train";
   carrier: string;
@@ -60,9 +60,9 @@ type Args = {
   depart_time: string;
   arrive_date: string;
   arrive_time: string;
-  confirmation_number?: string;
-  notes?: string;
-};
+  confirmation_number?: string | undefined;
+  notes?: string | undefined;
+}
 
 export async function addTransit(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {

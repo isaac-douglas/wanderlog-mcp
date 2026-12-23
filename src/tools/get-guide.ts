@@ -31,11 +31,11 @@ renders it as readable text. Pass the guide_key from a wanderlog_search_guides r
 For your own trips, use wanderlog_get_trip instead.
 `.trim();
 
-export type GetGuideArgs = {
+export interface GetGuideArgs {
   guide_key: string;
-  day?: string;
-  response_format?: "concise" | "detailed";
-};
+  day?: string | undefined;
+  response_format?: "concise" | "detailed" | undefined;
+}
 
 export async function getGuide(ctx: AppContext, args: GetGuideArgs): Promise<ToolResult> {
   return runTool(async () => {

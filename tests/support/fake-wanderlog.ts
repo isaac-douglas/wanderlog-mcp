@@ -12,9 +12,10 @@
 // STRICTER than live, on purpose, to catch client bugs: a wrong od/ld, `oi` over an existing key
 // without `od`, and a delta past the end of a text are rejected (live accepts a wrong od silently);
 // a frame sent before `init` is ignored and reported (live answered an early `hs` in one run and
-// not in another, so it is undefined).
-// Unknown: the wording of any refusal (random here, so nothing can match on it), what a subscribe returns on a socket with a bad cookie or for an unknown trip (answered
-// here with an error), how a delete answers a refused session or unknown trip (given the same 200
+// not in another, so it is undefined); a subscribe with a bad cookie is refused (live returned the
+// whole trip in one run).
+// Unknown: the wording of any refusal (random here, so nothing can match on it), what a subscribe
+// returns for an unknown trip (answered here with an error), how a delete answers a refused session or unknown trip (given the same 200
 // here), whether a placeCount change is pushed to subscribers (here it is not), and the first
 // default heading.
 // Still assumed: rate limiting as a bare {code:4001}, and new trips having empty budget and journal.
@@ -33,33 +34,39 @@ import type {
   User,
 } from "../../src/types.ts";
 import { applyStrict, rebase, type Component } from "./json0-document.js";
+import { must } from "./must.ts";
+import { rawText } from "./raw-text.ts";
 
 export const SESSION_SECRET = "s%3Afake-session-secret.signature";
 
-type StoredTrip = {
+interface StoredTrip {
   doc: TripPlan;
   version: number;
   history: Map<number, Commit>;
   geos: Geo[];
   friend: boolean;
-};
+}
 
-type Commit = { ops: Component[]; src: string; seq: number };
+interface Commit {
+  ops: Component[];
+  src: string;
+  seq: number;
+}
 
-export type ReceivedOp = {
+export interface ReceivedOp {
   tripKey: string;
   sentVersion: number;
   ops: Component[];
   accepted: boolean;
   error?: string;
-};
+}
 
-export type ReceivedRequest = {
+export interface ReceivedRequest {
   method: string;
   path: string;
   query: URLSearchParams;
   body: unknown;
-};
+}
 
 /** What to do with the next op frame instead of (or before) processing it normally. */
 type OpFault =
@@ -72,7 +79,13 @@ type OpFault =
   | { kind: "silent"; applied: boolean }
   | { kind: "store_twice" };
 
-type Frame = { a?: string; d?: string; v?: number; seq?: number; op?: Component[] };
+interface Frame {
+  a?: string;
+  d?: string;
+  v?: number;
+  seq?: number;
+  op?: Component[];
+}
 
 export class FakeWanderlog {
   readonly user: User = { id: 4242, username: "traveller" };
@@ -103,16 +116,18 @@ export class FakeWanderlog {
   private constructor() {
     this.http = createServer((req, res) => void this.handleHttp(req, res));
     this.http.on("upgrade", (req, socket, head) => {
-      const match = /^\/api\/tripPlans\/wsOverall\/([^?]+)\?clientSchemaVersion=2$/.exec(req.url!);
+      const match = /^\/api\/tripPlans\/wsOverall\/([^?]+)\?clientSchemaVersion=2$/.exec(
+        must(req.url),
+      );
       if (!match) {
-        this.problems.push(`refused upgrade ${req.url}`);
+        this.problems.push(`refused upgrade ${String(req.url)}`);
         socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
         return;
       }
       const authorized = this.isAuthorized(req);
-      this.wss.handleUpgrade(req, socket, head, (ws) =>
-        this.accept(ws, decodeURIComponent(match[1]!), authorized),
-      );
+      this.wss.handleUpgrade(req, socket, head, (ws) => {
+        this.accept(ws, decodeURIComponent(must(match[1])), authorized);
+      });
     });
   }
 
@@ -123,7 +138,7 @@ export class FakeWanderlog {
   }
 
   get baseUrl(): string {
-    return `http://127.0.0.1:${(this.http.address() as AddressInfo).port}`;
+    return `http://127.0.0.1:${String((this.http.address() as AddressInfo).port)}`;
   }
 
   get wsBaseUrl(): string {
@@ -177,7 +192,12 @@ export class FakeWanderlog {
     await Promise.all(
       [...this.sockets.keys()]
         .filter((ws) => ws.readyState === WebSocket.OPEN)
-        .map((ws) => new Promise((resolve) => ws.once("pong", resolve).ping())),
+        .map(
+          (ws) =>
+            new Promise((resolve) => {
+              ws.once("pong", resolve).ping();
+            }),
+        ),
     );
   }
 
@@ -244,7 +264,7 @@ export class FakeWanderlog {
   get pendingFaults(): string[] {
     return [
       ...this.opFaults.map((f) => `op ${f.kind}`),
-      ...this.requestFaults.map((f) => `${f.status} ${f.path}`),
+      ...this.requestFaults.map((f) => `${String(f.status)} ${f.path}`),
     ];
   }
 
@@ -270,7 +290,7 @@ export class FakeWanderlog {
   // ---- ShareDB ------------------------------------------------------------
 
   private accept(ws: WebSocket, tripKey: string, authorized: boolean): void {
-    const session = `session-${++this.sessions}`;
+    const session = `session-${String(++this.sessions)}`;
     const state = { tripKey, subscribed: false };
     this.sockets.set(ws, state);
     const hello = {
@@ -279,34 +299,46 @@ export class FakeWanderlog {
       protocolMinor: 1,
       type: "http://sharejs.org/types/JSONv0",
     };
-    const send = (frame: object) =>
-      ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(frame));
+    const send = (frame: object) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame));
+    };
     let queue = Promise.resolve();
     let greeted = false;
 
-    ws.on("error", () => {});
+    ws.on("error", () => undefined);
     ws.on("close", () => this.sockets.delete(ws));
     ws.on("message", (raw) => {
-      const frame = JSON.parse(raw.toString()) as Frame;
-      if (!greeted) return void this.problems.push(`frame before init ${raw.toString()}`);
+      const frame = parseFrame(rawText(raw));
+      if (frame === null) {
+        this.problems.push(`malformed frame ${rawText(raw)}`);
+        ws.close();
+        return;
+      }
+      if (!greeted) return void this.problems.push(`frame before init ${rawText(raw)}`);
       queue = queue.then(async () => {
         if (frame.a === "hs") {
           send({ a: "hs", ...hello });
         } else if (frame.a === "s") {
-          const trip = this.trips.get(frame.d!);
+          const trip = frame.d === undefined ? undefined : this.trips.get(frame.d);
           if (!authorized || !this.authValid) {
-            if (this.authValid) this.problems.push(`bad cookie subscribe ${frame.d}`);
-            return void send({ ...frame, error: { message: unknownWording() } });
+            if (this.authValid) this.problems.push(`bad cookie subscribe ${String(frame.d)}`);
+            {
+              send({ ...frame, error: { message: unknownWording() } });
+              return;
+            }
           }
           if (!trip) {
-            this.problems.push(`subscribe to unknown trip ${frame.d}`);
-            return void send({ ...frame, error: { message: unknownWording() } });
+            this.problems.push(`subscribe to unknown trip ${String(frame.d)}`);
+            {
+              send({ ...frame, error: { message: unknownWording() } });
+              return;
+            }
           }
           state.subscribed = true;
           this.subscribeCount++;
           send({ a: "s", c: "TripPlans", d: frame.d, data: { v: trip.version, data: trip.doc } });
         } else if (frame.a === "op") await this.handleOp(ws, session, frame, send);
-        else this.problems.push(`unknown frame ${raw.toString()}`);
+        else this.problems.push(`unknown frame ${rawText(raw)}`);
       });
     });
     // `init` waits for a round trip, so that a client which sends on open is always caught
@@ -323,13 +355,21 @@ export class FakeWanderlog {
     frame: Frame,
     send: (frame: object) => void,
   ): Promise<void> {
-    const tripKey = frame.d!;
-    const record: ReceivedOp = {
-      tripKey,
-      sentVersion: frame.v!,
-      ops: frame.op!,
-      accepted: false,
-    };
+    const { d: tripKey, v: sentVersion, seq, op: sentOps } = frame;
+    if (
+      tripKey === undefined ||
+      sentVersion === undefined ||
+      seq === undefined ||
+      sentOps === undefined
+    ) {
+      const fields = ["d", "v", "seq", "op"] as const;
+      const missing = fields.filter((field) => frame[field] === undefined);
+      const message = `op frame without ${missing.join(", ")}`;
+      this.problems.push(`rejected op: ${message}`);
+      send({ ...frame, c: "TripPlans", error: { code: "ERR_OT_OP_NOT_APPLIED", message } });
+      return;
+    }
+    const record: ReceivedOp = { tripKey, sentVersion, ops: sentOps, accepted: false };
     this.ops.push(record);
     const fault = this.opFaults.shift();
     const header = { a: "op", c: "TripPlans", d: tripKey };
@@ -338,23 +378,33 @@ export class FakeWanderlog {
       send({ ...header, v: frame.v, seq: frame.seq, op: frame.op, error: { code, message } });
     };
 
-    if (fault?.kind === "rate_limit") return send({ code: 4001, message: "Too many requests" });
+    if (fault?.kind === "rate_limit") {
+      send({ code: 4001, message: "Too many requests" });
+      return;
+    }
     if (fault?.kind === "before") await fault.run();
-    if (fault?.kind === "drop" && !fault.applied) return ws.terminate();
+    if (fault?.kind === "drop" && !fault.applied) {
+      ws.terminate();
+      return;
+    }
     if (fault?.kind === "silent" && !fault.applied) return;
-    if (fault?.kind === "reject") return refuse("ERR_OT_OP_NOT_APPLIED", fault.message);
+    if (fault?.kind === "reject") {
+      refuse("ERR_OT_OP_NOT_APPLIED", fault.message);
+      return;
+    }
     if (fault?.kind === "conflict" && fault.winner) this.editAsOtherClient(tripKey, fault.winner);
 
     try {
       const trip = this.stored(tripKey);
-      let ops = frame.op!;
-      if (frame.v! > trip.version) {
+      let ops = sentOps;
+      if (sentVersion > trip.version) {
         const message = "Invalid op submitted. Op version newer than current snapshot";
         this.problems.push(`rejected op: ${message}`);
-        return refuse("ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT", message);
+        refuse("ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT", message);
+        return;
       }
       const missed: [number, Commit][] = [];
-      for (let v = frame.v!; v < trip.version; v++) {
+      for (let v = sentVersion; v < trip.version; v++) {
         const commit = trip.history.get(v);
         if (!commit) throw new Error("Op version too old");
         missed.push([v, commit]);
@@ -362,16 +412,23 @@ export class FakeWanderlog {
       }
       const conflict = fault?.kind === "conflict";
       if (conflict && !fault.applied) {
-        return refuse("ERR_UNKNOWN_ERROR", "Conflict from simultaneous commit");
+        refuse("ERR_UNKNOWN_ERROR", "Conflict from simultaneous commit");
+        return;
       }
-      const commit = { ops: fault?.kind === "lose" ? [] : ops, src: session, seq: frame.seq! };
+      const commit = { ops: fault?.kind === "lose" ? [] : ops, src: session, seq };
       const version = this.commit(tripKey, commit);
       if (fault?.kind === "store_twice") trip.doc = applyStrict(trip.doc, ops);
       record.accepted = true;
-      if (fault?.kind === "drop") return ws.terminate();
+      if (fault?.kind === "drop") {
+        ws.terminate();
+        return;
+      }
       if (fault?.kind === "silent") return;
       this.broadcast(tripKey, { v: version, seq: frame.seq, src: session, op: commit.ops }, ws);
-      if (conflict) return refuse("ERR_UNKNOWN_ERROR", "Conflict from simultaneous commit");
+      if (conflict) {
+        refuse("ERR_UNKNOWN_ERROR", "Conflict from simultaneous commit");
+        return;
+      }
       for (const [v, { src, seq, ops: op }] of missed) send({ ...header, v, src, seq, op });
       send({ a: "op", v: version, seq: frame.seq, src: session });
     } catch (err) {
@@ -401,10 +458,10 @@ export class FakeWanderlog {
 
   private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     let raw = "";
-    for await (const chunk of req) raw += chunk;
-    const url = new URL(req.url!, this.baseUrl);
+    for await (const chunk of req) raw += String(chunk);
+    const url = new URL(must(req.url), this.baseUrl);
     const request: ReceivedRequest = {
-      method: req.method!,
+      method: must(req.method),
       path: url.pathname,
       query: url.searchParams,
       body: raw ? JSON.parse(raw) : undefined,
@@ -415,19 +472,24 @@ export class FakeWanderlog {
       res.end(JSON.stringify(body));
     };
 
-    const refused = (error: string) => respond(200, { success: false, error });
+    const refused = (error: string) => {
+      respond(200, { success: false, error });
+    };
     if (!this.isAuthorized(req)) {
       // expireAuth() is a login that lapses mid-test; any other bad cookie is a test's mistake
       if (this.authValid) this.problems.push(`bad cookie ${request.method} ${request.path}`);
       if (request.method === "GET" && request.path === "/api/user") {
-        return respond(200, { success: true, user: null });
+        respond(200, { success: true, user: null });
+        return;
       }
-      return refused(unknownWording());
+      refused(unknownWording());
+      return;
     }
     const fault = this.requestFaults.findIndex((f) => url.pathname.startsWith(f.path));
     if (fault >= 0) {
-      const { status } = this.requestFaults.splice(fault, 1)[0]!;
-      return respond(status, { success: false });
+      const { status } = must(this.requestFaults.splice(fault, 1)[0]);
+      respond(status, { success: false });
+      return;
     }
     const body = this.route(request);
     const unknownTrip =
@@ -448,7 +510,7 @@ export class FakeWanderlog {
     const route = `${method} ${path}`;
     let m: RegExpExecArray | null;
     const match = (pattern: RegExp) => (m = pattern.exec(route));
-    const param = () => decodeURIComponent(m![1]!);
+    const param = () => decodeURIComponent(must(must(m)[1]));
 
     if (route === "GET /api/user") return { user: this.user };
     if (route === "GET /api/tripPlans/home") return this.home();
@@ -470,10 +532,10 @@ export class FakeWanderlog {
       return guides && { data: { geoWithGoodGuides: guides } };
     }
     if (route === "GET /api/placesAPI/autocomplete/v2") {
-      const sent = JSON.parse(query.get("request")!) as Record<string, unknown>;
+      const sent = JSON.parse(must(query.get("request"))) as Record<string, unknown>;
       const fields = Object.keys(sent).sort().join();
       if (fields !== "input,language,location,radius,sessiontoken") return undefined;
-      const input = sent.input as string;
+      const input = sent["input"] as string;
       const hits = this.places.filter((p) => containsText(p.name, input));
       return {
         // The live endpoint mixes in suggestions that have no place_id.
@@ -481,7 +543,7 @@ export class FakeWanderlog {
           { description: `${input} (search)` },
           ...hits.map((p) => ({
             place_id: p.place_id,
-            description: `${p.name}, ${p.formatted_address}`,
+            description: `${p.name}, ${String(p.formatted_address)}`,
             structured_formatting: { main_text: p.name, secondary_text: p.formatted_address },
           })),
         ],
@@ -547,9 +609,9 @@ export class FakeWanderlog {
     }
     const trip: TripPlan = {
       id: 9000 + n,
-      key: `newtripkey${n}`,
-      viewKey: `newviewkey${n}`,
-      title: args.title ?? `Trip to ${geo?.name}`,
+      key: `newtripkey${String(n)}`,
+      viewKey: `newviewkey${String(n)}`,
+      title: args.title ?? `Trip to ${String(geo?.name)}`,
       userId: this.user.id,
       privacy: args.privacy,
       startDate: args.startDate,
@@ -575,12 +637,21 @@ export class FakeWanderlog {
   }
 }
 
-type CreateTripBody = {
+interface CreateTripBody {
   geoIds: number[];
   startDate: string;
   endDate: string;
   title: string | null;
   privacy: string;
+}
+
+/** Null for text that is not JSON, and for a bare `null`: neither is a frame. */
+const parseFrame = (text: string): Frame | null => {
+  try {
+    return JSON.parse(text) as Frame | null;
+  } catch {
+    return null;
+  }
 };
 
 // The real error texts are unknown (logs mask them), so no client may match on the fake's

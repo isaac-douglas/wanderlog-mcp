@@ -7,7 +7,7 @@ import { ShareDBClient } from "../../src/transport/sharedb.ts";
 
 const ops: Json0Op[] = [{ p: ["days"], od: 3, oi: 5 }];
 
-function makeFakeContext(failures: Array<Error | null>): {
+function makeFakeContext(failures: (Error | null)[]): {
   ctx: AppContext;
   submitCalls: () => number;
   invalidateCount: () => number;
@@ -20,10 +20,11 @@ function makeFakeContext(failures: Array<Error | null>): {
   const fakeClient = {
     isSubscribed: true,
     version: 0,
-    async submit(_ops: Json0Op[]): Promise<void> {
+    submit(): Promise<void> {
       const failure = failures[callIndex++];
-      if (failure) throw failure;
+      if (failure) return Promise.reject(failure);
       this.version += 1;
+      return Promise.resolve();
     },
   };
   const entry = {
@@ -35,7 +36,7 @@ function makeFakeContext(failures: Array<Error | null>): {
   const ctx = {
     pool: { get: () => fakeClient },
     tripCache: {
-      getEntry: async () => entry,
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: () => {
         applyLocalOpCount++;
       },
@@ -147,7 +148,7 @@ describe("ShareDBClient bare {code, message} rejection frames", () => {
       internals.pendingOps.set(1, {
         resolve,
         reject,
-        timer: setTimeout(() => {}, 60_000),
+        timer: setTimeout(() => undefined, 60_000),
       });
     });
     return { client, pending };
@@ -165,9 +166,9 @@ describe("ShareDBClient bare {code, message} rejection frames", () => {
       }
     ).handleFrame(
       frame,
-      setTimeout(() => {}, 60_000),
-      () => {},
-      () => {},
+      setTimeout(() => undefined, 60_000),
+      () => undefined,
+      () => undefined,
     );
   }
 

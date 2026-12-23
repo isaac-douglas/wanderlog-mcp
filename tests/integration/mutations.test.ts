@@ -16,15 +16,16 @@ import { reorderSections } from "../../src/tools/reorder-sections.ts";
 import { updateTripDates } from "../../src/tools/update-trip-dates.ts";
 import { updateSection } from "../../src/tools/update-section.ts";
 import { isChecklistBlock, isPlaceBlock } from "../../src/types.ts";
-import type { ChecklistBlock, NoteBlock } from "../../src/types.ts";
+import type { Block, ChecklistBlock, NoteBlock } from "../../src/types.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
+import { must } from "../support/must.ts";
 
 /**
  * End-to-end mutation round trip on one throwaway trip: the tests run in order and build on
  * each other.
  */
 describe("Mutation tools (live round-trip)", () => {
-  let session: LiveSession;
+  let session: LiveSession | undefined;
   let ctx: AppContext;
   let createdText: string;
   let tripKey: string | undefined;
@@ -51,17 +52,17 @@ describe("Mutation tools (live round-trip)", () => {
 
   it("reports the new trip's destination and key", () => {
     expect(createdText).toContain("Lisbon");
-    expect(tripKey!.length).toBeGreaterThan(8);
+    expect(must(tripKey).length).toBeGreaterThan(8);
   });
 
   it("get_trip returns the newly created trip with all expected day sections", async () => {
     expect(tripKey).toBeDefined();
     const result = await getTrip(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       response_format: "concise",
     });
     expect(result.isError).not.toBe(true);
-    const text = result.content[0]!.text;
+    const text = must(result.content[0]).text;
     expect(text).toContain("Jan 1");
     expect(text).toContain("Jan 3");
   }, 15_000);
@@ -69,16 +70,16 @@ describe("Mutation tools (live round-trip)", () => {
   it("add_place adds Castelo de São Jorge to day 1", async () => {
     expect(tripKey).toBeDefined();
     const result = await addPlace(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       place: "Castelo de São Jorge",
       day: "day 1",
     });
     if (result.isError) {
-      throw new Error(`add_place failed: ${result.content[0]!.text}`);
+      throw new Error(`add_place failed: ${must(result.content[0]).text}`);
     }
-    expect(result.content[0]!.text.toLowerCase()).toContain("castelo");
+    expect(must(result.content[0]).text.toLowerCase()).toContain("castelo");
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const foundInDay1 = trip.itinerary.sections.some(
       (s) =>
         s.mode === "dayPlan" &&
@@ -91,13 +92,13 @@ describe("Mutation tools (live round-trip)", () => {
   it("annotate_place replaces the castle's note instead of appending to it", async () => {
     expect(tripKey).toBeDefined();
     for (const note of ["NOT YET BOOKED", "BOOKED for 10:00"]) {
-      const result = await annotatePlace(ctx, { trip_key: tripKey!, place: "Castelo", note });
+      const result = await annotatePlace(ctx, { trip_key: must(tripKey), place: "Castelo", note });
       if (result.isError) {
-        throw new Error(`annotate_place failed: ${result.content[0]!.text}`);
+        throw new Error(`annotate_place failed: ${must(result.content[0]).text}`);
       }
     }
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const castle = trip.itinerary.sections
       .flatMap((s) => s.blocks)
       .find((b) => isPlaceBlock(b) && /castelo/i.test(b.place.name));
@@ -112,7 +113,7 @@ describe("Mutation tools (live round-trip)", () => {
     expect(tripKey).toBeDefined();
     for (const place of ["Praça do Comércio", "Elevador de Santa Justa"]) {
       const addResult = await addPlace(ctx, {
-        trip_key: tripKey!,
+        trip_key: must(tripKey),
         place,
         day: "day 1",
         start_time: place === "Praça do Comércio" ? "11:00" : "13:00",
@@ -120,35 +121,43 @@ describe("Mutation tools (live round-trip)", () => {
         note: `Integration metadata for ${place}`,
       });
       if (addResult.isError) {
-        throw new Error(`add_place failed: ${addResult.content[0]!.text}`);
+        throw new Error(`add_place failed: ${must(addResult.content[0]).text}`);
       }
     }
 
-    const before = await ctx.rest.getTrip(tripKey!);
-    const beforeDay = before.itinerary.sections.find(
-      (section) => section.mode === "dayPlan" && section.date === "2099-01-01",
-    )!;
+    const before = await ctx.rest.getTrip(must(tripKey));
+    const beforeDay = must(
+      before.itinerary.sections.find(
+        (section) => section.mode === "dayPlan" && section.date === "2099-01-01",
+      ),
+    );
     const originalBlocks = beforeDay.blocks.map((block) => structuredClone(block));
     const originalIds = originalBlocks.map((block) => block.id);
     expect(originalIds).toHaveLength(3);
     expect(originalBlocks.every(isPlaceBlock)).toBe(true);
-    const firstName = isPlaceBlock(originalBlocks[0]!) ? originalBlocks[0]!.place.name : "";
-    const secondName = isPlaceBlock(originalBlocks[1]!) ? originalBlocks[1]!.place.name : "";
-    const thirdName = isPlaceBlock(originalBlocks[2]!) ? originalBlocks[2]!.place.name : "";
+    const nameOf = (block: Block | undefined) => {
+      const found = must(block);
+      return isPlaceBlock(found) ? found.place.name : "";
+    };
+    const firstName = nameOf(originalBlocks[0]);
+    const secondName = nameOf(originalBlocks[1]);
+    const thirdName = nameOf(originalBlocks[2]);
 
     const backward = await moveBlock(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       block: thirdName,
       before: firstName,
     });
     if (backward.isError) {
-      throw new Error(`move_block backward failed: ${backward.content[0]!.text}`);
+      throw new Error(`move_block backward failed: ${must(backward.content[0]).text}`);
     }
 
-    const afterBackward = await ctx.rest.getTrip(tripKey!);
-    const backwardBlocks = afterBackward.itinerary.sections.find(
-      (section) => section.mode === "dayPlan" && section.date === "2099-01-01",
-    )!.blocks;
+    const afterBackward = await ctx.rest.getTrip(must(tripKey));
+    const backwardBlocks = must(
+      afterBackward.itinerary.sections.find(
+        (section) => section.mode === "dayPlan" && section.date === "2099-01-01",
+      ),
+    ).blocks;
     expect(backwardBlocks.map((block) => block.id)).toEqual([
       originalIds[2],
       originalIds[0],
@@ -159,18 +168,20 @@ describe("Mutation tools (live round-trip)", () => {
     }
 
     const forward = await moveBlock(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       block: thirdName,
       after: secondName,
     });
     if (forward.isError) {
-      throw new Error(`move_block forward failed: ${forward.content[0]!.text}`);
+      throw new Error(`move_block forward failed: ${must(forward.content[0]).text}`);
     }
 
-    const afterForward = await ctx.rest.getTrip(tripKey!);
-    const forwardBlocks = afterForward.itinerary.sections.find(
-      (section) => section.mode === "dayPlan" && section.date === "2099-01-01",
-    )!.blocks;
+    const afterForward = await ctx.rest.getTrip(must(tripKey));
+    const forwardBlocks = must(
+      afterForward.itinerary.sections.find(
+        (section) => section.mode === "dayPlan" && section.date === "2099-01-01",
+      ),
+    ).blocks;
     expect(forwardBlocks.map((block) => block.id)).toEqual(originalIds);
     for (const original of originalBlocks) {
       expect(forwardBlocks.find((block) => block.id === original.id)).toEqual(original);
@@ -180,19 +191,19 @@ describe("Mutation tools (live round-trip)", () => {
   it("round-trips safe custom-section lifecycle operations", async () => {
     expect(tripKey).toBeDefined();
     for (const heading of ["Food", "Sights"]) {
-      const result = await addSection(ctx, { trip_key: tripKey!, heading });
-      if (result.isError) throw new Error(`add_section failed: ${result.content[0]!.text}`);
+      const result = await addSection(ctx, { trip_key: must(tripKey), heading });
+      if (result.isError) throw new Error(`add_section failed: ${must(result.content[0]).text}`);
     }
     const renamed = await updateSection(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       section: "Food",
       heading: "Dining",
     });
-    if (renamed.isError) throw new Error(`update_section failed: ${renamed.content[0]!.text}`);
-    const deleted = await deleteSection(ctx, { trip_key: tripKey!, section: "Dining" });
-    if (deleted.isError) throw new Error(`delete_section failed: ${deleted.content[0]!.text}`);
+    if (renamed.isError) throw new Error(`update_section failed: ${must(renamed.content[0]).text}`);
+    const deleted = await deleteSection(ctx, { trip_key: must(tripKey), section: "Dining" });
+    if (deleted.isError) throw new Error(`delete_section failed: ${must(deleted.content[0]).text}`);
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     expect(trip.itinerary.sections.some((section) => section.heading === "Dining")).toBe(false);
     expect(trip.itinerary.sections.some((section) => section.heading === "Sights")).toBe(true);
   }, 45_000);
@@ -200,27 +211,29 @@ describe("Mutation tools (live round-trip)", () => {
   it("moves a place to another day with notes and times intact", async () => {
     expect(tripKey).toBeDefined();
     const added = await addPlace(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       place: "Time Out Market Lisboa",
       section: "Sights",
       note: "Preserve this integration-test note",
       start_time: "11:00",
       end_time: "12:00",
     });
-    if (added.isError) throw new Error(`add_place failed: ${added.content[0]!.text}`);
+    if (added.isError) throw new Error(`add_place failed: ${must(added.content[0]).text}`);
 
     // Search may name the place differently from what was asked for, so refer to it by that name
-    const name = /^Added (.+?) to section "Sights"/.exec(added.content[0]!.text)![1]!;
+    const name = must(
+      must(/^Added (.+?) to section "Sights"/.exec(must(added.content[0]).text))[1],
+    );
     console.log(`Search for "Time Out Market Lisboa" added "${name}"`);
 
     const moved = await movePlace(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       place_ref: name,
       target_day: "day 2",
     });
-    if (moved.isError) throw new Error(`move_place failed: ${moved.content[0]!.text}`);
+    if (moved.isError) throw new Error(`move_place failed: ${must(moved.content[0]).text}`);
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const day2 = trip.itinerary.sections.find(
       (section) => section.mode === "dayPlan" && section.date === "2099-01-02",
     );
@@ -239,35 +252,35 @@ describe("Mutation tools (live round-trip)", () => {
 
   it("reorders places within a list and reorders custom lists", async () => {
     expect(tripKey).toBeDefined();
-    const food = await addSection(ctx, { trip_key: tripKey!, heading: "Food" });
-    if (food.isError) throw new Error(`add_section failed: ${food.content[0]!.text}`);
+    const food = await addSection(ctx, { trip_key: must(tripKey), heading: "Food" });
+    if (food.isError) throw new Error(`add_section failed: ${must(food.content[0]).text}`);
 
     for (const placeRef of ["Castelo de São Jorge", "Praça do Comércio"]) {
       const moved = await movePlace(ctx, {
-        trip_key: tripKey!,
+        trip_key: must(tripKey),
         place_ref: placeRef,
         target_section: "Sights",
       });
-      if (moved.isError) throw new Error(`move_place failed: ${moved.content[0]!.text}`);
+      if (moved.isError) throw new Error(`move_place failed: ${must(moved.content[0]).text}`);
     }
 
     const places = await reorderPlaces(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       section: "Sights",
       place_ref: "Praça do Comércio",
       position: 1,
     });
-    if (places.isError) throw new Error(`reorder_places failed: ${places.content[0]!.text}`);
+    if (places.isError) throw new Error(`reorder_places failed: ${must(places.content[0]).text}`);
     const sections = await reorderSections(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       section: "Food",
       position: 1,
     });
     if (sections.isError) {
-      throw new Error(`reorder_sections failed: ${sections.content[0]!.text}`);
+      throw new Error(`reorder_sections failed: ${must(sections.content[0]).text}`);
     }
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const customHeadings = trip.itinerary.sections
       .filter((section) => section.heading === "Food" || section.heading === "Sights")
       .map((section) => section.heading);
@@ -280,20 +293,20 @@ describe("Mutation tools (live round-trip)", () => {
   it("add_hotel adds a hotel with a check-in window", async () => {
     expect(tripKey).toBeDefined();
     const result = await addHotel(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       hotel: "Pestana Palace Lisboa",
       check_in: "2099-01-01",
       check_out: "2099-01-03",
     });
     if (result.isError) {
-      throw new Error(`add_hotel failed: ${result.content[0]!.text}`);
+      throw new Error(`add_hotel failed: ${must(result.content[0]).text}`);
     }
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const hotelsSection = trip.itinerary.sections.find((s) => s.type === "hotels");
     expect(hotelsSection).toBeDefined();
-    expect(hotelsSection!.blocks.length).toBeGreaterThanOrEqual(1);
-    const first = hotelsSection!.blocks[0]!;
+    expect(must(hotelsSection).blocks.length).toBeGreaterThanOrEqual(1);
+    const first = must(must(hotelsSection).blocks[0]);
     expect(isPlaceBlock(first)).toBe(true);
     if (isPlaceBlock(first)) {
       expect(first.hotel?.checkIn).toBe("2099-01-01");
@@ -304,24 +317,24 @@ describe("Mutation tools (live round-trip)", () => {
   it("add_note adds a note to day 1", async () => {
     expect(tripKey).toBeDefined();
     const result = await addNote(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       text: "Remember to bring sunscreen",
       day: "day 1",
     });
     if (result.isError) {
-      throw new Error(`add_note failed: ${result.content[0]!.text}`);
+      throw new Error(`add_note failed: ${must(result.content[0]).text}`);
     }
-    expect(result.content[0]!.text).toContain("note");
+    expect(must(result.content[0]).text).toContain("note");
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const day1 = trip.itinerary.sections.find(
       (s) => s.mode === "dayPlan" && s.date === "2099-01-01",
     );
     expect(day1).toBeDefined();
-    const noteBlock = day1!.blocks.find((b) => b.type === "note") as NoteBlock | undefined;
+    const noteBlock = must(day1).blocks.find((b) => b.type === "note") as NoteBlock | undefined;
     expect(noteBlock).toBeDefined();
     expect(
-      noteBlock!.text?.ops?.some(
+      must(noteBlock).text?.ops?.some(
         (op) => typeof op.insert === "string" && op.insert.includes("sunscreen"),
       ),
     ).toBe(true);
@@ -330,53 +343,54 @@ describe("Mutation tools (live round-trip)", () => {
   it("add_note adds a note to the unscheduled list", async () => {
     expect(tripKey).toBeDefined();
     const result = await addNote(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       text: "General trip reminder",
     });
     if (result.isError) {
-      throw new Error(`add_note failed: ${result.content[0]!.text}`);
+      throw new Error(`add_note failed: ${must(result.content[0]).text}`);
     }
-    expect(result.content[0]!.text).toContain("places to visit");
+    expect(must(result.content[0]).text).toContain("places to visit");
   }, 30_000);
 
   it("add_checklist adds a checklist with title and items to day 2", async () => {
     expect(tripKey).toBeDefined();
     const result = await addChecklist(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       items: ["book restaurant", "charge camera", "pack jacket"],
       title: "Evening prep",
       day: "day 2",
     });
     if (result.isError) {
-      throw new Error(`add_checklist failed: ${result.content[0]!.text}`);
+      throw new Error(`add_checklist failed: ${must(result.content[0]).text}`);
     }
-    expect(result.content[0]!.text).toContain("checklist");
-    expect(result.content[0]!.text).toContain("3 items");
+    expect(must(result.content[0]).text).toContain("checklist");
+    expect(must(result.content[0]).text).toContain("3 items");
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const day2 = trip.itinerary.sections.find(
       (s) => s.mode === "dayPlan" && s.date === "2099-01-02",
     );
     expect(day2).toBeDefined();
-    const clBlock = day2!.blocks.find((b) => b.type === "checklist") as ChecklistBlock | undefined;
+    const clBlock = must(day2).blocks.find((b) => b.type === "checklist") as
+      ChecklistBlock | undefined;
     expect(clBlock).toBeDefined();
-    expect(isChecklistBlock(clBlock!)).toBe(true);
-    expect(clBlock!.items).toHaveLength(3);
-    expect(clBlock!.title).toBe("Evening prep");
+    expect(isChecklistBlock(must(clBlock))).toBe(true);
+    expect(must(clBlock).items).toHaveLength(3);
+    expect(must(clBlock).title).toBe("Evening prep");
   }, 30_000);
 
   it("remove_place removes the castle", async () => {
     expect(tripKey).toBeDefined();
     const result = await removePlace(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       place_ref: "Castelo de São Jorge",
     });
     if (result.isError) {
-      throw new Error(`remove_place failed: ${result.content[0]!.text}`);
+      throw new Error(`remove_place failed: ${must(result.content[0]).text}`);
     }
-    expect(result.content[0]!.text.toLowerCase()).toContain("removed");
+    expect(must(result.content[0]).text.toLowerCase()).toContain("removed");
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const stillThere = trip.itinerary.sections.some((s) =>
       s.blocks.some((b) => isPlaceBlock(b) && /castelo/i.test(b.place.name)),
     );
@@ -387,25 +401,25 @@ describe("Mutation tools (live round-trip)", () => {
     expect(tripKey).toBeDefined();
     // "hotel" is a role keyword which will match our one hotel → unique
     const result = await removePlace(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       place_ref: "definitely not a real place xyzzy",
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text.toLowerCase()).toMatch(/not found/);
+    expect(must(result.content[0]).text.toLowerCase()).toMatch(/not found/);
   });
 
   it("update_trip_dates extends the range by 2 days", async () => {
     expect(tripKey).toBeDefined();
     const result = await updateTripDates(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       start_date: "2099-01-01",
       end_date: "2099-01-05",
     });
     if (result.isError) {
-      throw new Error(`update_trip_dates failed: ${result.content[0]!.text}`);
+      throw new Error(`update_trip_dates failed: ${must(result.content[0]).text}`);
     }
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     expect(trip.startDate).toBe("2099-01-01");
     expect(trip.endDate).toBe("2099-01-05");
     expect(trip.days).toBe(5);
@@ -422,42 +436,42 @@ describe("Mutation tools (live round-trip)", () => {
     expect(tripKey).toBeDefined();
     // Add a place to day 4 (a day we'd lose if we shorten to Jan 1-3)
     const addResult = await addPlace(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       place: "Torre de Belém",
       day: "day 4",
     });
     if (addResult.isError) {
-      throw new Error(`add_place(day 4) failed: ${addResult.content[0]!.text}`);
+      throw new Error(`add_place(day 4) failed: ${must(addResult.content[0]).text}`);
     }
 
     // Now try to shorten — should refuse
     const shortenResult = await updateTripDates(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       start_date: "2099-01-01",
       end_date: "2099-01-03",
     });
     expect(shortenResult.isError).toBe(true);
-    expect(shortenResult.content[0]!.text).toContain("2099-01-04");
-    expect(shortenResult.content[0]!.text.toLowerCase()).toContain("force");
+    expect(must(shortenResult.content[0]).text).toContain("2099-01-04");
+    expect(must(shortenResult.content[0]).text.toLowerCase()).toContain("force");
 
     // Confirm the trip is unchanged
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     expect(trip.endDate).toBe("2099-01-05");
   }, 45_000);
 
   it("update_trip_dates shortens with force:true when content would be dropped", async () => {
     expect(tripKey).toBeDefined();
     const result = await updateTripDates(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       start_date: "2099-01-01",
       end_date: "2099-01-03",
       force: true,
     });
     if (result.isError) {
-      throw new Error(`update_trip_dates(force) failed: ${result.content[0]!.text}`);
+      throw new Error(`update_trip_dates(force) failed: ${must(result.content[0]).text}`);
     }
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     expect(trip.startDate).toBe("2099-01-01");
     expect(trip.endDate).toBe("2099-01-03");
     expect(trip.days).toBe(3);

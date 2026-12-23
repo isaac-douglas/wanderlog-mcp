@@ -5,6 +5,7 @@ import type { TripPlan } from "../../src/types.ts";
 import { extractPlainText, findNoteMatches, removeNote } from "../../src/tools/remove-note.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
+import { must } from "../support/must.ts";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);
@@ -24,14 +25,15 @@ function makeFakeContext(trip: TripPlan): {
       get: () => ({
         isSubscribed: true,
         version: 1,
-        async submit(ops: Json0Op[]) {
+        submit(ops: Json0Op[]) {
           submittedOps.push(ops);
+          return Promise.resolve();
         },
       }),
     },
     tripCache: {
-      get: async () => entry.snapshot,
-      getEntry: async () => entry,
+      get: () => Promise.resolve(entry.snapshot),
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
@@ -125,23 +127,23 @@ describe("findNoteMatches", () => {
     const trip = fresh(checklistTrip);
     const result = findNoteMatches(trip, "SUNSCREEN");
     expect(result).toHaveLength(1);
-    expect(result[0]!.plainText).toContain("sunscreen");
+    expect(must(result[0]).plainText).toContain("sunscreen");
   });
 
   it("finds notes with multi-op rich-text deltas (mixed-blocks fixture)", () => {
     const trip = fresh(mixedBlocksTrip);
     const result = findNoteMatches(trip, "nakamise");
     expect(result).toHaveLength(1);
-    expect(result[0]!.plainText).toContain("Nakamise");
+    expect(must(result[0]).plainText).toContain("Nakamise");
   });
 
   it("returns correct sectionIndex and blockIndex", () => {
     const trip = fresh(checklistTrip);
     const result = findNoteMatches(trip, "sunscreen");
     expect(result).toHaveLength(1);
-    const { sectionIndex, blockIndex } = result[0]!;
-    const section = trip.itinerary.sections[sectionIndex]!;
-    const block = section.blocks[blockIndex]!;
+    const { sectionIndex, blockIndex } = must(result[0]);
+    const section = must(trip.itinerary.sections[sectionIndex]);
+    const block = must(section.blocks[blockIndex]);
     expect(block.type).toBe("note");
   });
 
@@ -231,7 +233,7 @@ describe("removeNote", () => {
       text: "xyz_no_match_at_all",
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("not found");
+    expect(must(result.content[0]).text).toContain("not found");
   });
 
   it("removes the matching note and returns confirmation", async () => {
@@ -241,11 +243,11 @@ describe("removeNote", () => {
       text: "sunscreen",
     });
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("Removed note");
-    expect(result.content[0]!.text).toContain("sunscreen");
+    expect(must(result.content[0]).text).toContain("Removed note");
+    expect(must(result.content[0]).text).toContain("sunscreen");
     expect(submittedOps).toHaveLength(1);
     // The op must be an ld (list delete) — never expose raw paths in the response
-    const op = submittedOps[0]![0] as { p: unknown[]; ld: unknown };
+    const op = must(submittedOps[0])[0] as { p: unknown[]; ld: unknown };
     expect(op.ld).toBeDefined();
     expect((op.ld as { type: string }).type).toBe("note");
   });
@@ -272,9 +274,9 @@ describe("removeNote", () => {
     const { ctx, submittedOps } = makeFakeContext(trip);
     const result = await removeNote(ctx, { trip_key: "checklisttripkey", text: "book" });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("matches 2 notes");
-    expect(result.content[0]!.text).toContain("Book the restaurant");
-    expect(result.content[0]!.text).toContain("Book tickets");
+    expect(must(result.content[0]).text).toContain("matches 2 notes");
+    expect(must(result.content[0]).text).toContain("Book the restaurant");
+    expect(must(result.content[0]).text).toContain("Book tickets");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -287,7 +289,7 @@ describe("removeNote", () => {
       day: "day 2",
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("not found");
+    expect(must(result.content[0]).text).toContain("not found");
     expect(submittedOps).toHaveLength(0);
   });
 });

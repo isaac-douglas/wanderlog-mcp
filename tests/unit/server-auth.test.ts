@@ -46,7 +46,7 @@ describe("requireAuth", () => {
 
     expect(response).toMatchObject({
       isError: true,
-      content: [{ text: expect.stringContaining("Authentication required") }],
+      content: [{ text: expect.stringContaining("Authentication required") as unknown }],
     });
     expect(response.content[0]?.text).not.toContain("secret transport detail");
     expect(handler).not.toHaveBeenCalled();

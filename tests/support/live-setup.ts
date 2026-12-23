@@ -25,12 +25,12 @@ export default async function setup(project: TestProject): Promise<() => Promise
   Object.assign(process.env, liveEnv);
   project.provide("liveEnv", liveEnv);
 
-  assertCookieShape(process.env.WANDERLOG_COOKIE);
+  assertCookieShape(process.env["WANDERLOG_COOKIE"]);
   const config = loadConfig();
   const rest = new RestClient(config);
-  const user = await assertTestAccount(rest, process.env.WANDERLOG_TEST_USERNAME);
+  const user = await assertTestAccount(rest, process.env["WANDERLOG_TEST_USERNAME"]);
   const removed = await removeStaleTrips(rest, user.id);
-  if (removed > 0) console.log(`Removed ${removed} leftover test trip(s)`);
+  if (removed > 0) console.log(`Removed ${String(removed)} leftover test trip(s)`);
 
   return async () => {
     try {

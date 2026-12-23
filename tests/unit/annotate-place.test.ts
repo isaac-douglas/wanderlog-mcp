@@ -5,6 +5,7 @@ import { annotatePlace } from "../../src/tools/annotate-place.ts";
 import { extractDeltaText } from "../../src/tools/remove-note.ts";
 import { buildNoteReplaceDelta, quillLength } from "../../src/tools/shared.ts";
 import type { QuillDelta, TripPlan } from "../../src/types.ts";
+import { must } from "../support/must.ts";
 
 /** A one-day trip holding a single place whose note starts as `note`. */
 function makeCtx(note: string) {
@@ -34,24 +35,25 @@ function makeCtx(note: string) {
   const client = {
     isSubscribed: true,
     version: 1,
-    async submit(_ops: Json0Op[]) {
+    submit() {
       this.version++;
+      return Promise.resolve();
     },
   };
   const ctx = {
     pool: { get: () => client },
     tripCache: {
-      getEntry: async () => entry,
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
       },
-      invalidate: () => {},
+      invalidate: () => undefined,
     },
   } as unknown as AppContext;
 
   const currentDelta = () =>
-    (entry.snapshot.itinerary.sections[0]!.blocks[0]! as { text?: QuillDelta }).text;
+    (must(entry.snapshot.itinerary.sections[0]?.blocks[0]) as { text?: QuillDelta }).text;
   const currentNote = () => extractDeltaText(currentDelta());
 
   return { ctx, currentNote, currentDelta };

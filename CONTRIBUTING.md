@@ -29,7 +29,7 @@ No Wanderlog account is needed for unit tests. For live tests and `npm run dev`,
 | `npm run test:integration`               | Live tests against wanderlog.com (uses `.env`)                                                       |
 | `npm run test:integration:offline`       | The same tests against the local fake server                                                         |
 
-CI and the weekly run split mutation testing into the jobs listed under `shard` in `ci.yml` and `mutation.yml`; keep the two lists the same. `scripts/mutation.mjs` shares out every file in `src`, so new files need no change. `npm run test:mutation -- --shard 1/8` repeats one job.
+CI and the weekly run split mutation testing into the jobs listed under `shard` in `ci.yml` and `mutation.yml`; keep the two lists the same. `scripts/mutation.mjs` shares out every file in `src`, so new files need no change. `npm run test:mutation -- --shard 1/10` repeats one job.
 
 Read the live-test rules in [AGENTS.md](AGENTS.md#testing) before running anything live.
 
@@ -49,7 +49,7 @@ GitHub disables scheduled workflows on forks, and on repositories with no activi
 1. Branch from `main`.
 2. Make the change with its tests. Run `npm run verify`, and `npm run test:mutation` on the files you changed.
 3. Get it reviewed, merge into `main` and push. A pull request is optional; if you open one, CI requires `## Summary` and `## Test plan` sections.
-4. Check that CI passes on `main`.
+4. Check that CI passes on `main`. If no run starts after a push, Actions may be switched off for the repository (starting a workflow by hand then fails with HTTP 422); the owner can turn it back on in the repository settings.
 
 ## Commit messages
 

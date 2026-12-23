@@ -8,5 +8,5 @@
  */
 
 export function tripForwardingEmail(tripId: number): string {
-  return `trip+${tripId}@wanderlog.com`;
+  return `trip+${String(tripId)}@wanderlog.com`;
 }

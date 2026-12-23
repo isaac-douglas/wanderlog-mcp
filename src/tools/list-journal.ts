@@ -27,11 +27,11 @@ wanderlog_edit_journal or wanderlog_remove_journal. Also reports the journal sum
 Returns a friendly message when the trip has no journal stops.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
-  title?: string;
-  date?: string;
-};
+  title?: string | undefined;
+  date?: string | undefined;
+}
 
 export async function listJournal(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -40,18 +40,18 @@ export async function listJournal(ctx: AppContext, args: Args): Promise<ToolResu
     const summary = trip.itinerary.journal?.summary?.trim();
 
     if (matches.length === 0) {
-      const filtered = args.title || args.date;
+      const filtered = [args.title, args.date].some(Boolean);
       const text = filtered
         ? `No journal stops match those filters in "${trip.title}".`
         : `"${trip.title}" has no journal stops yet. Add one with wanderlog_add_journal.`;
       return textResult(text);
     }
 
-    const lines = matches.map((m, i) => `  ${i + 1}. ${formatStop(m.stop)}`).join("\n");
+    const lines = matches.map((m, i) => `  ${String(i + 1)}. ${formatStop(m.stop)}`).join("\n");
     const noun = matches.length === 1 ? "stop" : "stops";
     const summaryLine = summary ? `\n\nJournal summary: "${summary}"` : "";
     return textResult(
-      `${matches.length} journal ${noun} in "${trip.title}":\n${lines}${summaryLine}`,
+      `${String(matches.length)} journal ${noun} in "${trip.title}":\n${lines}${summaryLine}`,
     );
   });
 }

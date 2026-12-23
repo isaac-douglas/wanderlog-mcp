@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import json0 from "ot-json0";
 import richText from "rich-text";
+import { must } from "./must.ts";
 
 /**
  * The fake's authoritative OT engine: the reference ot-json0 and rich-text types,
@@ -11,7 +12,10 @@ import richText from "rich-text";
 json0.type.registerSubtype(richText.type);
 
 export type Path = (string | number)[];
-export type Component = { p: Path; [field: string]: unknown };
+export interface Component {
+  p: Path;
+  [field: string]: unknown;
+}
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
@@ -35,10 +39,10 @@ function parentOf(doc: unknown, component: Component): unknown {
 }
 
 function checkRichText(component: Component, target: unknown): void {
-  if (component.t !== "rich-text") fail(component, `unknown subtype ${String(component.t)}`);
-  const delta = Array.isArray(component.o)
-    ? component.o
-    : (component.o as { ops?: unknown } | undefined)?.ops;
+  if (component["t"] !== "rich-text") fail(component, `unknown subtype ${String(component["t"])}`);
+  const delta = Array.isArray(component["o"])
+    ? component["o"]
+    : (component["o"] as { ops?: unknown } | undefined)?.ops;
   if (!Array.isArray(delta)) fail(component, "rich-text payload must be a delta");
   const existing = (target as { ops?: { insert?: unknown }[] } | undefined)?.ops ?? [];
   let available = existing.reduce(
@@ -48,7 +52,7 @@ function checkRichText(component: Component, target: unknown): void {
   for (const op of delta as Record<string, unknown>[]) {
     const kinds = ["insert", "retain", "delete"].filter((kind) => kind in op);
     if (kinds.length !== 1) fail(component, `bad delta op ${JSON.stringify(op)}`);
-    if (kinds[0] !== "insert") available -= op[kinds[0]!] as number;
+    if (kinds[0] !== "insert") available -= op[must(kinds[0])] as number;
   }
   if (available < 0) fail(component, "delta reaches past the end of the text");
 }
@@ -56,19 +60,20 @@ function checkRichText(component: Component, target: unknown): void {
 function check(doc: unknown, component: Component): void {
   if (!Array.isArray(component.p) || component.p.length === 0) fail(component, "empty path");
   const parent = parentOf(doc, component);
-  const key = component.p.at(-1)!;
+  const key = must(component.p.at(-1));
   const fields = Object.keys(component)
     .filter((field) => field !== "p")
     .sort()
     .join(",");
-  const current = (parent as Record<string | number, unknown>)?.[key];
+  const current = (parent as Record<string | number, unknown> | null | undefined)?.[key];
 
   if (["li", "ld", "ld,li", "lm"].includes(fields)) {
     if (!Array.isArray(parent)) fail(component, "list op on a non-array");
     const limit = fields === "li" ? parent.length + 1 : parent.length;
     if (!isIndex(key, limit)) fail(component, `index ${key} out of bounds`);
-    if (fields === "lm" && !isIndex(component.lm, parent.length)) fail(component, "bad lm target");
-    if ("ld" in component && !isDeepStrictEqual(current, component.ld))
+    if (fields === "lm" && !isIndex(component["lm"], parent.length))
+      fail(component, "bad lm target");
+    if ("ld" in component && !isDeepStrictEqual(current, component["ld"]))
       fail(component, "ld does not match the document");
   } else if (["oi", "od", "od,oi"].includes(fields)) {
     if (typeof parent !== "object" || parent === null || Array.isArray(parent))
@@ -76,7 +81,7 @@ function check(doc: unknown, component: Component): void {
     if (typeof key !== "string") fail(component, "object op needs a string key");
     if (!("od" in component)) {
       if (key in parent) fail(component, "oi over an existing key without od");
-    } else if (!(key in parent) || !isDeepStrictEqual(current, component.od)) {
+    } else if (!(key in parent) || !isDeepStrictEqual(current, component["od"])) {
       fail(component, "od does not match the document");
     }
   } else if (fields === "na") {

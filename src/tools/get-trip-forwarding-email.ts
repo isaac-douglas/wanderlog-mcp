@@ -21,7 +21,9 @@ example, configuring a mail filter, an integration or copy pasting
 the address into a booking confirmation forward.
 `.trim();
 
-type Args = { trip_key: string };
+interface Args {
+  trip_key: string;
+}
 
 export async function getTripForwardingEmail(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {

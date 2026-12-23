@@ -3,6 +3,7 @@ import { formatBlockLine, formatTrip, formatTripList } from "../../src/formatter
 import type { Block, Section, TripPlan, TripPlanSummary } from "../../src/types.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { resolveDay } from "../../src/resolvers/day.ts";
+import { must } from "../support/must.ts";
 
 describe("formatTripList", () => {
   const trips: TripPlanSummary[] = [
@@ -114,7 +115,7 @@ describe("transit block formatting", () => {
       ["bus", "🚌"],
       ["train", "🚆"],
     ] as const) {
-      const line = formatBlockLine(mkTransit(type), "concise")!;
+      const line = must(formatBlockLine(mkTransit(type), "concise"));
       expect(line).toContain(icon);
       expect(line).toContain("Acme Line");
       expect(line).toContain("Port A");
@@ -146,7 +147,7 @@ describe("transit block formatting", () => {
       },
       confirmationNumber: "R9",
     } as unknown as Block;
-    const line = formatBlockLine(rental, "detailed")!;
+    const line = must(formatBlockLine(rental, "detailed"));
     expect(line).toContain("🚗");
     expect(line).toContain("Europcar CUN");
     expect(line).toContain("Europcar PDC");
@@ -170,14 +171,14 @@ describe("note formatting", () => {
   } as unknown as Block;
 
   it("detailed format renders bold and links as Markdown and keeps line breaks", () => {
-    const line = formatBlockLine(place, "detailed")!;
+    const line = must(formatBlockLine(place, "detailed"));
     expect(line).toContain(
       "📝 **Option A**\n      GPX: [komoot.com](https://www.komoot.com/smarttour/1)",
     );
   });
 
   it("concise format keeps the Markdown on one line", () => {
-    const line = formatBlockLine(place, "concise")!;
+    const line = must(formatBlockLine(place, "concise"));
     expect(line).toContain("📝 **Option A** GPX: [komoot.com](https://www.komoot.com/smarttour/1)");
   });
 });

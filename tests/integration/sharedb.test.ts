@@ -2,9 +2,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.ts";
 import { ShareDBPool, type ShareDBClient } from "../../src/transport/sharedb.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
+import { must } from "../support/must.ts";
 
 describe("ShareDBClient (live)", () => {
-  let session: LiveSession;
+  let session: LiveSession | undefined;
   let tripKey: string;
   let client: ShareDBClient;
 
@@ -19,7 +20,7 @@ describe("ShareDBClient (live)", () => {
   });
 
   afterEach(() => {
-    session.ctx.pool.evict(tripKey);
+    must(session).ctx.pool.evict(tripKey);
   });
 
   afterAll(async () => {
@@ -27,7 +28,7 @@ describe("ShareDBClient (live)", () => {
   });
 
   it("subscribes and receives a valid snapshot of the trip", async () => {
-    client = session.ctx.pool.get(tripKey);
+    client = must(session).ctx.pool.get(tripKey);
     const snapshot = await client.subscribe();
 
     expect(snapshot.key).toBe(tripKey);
@@ -38,20 +39,20 @@ describe("ShareDBClient (live)", () => {
   });
 
   it("reuses the snapshot on repeat subscribe calls", async () => {
-    client = session.ctx.pool.get(tripKey);
+    client = must(session).ctx.pool.get(tripKey);
     const a = await client.subscribe();
     const b = await client.subscribe();
     expect(b).toBe(a);
   });
 
   it("submit throws cleanly when called before subscribe", async () => {
-    client = session.ctx.pool.get(tripKey);
+    client = must(session).ctx.pool.get(tripKey);
     await client.connect();
     await expect(client.submit([{ p: ["title"], r: "noop" }])).rejects.toThrow(/subscrib/i);
   });
 
   it("submit rejects an empty op array", async () => {
-    client = session.ctx.pool.get(tripKey);
+    client = must(session).ctx.pool.get(tripKey);
     await client.subscribe();
     await expect(client.submit([])).rejects.toThrow(/empty/i);
   });
