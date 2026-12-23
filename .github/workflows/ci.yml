@@ -50,7 +50,7 @@ jobs:
       fail-fast: false
       matrix:
         # Add or remove numbers to change the shard count; the script balances the files
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
         with:
