@@ -56,9 +56,13 @@ export async function deleteTrip(ctx: AppContext, args: Args): Promise<ToolResul
       });
     }
 
-    await ctx.rest.deleteTrip(args.trip_key);
-    ctx.tripCache.invalidate(args.trip_key);
-    ctx.pool.evict(args.trip_key);
+    try {
+      await ctx.rest.deleteTrip(args.trip_key);
+    } finally {
+      // Even a failed delete may have happened, so the cached copy must not answer for the trip
+      ctx.tripCache.invalidate(args.trip_key);
+      ctx.pool.evict(args.trip_key);
+    }
 
     return textResult(
       `Deleted trip "${trip.title}" (key ${args.trip_key}). This server cannot undo it; wanderlog.com may keep it recoverable for a limited time.`,

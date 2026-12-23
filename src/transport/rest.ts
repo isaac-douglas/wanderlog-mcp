@@ -40,10 +40,17 @@ const RETRY_DELAYS_MS = [1_000, 2_000];
 /** Asked to wait longer than this, the caller is told instead. */
 const MAX_RETRY_WAIT_MS = 10_000;
 
-const CHECK_BEFORE_REPEATING = {
-  hint: "The change may or may not have gone through.",
-  followUps: ["Read the trip or the trip list to see whether it did before repeating the call."],
-};
+/** What to say of a write whose outcome is unknown. Only the trip list shows a delete. */
+function checkBeforeRepeating(method: string) {
+  return {
+    hint: "The change may or may not have gone through.",
+    followUps: [
+      method === "DELETE"
+        ? "Call wanderlog_list_trips to see whether the trip is still there before repeating the call."
+        : "Read the trip or the trip list to see whether it did before repeating the call.",
+    ],
+  };
+}
 
 /** What Retry-After asks for, given as seconds or as a date. */
 function retryAfterMs(header: string | null): number | undefined {
@@ -66,13 +73,21 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
   });
 }
 
-function rateLimited(named: string, asked: number | undefined, write: boolean): WanderlogError {
+function rateLimited(
+  method: string,
+  named: string,
+  asked: number | undefined,
+  write: boolean,
+): WanderlogError {
   const wait = asked === undefined ? "a minute" : `${String(Math.ceil(asked / 1000))} s`;
   return new WanderlogError(
     `Wanderlog is rate limiting requests (429 on ${named})`,
     "rate_limited",
     write
-      ? `The change was turned away. Wait ${wait}, then check whether it is there before trying again.`
+      ? {
+          hint: `The change was turned away. Wait ${wait}, then check whether it is there before trying again.`,
+          followUps: checkBeforeRepeating(method).followUps,
+        }
       : `Wait ${wait}, then retry the same call.`,
   );
 }
@@ -205,13 +220,13 @@ export class RestClient {
       if (status === 404) {
         throw opts.missing?.() ?? new WanderlogNotFoundError("Resource", named);
       }
-      if (status === 429) throw rateLimited(named, asked, write);
+      if (status === 429) throw rateLimited(method, named, asked, write);
       if (status >= 500) {
         throw new WanderlogError(
           `Wanderlog server error ${String(status)} on ${named}`,
           "upstream_error",
           write
-            ? CHECK_BEFORE_REPEATING
+            ? checkBeforeRepeating(method)
             : "This is a Wanderlog server issue; try again in a moment.",
         );
       }
@@ -232,7 +247,7 @@ export class RestClient {
         throw new WanderlogError(
           `Failed to parse JSON from ${named}`,
           "parse_error",
-          write ? CHECK_BEFORE_REPEATING : undefined,
+          write ? checkBeforeRepeating(method) : undefined,
         );
       }
       return reply as Envelope<T>;
@@ -264,6 +279,8 @@ export class RestClient {
         body: JSON.stringify(opts.body),
         signal: stop ? AbortSignal.any([deadline.signal, stop]) : deadline.signal,
       });
+      // An unread body holds its connection. Not awaited: it must neither hang nor hide the status
+      if (!response.ok) response.body?.cancel().catch(() => undefined);
       return {
         status: response.status,
         retryAfter: response.headers.get("retry-after"),
@@ -279,7 +296,7 @@ export class RestClient {
         : `failed${codeSuffix(err)}`;
       throw new WanderlogNetworkError(
         `Request to ${named} ${problem}`,
-        write ? CHECK_BEFORE_REPEATING : undefined,
+        write ? checkBeforeRepeating(method) : undefined,
       );
     } finally {
       clearTimeout(timer);

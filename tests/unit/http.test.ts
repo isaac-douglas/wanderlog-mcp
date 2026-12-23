@@ -691,6 +691,35 @@ describe("HTTP hardening", () => {
     expect(logs.error).toEqual([]);
   });
 
+  it.each<[string, Record<string, string>]>([
+    ["encoding", { "Content-Encoding": "compress" }],
+    ["charset", { "Content-Type": "application/json; charset=latin9" }],
+  ])("answers 415 to an unsupported %s, logging nothing", async (_case, headers) => {
+    await start();
+
+    await expect(raw("/mcp", headers)).resolves.toEqual({
+      status: 415,
+      text: refusal("Request body encoding or charset is not supported"),
+    });
+    expect(logs.error).toEqual([]);
+  });
+
+  it("answers another unreadable request with its status alone", async () => {
+    await start();
+
+    await expect(raw("/mcp", { "Content-Encoding": "gzip" }, "not gzip")).resolves.toEqual({
+      status: 400,
+      text: refusal("Request body is not valid JSON"),
+    });
+    expect(logs.error).toEqual([]);
+  });
+
+  it("looks for overdue requests every second, so that the limit is the limit", async () => {
+    await start();
+
+    expect(must(server)).toMatchObject({ connectionsCheckingInterval: 1000 });
+  });
+
   it("shows no stack when a request fails before it is handled", async () => {
     await start();
     vi.spyOn(McpServer.prototype, "registerTool").mockImplementation(() => {
@@ -747,13 +776,43 @@ describe("HTTP hardening", () => {
     expect(getUser).toHaveBeenCalledOnce();
   }, 60_000);
 
-  it("keeps at most a hundred sessions, dropping the one unused longest", async () => {
+  /** Signs any cookie in, as the user its number names; "u" cookies are all one user. */
+  async function anyCookie() {
     const { RestClient } = await import("../../src/transport/rest.js");
+    return vi.spyOn(RestClient.prototype, "getUser").mockImplementation(function (this: object) {
+      const { cookieHeader } = (this as { config: { cookieHeader: string } }).config;
+      const own = /s%3A(\d+)$/.exec(cookieHeader)?.[1];
+      return Promise.resolve({ id: own === undefined ? 1 : 1000 + Number(own), username: "u" });
+    });
+  }
+  async function closures() {
     const { ShareDBPool } = await import("../../src/transport/sharedb.js");
-    const getUser = vi
-      .spyOn(RestClient.prototype, "getUser")
-      .mockResolvedValue({ id: 1, username: "u" });
-    const closeAll = vi.spyOn(ShareDBPool.prototype, "closeAll");
+    return vi.spyOn(ShareDBPool.prototype, "closeAll");
+  }
+  /** Leaves every request unanswered until the returned function is called. */
+  function holdRequests() {
+    const held: ServerResponse[] = [];
+    vi.spyOn(StreamableHTTPServerTransport.prototype, "handleRequest").mockImplementation(
+      (_req, res) => {
+        held.push(res);
+        return Promise.resolve();
+      },
+    );
+    const finish = () => {
+      for (const res of held.splice(0)) res.writeHead(200).end();
+    };
+    return { held, finish };
+  }
+  /** A tool call's kind of request: only a POST holds its session. */
+  const post = (cookie: string) => send("/mcp", { auth: `Bearer s%3A${cookie}` });
+  const busy = {
+    status: 503,
+    body: failure("The server is busy with other sessions. Retry in a moment."),
+  };
+
+  it("keeps at most a hundred sessions, dropping the one unused longest", async () => {
+    const getUser = await anyCookie();
+    const closeAll = await closures();
     await start();
 
     for (let i = 0; i < 100; i++) await remove(String(i));
@@ -761,6 +820,8 @@ describe("HTTP hardening", () => {
     expect(closeAll).not.toHaveBeenCalled();
     await remove("100");
     expect(closeAll).toHaveBeenCalledOnce();
+    const dropped = closeAll.mock.contexts[0] as { get: (key: string) => unknown };
+    expect(() => dropped.get("trip")).toThrow("This session was closed");
 
     getUser.mockClear();
     await remove("0");
@@ -768,4 +829,148 @@ describe("HTTP hardening", () => {
     await remove("1");
     expect(getUser).toHaveBeenCalledOnce();
   }, 60_000);
+
+  it("has one session for a login, whatever else its cookie header says", async () => {
+    const getUser = await anyCookie();
+    const closeAll = await closures();
+    await start();
+
+    for (let i = 0; i < 5; i++) {
+      await send("/mcp", { method: "DELETE", auth: `Bearer connect.sid=s%3A7; v=${String(i)}` });
+    }
+    await send("/mcp", { method: "DELETE", auth: "Bearer theme=dark; connect.sid=s%3A7" });
+
+    expect(getUser).toHaveBeenCalledOnce();
+    expect(getUser.mock.contexts[0]).toMatchObject({
+      config: { cookieHeader: "connect.sid=s%3A7" },
+    });
+    expect(closeAll).not.toHaveBeenCalled();
+  });
+
+  it("refuses a header that only seems to hold the session cookie", async () => {
+    await start();
+
+    await expect(
+      send("/mcp", { method: "DELETE", auth: "Bearer xconnect.sid=s%3A7" }),
+    ).resolves.toMatchObject({ status: 403 });
+    expect(fake.requests).toEqual([]);
+  });
+
+  it("gives one user three sessions, and no one else's room", async () => {
+    const getUser = await anyCookie();
+    const closeAll = await closures();
+    await start();
+    await remove("9");
+
+    for (const name of ["ua", "ub", "uc"]) await remove(name);
+    expect(closeAll).not.toHaveBeenCalled();
+    await remove("ud");
+    expect(closeAll).toHaveBeenCalledOnce();
+
+    getUser.mockClear();
+    for (const name of ["9", "ub", "uc", "ud"]) await remove(name);
+    expect(getUser).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["one user's three", (i: number) => `u${"abcdef"[i] ?? ""}`, 3],
+    ["all hundred", (i: number) => String(i), 100],
+  ])(
+    "answers 503 while %s sessions are busy, and serves again after",
+    async (_case, name, n) => {
+      await anyCookie();
+      const closeAll = await closures();
+      await start();
+      const { held, finish } = holdRequests();
+
+      const waiting = Array.from({ length: n }, (_, i) => post(name(i)));
+      // A hundred logins can take longer than waitFor allows by default
+      await vi.waitFor(
+        () => {
+          expect(held).toHaveLength(n);
+        },
+        { timeout: 30_000 },
+      );
+      const response = await fetch(`${base}/mcp`, {
+        method: "POST",
+        headers: { Authorization: `Bearer s%3A${name(n === 100 ? 100 : n)}` },
+      });
+      expect([response.status, response.headers.get("retry-after")]).toEqual([503, "5"]);
+      await expect(response.json()).resolves.toEqual(busy.body);
+      expect(closeAll).not.toHaveBeenCalled();
+
+      finish();
+      await Promise.all(waiting);
+      const after = post(name(n === 100 ? 100 : n));
+      await vi.waitFor(() => {
+        expect(held).toHaveLength(1);
+      });
+      finish();
+      await expect(after).resolves.toMatchObject({ status: 200 });
+    },
+    60_000,
+  );
+
+  it("keeps a session whose call outlives its client, idle or crowded", async () => {
+    const getUser = await anyCookie();
+    const closeAll = await closures();
+    await start();
+    let arrived!: () => void;
+    let release!: () => void;
+    const received = new Promise<void>((resolve) => (arrived = resolve));
+    fake.beforeNextOp(() => {
+      arrived();
+      return new Promise<void>((resolve) => (release = resolve));
+    });
+    const abort = new AbortController();
+    const call = fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${SESSION_SECRET}`,
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+      },
+      body: callTool("wanderlog_add_note", { trip_key: queenstownTrip.key, text: "Bring a coat" }),
+      signal: abort.signal,
+    })
+      .then((response) => response.text())
+      .catch(() => "gone");
+    await received;
+    abort.abort();
+    await call;
+
+    // The mocked sign-in gives this cookie user 1, as it does the "u" cookies
+    for (const name of ["ua", "ub", "uc", "ud"]) await remove(name);
+    await vi.advanceTimersByTimeAsync(TEN_MINUTES + 2 * 60 * 1000);
+    getUser.mockClear();
+    await send("/mcp", { method: "DELETE" });
+    expect(getUser).not.toHaveBeenCalled();
+
+    release();
+    await vi.waitFor(() => {
+      expect(JSON.stringify(fake.trip(queenstownTrip.key))).toContain("Bring a coat");
+    });
+    // Idle now, so the next sweep takes it
+    closeAll.mockClear();
+    await vi.advanceTimersByTimeAsync(TEN_MINUTES + 2 * 60 * 1000);
+    expect(closeAll).toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(fake.connectionCount).toBe(0);
+    });
+  });
+
+  it("lets a GET stream, which calls nothing, hold no session", async () => {
+    await anyCookie();
+    await start();
+    const abort = new AbortController();
+    for (const name of ["ua", "ub", "uc"]) {
+      await fetch(`${base}/mcp`, {
+        headers: { Authorization: `Bearer s%3A${name}`, Accept: "text/event-stream" },
+        signal: abort.signal,
+      });
+    }
+
+    await expect(remove("ud")).resolves.toMatchObject({ status: 200 });
+    abort.abort();
+  });
 });

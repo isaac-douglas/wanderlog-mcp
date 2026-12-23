@@ -106,7 +106,7 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 - It binds every interface unless `HOST` says otherwise, and takes any `Host` unless `WANDERLOG_ALLOWED_HOSTS` names them.
 - A cookie is accepted as `?token=`, which proxies and access logs record.
 - No limit on failed logins per client: each new cookie costs one request to Wanderlog. A limit needs to know which proxy header to trust.
-- No limit on requests or open GET streams per login. The server never writes to such a stream, so it could answer 405.
+- No limit on requests or open GET streams per session. The server never writes to such a stream, so it could answer 405.
 
 ## Refusals, 2026-12-23
 

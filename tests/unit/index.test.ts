@@ -128,7 +128,7 @@ describe("stdio entry point", () => {
     [
       "missing",
       undefined,
-      "WANDERLOG_COOKIE environment variable is not set\n\nSet WANDERLOG_COOKIE in your MCP config. See README for how to capture the cookie.",
+      "WANDERLOG_COOKIE environment variable is not set\n\nIn your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).",
     ],
     [
       "malformed",
@@ -157,9 +157,7 @@ describe("stdio entry point", () => {
       expect(result.isError).toBe(true);
       const text = must((result.content as { text: string }[])[0]).text;
       expect(text).toContain(`Wanderlog is not set up, so nothing was done. ${message}`);
-      expect(text).toMatch(
-        /\n\nFix WANDERLOG_COOKIE in the MCP config, then restart the server\.$/,
-      );
+      expect(text).toMatch(/\n\nThen restart Claude \(or your MCP app\)\.$/);
       expect(text).not.toContain("leaky");
     }
     expect(fake.requests).toEqual([]);

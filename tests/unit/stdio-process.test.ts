@@ -28,15 +28,15 @@ const reply = (id: number) =>
     { timeout: START_MS },
   );
 
-beforeEach(async () => {
-  fake = await FakeWanderlog.start();
-  fake.addTrip(queenstownTrip);
+/** Starts the server and waits until it has answered `initialize`. */
+async function launch(env: Record<string, string> = {}): Promise<void> {
   child = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
     env: {
       ...process.env,
       WANDERLOG_COOKIE: SESSION_SECRET,
       WANDERLOG_BASE_URL: fake.baseUrl,
       WANDERLOG_WS_BASE_URL: fake.wsBaseUrl,
+      ...env,
     },
   });
   exit = once(child, "exit");
@@ -58,10 +58,11 @@ beforeEach(async () => {
     },
   });
   await reply(1);
-  // Opens the trip's socket, which alone keeps the process alive
-  call(2, "wanderlog_get_trip", { trip_key: queenstownTrip.key });
-  await reply(2);
-  expect(fake.connectionCount).toBe(1);
+}
+
+beforeEach(async () => {
+  fake = await FakeWanderlog.start();
+  fake.addTrip(queenstownTrip);
 });
 
 afterEach(async () => {
@@ -94,6 +95,40 @@ function holdNextEdit(): { received: Promise<void>; release: () => void } {
 }
 
 describe("stdio server lifecycle", () => {
+  beforeEach(async () => {
+    await launch();
+    // Opens the trip's socket, which alone keeps the process alive
+    call(2, "wanderlog_get_trip", { trip_key: queenstownTrip.key });
+    await reply(2);
+    expect(fake.connectionCount).toBe(1);
+  });
+
+  it("answers a read still pending when stdin closes", async () => {
+    const hold = fake.holdNextRequest("/api/tripPlans/home");
+    call(3, "wanderlog_list_trips", {});
+    await hold.received;
+
+    child.stdin.end();
+    await vi.waitFor(() => {
+      expect(stderr).toContain("shutting down");
+    });
+    hold.release();
+
+    expect(await exit).toEqual([0, null]);
+    expect(replies.map((message) => message.id)).toContain(3);
+  });
+
+  it("does not wait long for a read that stays unanswered", async () => {
+    const hold = fake.holdNextRequest("/api/tripPlans/home");
+    call(3, "wanderlog_list_trips", {});
+    await hold.received;
+    const asked = Date.now();
+
+    child.stdin.end();
+
+    expect(await exit).toEqual([0, null]);
+    expect(Date.now() - asked).toBeLessThan(8_000);
+  });
   it("ends when the client closes stdin", async () => {
     child.stdin.end();
 
@@ -131,5 +166,26 @@ describe("stdio server lifecycle", () => {
     expect(await exit).toEqual([0, null]);
     expect(JSON.stringify(fake.trip(queenstownTrip.key))).toContain("Bring a coat");
     expect(replies.map((message) => message.id)).toContain(3);
+  });
+});
+
+describe("stdio server whose sign-in check gets no answer", () => {
+  beforeEach(async () => {
+    fake.holdNextRequest("/api/user");
+    await launch();
+  });
+
+  it.each([
+    ["stdin closes", () => child.stdin.end(), "stdin closed"],
+    ["told to terminate", () => child.kill("SIGTERM"), "SIGTERM received"],
+  ])("still ends at once when %s", async (_case, leave, reason) => {
+    const left = Date.now();
+    leave();
+
+    expect(await exit).toEqual([0, null]);
+    expect(Date.now() - left).toBeLessThan(8_000);
+    expect(stderr).toContain(`[wanderdog] ${reason}, shutting down\n`);
+    // Not by waiting the sign-in check out
+    expect(stderr).not.toContain("auth probe failed");
   });
 });

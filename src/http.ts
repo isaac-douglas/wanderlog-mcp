@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
+import { finished } from "node:stream";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { hostHeaderValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
@@ -9,110 +10,181 @@ import { RestClient } from "./transport/rest.js";
 import { ShareDBPool } from "./transport/sharedb.js";
 import { TripCache } from "./cache/trip-cache.js";
 import type { AppContext } from "./context.js";
-import { WanderlogAuthError, WanderlogError, loginFailureStatus } from "./errors.js";
+import {
+  WanderlogAuthError,
+  WanderlogError,
+  WanderlogValidationError,
+  loginFailureStatus,
+} from "./errors.js";
 import { buildServer } from "./server.js";
 import { nonEmpty } from "./guards.js";
-import { writesSettled } from "./lifecycle.js";
+import { isBusy, writesSettled } from "./lifecycle.js";
 
-// --- per-user context cache keyed by cookie hash ---
+// --- sessions, one per login ---
 
-interface CachedContext {
+interface Session {
   ctx: AppContext;
   lastUsed: number;
+  /** Requests being served from it. */
+  holds: number;
 }
 
-const CTX_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const ctxCache = new Map<string, CachedContext>();
-const ctxPending = new Map<string, Promise<AppContext>>();
-const MAX_CONTEXTS = 100;
+const SESSION_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const MAX_SESSIONS = 100;
+const MAX_PER_USER = 3;
+/** By a hash of the connect.sid value, in the order of last use. */
+const sessions = new Map<string, Session>();
+const pendingLogins = new Map<string, { promise: Promise<Session>; waiting: { count: number } }>();
 
 /** Cookies Wanderlog lately refused, so that repeating one does not ask it again. */
 const refusedLogins = new Map<string, { until: number; error: WanderlogAuthError }>();
 const REFUSED_TTL_MS = 60_000;
 const MAX_REFUSED = 1000;
 
-/** Forgets the oldest entries until no more than `max` are left. */
-function trim<Value>(map: Map<string, Value>, max: number, dropped?: (value: Value) => void) {
-  for (const [key, value] of map) {
-    if (map.size <= max) return;
-    map.delete(key);
-    dropped?.(value);
+class BusyError extends Error {}
+
+/** Its pool opens nothing once closed, so work that outlives the session cannot leak a socket. */
+class SessionPool extends ShareDBPool {
+  private closed = false;
+
+  override get(tripKey: string) {
+    if (this.closed) throw new WanderlogError("This session was closed", "ws_closed");
+    return super.get(tripKey);
+  }
+
+  override closeAll(): void {
+    this.closed = true;
+    super.closeAll();
   }
 }
 
-function hashCookie(cookie: string): string {
-  return createHash("sha256").update(cookie).digest("hex").slice(0, 16);
+/** Forgets the oldest entries until no more than `max` are left. */
+function trim<Value>(map: Map<string, Value>, max: number) {
+  for (const key of map.keys()) {
+    if (map.size <= max) return;
+    map.delete(key);
+  }
 }
 
-function evictStaleContexts() {
+const inUse = (session: Session): boolean => session.holds > 0 || isBusy(session.ctx);
+
+function retire(key: string, session: Session): void {
+  session.ctx.pool.closeAll();
+  sessions.delete(key);
+}
+
+/** Puts a session at the back of the queue for retiring. */
+function touch(key: string, session: Session): void {
+  session.lastUsed = Date.now();
+  sessions.delete(key);
+  sessions.set(key, session);
+}
+
+/** Retires the longest unused idle session while its user, or the server, has no room. */
+function makeRoom(userId: number): void {
+  const limits: [number, (session: Session) => boolean][] = [
+    [MAX_PER_USER, (session) => session.ctx.userId === userId],
+    [MAX_SESSIONS, () => true],
+  ];
+  for (const [max, counted] of limits) {
+    const matching = [...sessions].filter(([, session]) => counted(session));
+    if (matching.length < max) continue;
+    const idle = matching.find(([, session]) => !inUse(session));
+    if (!idle) throw new BusyError("The server is busy with other sessions. Retry in a moment.");
+    retire(...idle);
+  }
+}
+
+function evictStaleSessions() {
   const now = Date.now();
-  for (const [key, entry] of ctxCache) {
-    if (now - entry.lastUsed > CTX_TTL_MS) {
-      entry.ctx.pool.closeAll();
-      ctxCache.delete(key);
-    }
+  for (const [key, session] of sessions) {
+    if (now - session.lastUsed > SESSION_TTL_MS && !inUse(session)) retire(key, session);
   }
 }
 
 // Run eviction every 2 minutes
-setInterval(evictStaleContexts, 2 * 60 * 1000).unref();
+setInterval(evictStaleSessions, 2 * 60 * 1000).unref();
 
-async function getOrCreateContext(cookieRaw: string): Promise<AppContext> {
-  const cookie = normalizeCookie(cookieRaw);
-  const key = hashCookie(cookie);
+/**
+ * The connect.sid value of a Cookie header. It alone is the login: keyed or sent with whatever
+ * else the header holds, one login could be any number of sessions.
+ */
+function sessionId(cookieHeader: string): string {
+  const value = /(?:^|;)\s*connect\.sid=([^;]*)/.exec(cookieHeader)?.[1];
+  if (!value) {
+    throw new WanderlogValidationError("WANDERLOG_COOKIE does not look like a connect.sid cookie");
+  }
+  return value;
+}
 
-  const cached = ctxCache.get(key);
+async function logIn(
+  key: string,
+  cookieHeader: string,
+  waiting: { count: number },
+): Promise<Session> {
+  const config: Config = {
+    cookieHeader,
+    baseUrl: process.env["WANDERLOG_BASE_URL"] ?? "https://wanderlog.com",
+    wsBaseUrl: process.env["WANDERLOG_WS_BASE_URL"] ?? "wss://wanderlog.com",
+    userAgent:
+      process.env["WANDERLOG_USER_AGENT"] ??
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
+  };
+  const rest = new RestClient(config);
+  const pool = new SessionPool(config);
+  const tripCache = new TripCache(rest, pool);
+
+  const user = await rest.getUser().catch((err: unknown) => {
+    // Only a refusal: an outage says nothing about the cookie
+    if (err instanceof WanderlogAuthError) {
+      refusedLogins.set(key, { until: Date.now() + REFUSED_TTL_MS, error: err });
+      trim(refusedLogins, MAX_REFUSED);
+    }
+    throw err;
+  });
+  const ctx: AppContext = { config, rest, pool, tripCache, userId: user.id, authenticated: true };
+
+  makeRoom(user.id);
+  // Held at once for every request waiting, so that the next login cannot retire it
+  const session = { ctx, lastUsed: Date.now(), holds: waiting.count };
+  sessions.set(key, session);
+  return session;
+}
+
+/** A session held for one request, which must `release` it. */
+async function acquire(cookieRaw: string): Promise<{ key: string; session: Session }> {
+  const sid = sessionId(normalizeCookie(cookieRaw));
+  const key = createHash("sha256").update(sid).digest("hex").slice(0, 16);
+
+  const cached = sessions.get(key);
   if (cached) {
-    cached.lastUsed = Date.now();
-    // Keeps the map in the order of last use
-    ctxCache.delete(key);
-    ctxCache.set(key, cached);
-    return cached.ctx;
+    cached.holds++;
+    touch(key, cached);
+    return { key, session: cached };
   }
 
   const refused = refusedLogins.get(key);
   if (refused && Date.now() < refused.until) throw refused.error;
 
-  // Deduplicate concurrent requests for the same cookie
-  const pending = ctxPending.get(key);
-  if (pending) return pending;
-
-  const promise = (async () => {
-    const config: Config = {
-      cookieHeader: cookie,
-      baseUrl: process.env["WANDERLOG_BASE_URL"] ?? "https://wanderlog.com",
-      wsBaseUrl: process.env["WANDERLOG_WS_BASE_URL"] ?? "wss://wanderlog.com",
-      userAgent:
-        process.env["WANDERLOG_USER_AGENT"] ??
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
-    };
-    const rest = new RestClient(config);
-    const pool = new ShareDBPool(config);
-    const tripCache = new TripCache(rest, pool);
-
-    const user = await rest.getUser().catch((err: unknown) => {
-      // Only a refusal: an outage says nothing about the cookie
-      if (err instanceof WanderlogAuthError) {
-        refusedLogins.set(key, { until: Date.now() + REFUSED_TTL_MS, error: err });
-        trim(refusedLogins, MAX_REFUSED);
-      }
-      throw err;
-    });
-    const ctx: AppContext = { config, rest, pool, tripCache, userId: user.id, authenticated: true };
-
-    ctxCache.set(key, { ctx, lastUsed: Date.now() });
-    trim(ctxCache, MAX_CONTEXTS, (entry) => {
-      entry.ctx.pool.closeAll();
-    });
-    return ctx;
-  })();
-
-  ctxPending.set(key, promise);
-  try {
-    return await promise;
-  } finally {
-    ctxPending.delete(key);
+  // Deduplicate concurrent requests for the same login
+  let pending = pendingLogins.get(key);
+  if (pending) {
+    pending.waiting.count++;
+  } else {
+    // Counted up until the login ends, which is after Wanderlog has answered
+    const waiting = { count: 1 };
+    pending = { promise: logIn(key, `connect.sid=${sid}`, waiting), waiting };
+    pendingLogins.set(key, pending);
+    const done = () => pendingLogins.delete(key);
+    pending.promise.then(done, done);
   }
+  return { key, session: await pending.promise };
+}
+
+function release(key: string, session: Session): void {
+  session.holds--;
+  // Still listed: a held session is never retired
+  touch(key, session);
 }
 
 // --- extract cookie from Authorization header or query param ---
@@ -133,6 +205,8 @@ function extractCookie(req: Pick<Request, "headers" | "url">): string | null {
 // Time to receive a request, not to answer it
 const HEADERS_TIMEOUT_MS = 15_000;
 const REQUEST_TIMEOUT_MS = 30_000;
+/** How often Node looks for requests over those limits; by default only every 30 s. */
+const TIMEOUT_CHECK_MS = 1_000;
 const LOCAL_HOSTNAMES = ["localhost", "127.0.0.1", "[::1]"];
 
 /** A comma-separated environment variable. */
@@ -169,6 +243,7 @@ function sendError(res: Response, status: number, message: string, code = -32000
 const BODY_ERRORS = new Map([
   [400, "Request body is not valid JSON"],
   [413, "Request body is too large"],
+  [415, "Request body encoding or charset is not supported"],
 ]);
 
 /** In place of Express's own error page, which carries the stack trace. */
@@ -211,10 +286,15 @@ function main() {
       return;
     }
 
-    let ctx: AppContext;
+    let held: { key: string; session: Session };
     try {
-      ctx = await getOrCreateContext(cookie);
+      held = await acquire(cookie);
     } catch (err) {
+      if (err instanceof BusyError) {
+        res.setHeader("Retry-After", "5");
+        sendError(res, 503, err.message);
+        return;
+      }
       const msg = err instanceof WanderlogError ? err.toUserMessage() : (err as Error).message;
       const status = loginFailureStatus(err);
       const label = status === 403 ? "Authentication failed" : "Wanderlog unavailable";
@@ -227,12 +307,17 @@ function main() {
       return;
     }
 
-    const server = buildServer(ctx);
+    const { key, session } = held;
+    // A request other than a POST calls no tool, and a GET stream may stay open for ever
+    if (req.method !== "POST") release(key, session);
+    const server = buildServer(session.ctx);
     // No sessionIdGenerator: stateless, one transport per request
     const transport = new StreamableHTTPServerTransport({});
 
     // Before handling: a GET stream is only handled once it has closed
-    res.on("close", () => {
+    // `finished` also fires for a client that had gone before this was reached
+    finished(res, () => {
+      if (req.method === "POST") release(key, session);
       // An unhandled rejection here would take down every user's session
       Promise.all([transport.close(), server.close()]).catch((error: unknown) => {
         console.error("[wanderdog] error closing request:", error);
@@ -278,12 +363,14 @@ function main() {
   });
   server.headersTimeout = HEADERS_TIMEOUT_MS;
   server.requestTimeout = REQUEST_TIMEOUT_MS;
+  // Read when the server starts listening, which is after this
+  Object.assign(server, { connectionsCheckingInterval: TIMEOUT_CHECK_MS });
 
   const shutdown = async (signal: string) => {
     console.log(`[wanderdog] ${signal} received, shutting down`);
     await writesSettled();
-    for (const [, entry] of ctxCache) {
-      entry.ctx.pool.closeAll();
+    for (const session of sessions.values()) {
+      session.ctx.pool.closeAll();
     }
     process.exit(0);
   };

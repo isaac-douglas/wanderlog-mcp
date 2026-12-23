@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { AppContext } from "../../src/context.ts";
-import { writesSettled } from "../../src/lifecycle.ts";
+import { isBusy, writesSettled } from "../../src/lifecycle.ts";
 import { toolRegistrar } from "../../src/server.ts";
 import { textResult } from "../../src/tools/tool-result.ts";
 
@@ -54,11 +54,16 @@ describe("toolRegistrar", () => {
     const call = client.callTool({ name: "probe", arguments: {} });
     await running;
 
-    await expect(writesSettled(10)).resolves.toBe(done);
+    let settled = false;
+    void writesSettled().then(() => (settled = true));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(done);
+    expect(isBusy(ctx)).toBe(true);
 
     finish();
     await call;
     await expect(writesSettled()).resolves.toBe(true);
+    expect(isBusy(ctx)).toBe(false);
     await client.close();
   });
 });

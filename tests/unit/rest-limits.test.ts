@@ -295,6 +295,42 @@ describe("what a failed read says", () => {
   });
 });
 
+describe("a delete whose outcome is unknown", () => {
+  const followUps = [
+    "Call wanderlog_list_trips to see whether the trip is still there before repeating the call.",
+  ];
+
+  it.each<[string, typeof fetch]>([
+    ["a lost reply", () => Promise.reject(new TypeError("fetch failed"))],
+    ["a server error", answers(500)],
+    ["a rate limit", answers(429, { "Retry-After": "60" })],
+    ["an unreadable reply", () => Promise.resolve(new Response("<html>"))],
+  ])("points to the trip list after %s", async (_what, answer) => {
+    fetchSpy.mockImplementation(answer);
+
+    await expect(client.deleteTrip("k")).rejects.toMatchObject({ followUps });
+  });
+});
+
+describe("a reply that is not read", () => {
+  it.each<[string, () => Promise<void>]>([
+    ["is let go", () => Promise.resolve()],
+    ["cannot be let go", () => Promise.reject(new Error("locked"))],
+    ["never finishes being let go", () => new Promise<void>(() => undefined)],
+  ])("has a body that %s", async (_what, cancel) => {
+    const released = vi.fn(cancel);
+    fetchSpy.mockImplementation(() =>
+      Promise.resolve(new Response(new ReadableStream({ cancel: released }), { status: 500 })),
+    );
+    const seen = watch(client.listTrips());
+    await pass(0);
+
+    expect(released).toHaveBeenCalledOnce();
+    expect(seen.error).toMatchObject({ code: "upstream_error" });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe("cancellation", () => {
   const under = <T>(signal: AbortSignal, run: () => T) => requestSignal.run(signal, run);
 
