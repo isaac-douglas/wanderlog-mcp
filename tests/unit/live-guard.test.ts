@@ -2,7 +2,12 @@
 // cookie or a stray key and someone's real trips.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createContext } from "../../src/context.ts";
-import { WanderlogAuthError, WanderlogError, WanderlogNetworkError } from "../../src/errors.ts";
+import {
+  WanderlogAuthError,
+  WanderlogError,
+  WanderlogNetworkError,
+  WanderlogNotFoundError,
+} from "../../src/errors.ts";
 import { addNote } from "../../src/tools/add-note.ts";
 import type { TripPlan } from "../../src/types.ts";
 import type { FakeWanderlog } from "../support/fake-wanderlog.ts";
@@ -138,6 +143,51 @@ describe("leftover cleanup", () => {
     fake.addTrip(trip("ours", `${TITLE_PREFIX}100.1 rest`));
     const ctx = createContext();
     ctx.rest.deleteTrip = () => Promise.resolve();
+
+    await expect(removeRunTrips(ctx, USER, "100.1")).rejects.toThrow("still listed");
+  });
+
+  /** Makes Wanderlog refuse the delete of `stuck`, as live does: 200 {success: false}. */
+  function refuseDelete(rest: ReturnType<typeof createContext>["rest"], stuck: string): void {
+    const remove = rest.deleteTrip.bind(rest);
+    rest.deleteTrip = (key) => {
+      if (key === stuck) fake.failNextRequest(`/api/tripPlans/${key}`, 200);
+      return remove(key);
+    };
+  }
+
+  it("reports a refused delete, after removing the other leftovers", async () => {
+    fake.addTrip(trip("stuck", mine));
+    fake.addTrip(trip("stale", mine));
+    const { rest } = createContext();
+    refuseDelete(rest, "stuck");
+
+    await expect(removeStaleTrips(rest, ME, NOW)).rejects.toThrow(
+      "Could not delete 1 stale test trip(s), after removing 1: Wanderlog refused to delete trip 'stuck'",
+    );
+    expect(fake.deletedTrips).toEqual(["stale"]);
+  });
+
+  it("does not count a trip that was already gone as removed", async () => {
+    fake.addTrip(trip("stale", mine));
+    const { rest } = createContext();
+    rest.deleteTrip = () => Promise.reject(new WanderlogNotFoundError("Trip", "stale"));
+
+    await expect(removeStaleTrips(rest, ME, NOW)).resolves.toBe(0);
+  });
+
+  it("stops at a delete that fails for another reason", async () => {
+    fake.addTrip(trip("stale", mine));
+    const { rest } = createContext();
+    rest.deleteTrip = () => Promise.reject(new WanderlogAuthError());
+
+    await expect(removeStaleTrips(rest, ME, NOW)).rejects.toThrow("session invalid");
+  });
+
+  it("leaves it to the trip list to judge a refusal in this run's sweep", async () => {
+    fake.addTrip(trip("stuck", `${TITLE_PREFIX}100.1 rest`));
+    const ctx = createContext();
+    refuseDelete(ctx.rest, "stuck");
 
     await expect(removeRunTrips(ctx, USER, "100.1")).rejects.toThrow("still listed");
   });

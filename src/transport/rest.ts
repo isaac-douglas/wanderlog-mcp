@@ -26,12 +26,11 @@ interface RequestOptions {
   missing?: () => WanderlogError;
 }
 
-type Session = "valid" | "expired" | "unknown";
-
 export class RestClient {
   /** True from a sign-in check that found no session until one that finds it. */
   sessionExpired = false;
-  private sessionCheck: Promise<Session> | undefined;
+  /** Resolves to why the sign-in check failed, or undefined when it passed. */
+  private sessionCheck: Promise<unknown> | undefined;
 
   constructor(private readonly config: Config) {}
 
@@ -72,14 +71,19 @@ export class RestClient {
     missing: RequestOptions["missing"],
   ): Promise<WanderlogError> {
     // Shared, so that calls refused together check the sign-in once
-    this.sessionCheck ??= this.checkSession().finally(() => {
-      this.sessionCheck = undefined;
-    });
-    const session = await this.sessionCheck;
-    if (session === "expired") return new WanderlogAuthError();
+    this.sessionCheck ??= this.getUser()
+      .then(
+        () => undefined,
+        (err: unknown) => err,
+      )
+      .finally(() => {
+        this.sessionCheck = undefined;
+      });
+    const failure = await this.sessionCheck;
+    if (failure instanceof WanderlogAuthError) return new WanderlogAuthError();
 
     const refused = `Wanderlog refused ${method} ${path.replace(/\?.*/, "")}`;
-    if (session === "unknown") {
+    if (failure !== undefined) {
       return new WanderlogError(
         `${refused}, and whether the login is still valid could not be checked`,
         "refused",
@@ -94,15 +98,6 @@ export class RestClient {
     );
   }
 
-  private async checkSession(): Promise<Session> {
-    try {
-      await this.getUser();
-      return "valid";
-    } catch (err) {
-      return err instanceof WanderlogAuthError ? "expired" : "unknown";
-    }
-  }
-
   private async send<T>(
     method: string,
     path: string,
@@ -112,8 +107,9 @@ export class RestClient {
     const init: Parameters<typeof fetch>[1] = {
       method,
       headers: this.headers(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      // Undefined, so no body, when there is none to send
+      body: JSON.stringify(opts.body),
     };
-    if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
 
     let response: Response;
     try {
@@ -122,10 +118,11 @@ export class RestClient {
       throw new WanderlogNetworkError(`Request to ${method} ${path} failed${codeSuffix(err)}`);
     }
 
-    if (response.status === 401 || (response.status === 403 && path === "/api/user")) {
+    if (response.status === 401) {
       throw new WanderlogAuthError();
     }
-    // One thing may be forbidden to a valid login, so check it before blaming the cookie
+    // One thing may be forbidden to a valid login, so a 403 is read like any refusal: the sign-in
+    // is checked before the cookie is blamed. On that check itself it means signed out
     if (response.status === 403) return { success: false } as Envelope<T>;
     if (response.status === 404) {
       throw opts.missing?.() ?? new WanderlogNotFoundError("Resource", path);

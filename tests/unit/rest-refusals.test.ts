@@ -223,6 +223,13 @@ describe("a DELETE answered with an error and no success field", () => {
 });
 
 describe("an accepted call", () => {
+  it("includes a read carrying an error without a success field", async () => {
+    refuses = () => ({ error: "made-up wording" });
+
+    await expect(client.listTrips()).resolves.toEqual([]);
+    expect(checks()).toBe(0);
+  });
+
   it.each([
     ["says so", { success: true }],
     // Which endpoints send `success` is not all known: only `false` is a refusal

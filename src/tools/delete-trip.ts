@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { WanderlogValidationError } from "../errors.js";
 import { requireUserId } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
@@ -39,16 +39,14 @@ export async function deleteTrip(ctx: AppContext, args: Args): Promise<ToolResul
     // Unchecked data from Wanderlog, so it may be missing whatever the type says
     const ownerId: unknown = trip.userId;
     if (typeof ownerId !== "number") {
-      throw new WanderlogError(
+      throw new WanderlogValidationError(
         `Nothing was deleted: could not confirm that you own "${trip.title}".`,
-        "not_owner",
         "If it is yours, delete it on wanderlog.com.",
       );
     }
     if (ownerId !== requireUserId(ctx)) {
-      throw new WanderlogError(
+      throw new WanderlogValidationError(
         `Nothing was deleted: you do not own "${trip.title}". For anyone but the owner, Wanderlog's delete request removes them from the trip instead of deleting it, so it was not sent.`,
-        "not_owner",
         'Only the owner can delete this trip. To leave it, use "Leave trip" on wanderlog.com.',
       );
     }

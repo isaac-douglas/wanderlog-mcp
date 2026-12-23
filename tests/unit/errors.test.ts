@@ -212,6 +212,17 @@ describe("error types", () => {
       },
     ],
     [
+      "a missing geo",
+      new WanderlogNotFoundError("Geo", "9"),
+      {
+        name: "WanderlogNotFoundError",
+        code: "not_found",
+        toUserMessage:
+          "Geo '9' not found\n\nName the destination instead of passing its geo id.\n\n" +
+          "Next steps:\n• Retry this tool with a destination name.",
+      },
+    ],
+    [
       "another missing resource without an identifier",
       new WanderlogNotFoundError("Block"),
       { name: "WanderlogNotFoundError", code: "not_found", toUserMessage: "Block not found" },
@@ -254,6 +265,7 @@ describe("codeSuffix", () => {
     ["a null cause", { cause: null }, ""],
     ["a numeric ShareDB code", { code: 4001 }, " (4001)"],
     ["a number that is no code", { code: 1.5 }, ""],
+    ["a list that only reads as a code", { code: ["ERR_X"] }, ""],
     // Anything but a constant's name could be data, a cookie included
     ["a code that only starts like one", { code: "ERR s%3Asecret" }, ""],
     ["a code that only ends like one", { code: "s%3AERR" }, ""],

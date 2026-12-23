@@ -170,6 +170,10 @@ describe("secret-leak canary — WebSocket errors", () => {
       "trip",
     );
     await assertNoLeakFromThrowable(() => client.connect());
+    await expect(client.connect()).rejects.toMatchObject({
+      code: "ws_error",
+      message: "WebSocket connection failed (ERR_INVALID_CHAR)",
+    });
     client.close();
   });
 
@@ -277,6 +281,9 @@ describe("secret-leak canary — config errors", () => {
     const load = () => Promise.resolve().then(() => loadConfig({ WANDERLOG_COOKIE: raw }));
     await assertNoLeakFromThrowable(load);
     await expect(load()).rejects.toThrow("cannot be sent in an HTTP header");
+    await expect(load()).rejects.toMatchObject({
+      hint: expect.stringContaining("as a single line") as unknown,
+    });
   });
 
   it("normalizeCookie validation error for malformed value does not echo the input", () => {
