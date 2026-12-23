@@ -21,7 +21,7 @@ export const editNoteInputSchema = {
   new_text: z
     .string()
     .describe(
-      "Replacement text. Supports inline Markdown: **bold**, _italic_, ~~strike~~, <u>underline</u> and [label](https://…) links. New text takes the formatting where the change starts, so plain text never removes formatting: to do that, or to change list formatting, rewrite the note (wanderlog_remove_note then wanderlog_add_note; wanderlog_annotate_place for a place). To change a link's target, pass [text](url). Added text continues bold or italic just before it, and joins a link only if old_text starts in that link: quote the plain text before it to stay out.",
+      "Replacement text. Supports inline Markdown: **bold**, _italic_, ~~strike~~, <u>underline</u> and [label](https://…) links. New text takes the formatting where the change starts, so plain text never removes formatting: to do that, or to change list formatting, rewrite the note (wanderlog_remove_note then wanderlog_add_note; wanderlog_annotate_place for a place). To change a link's target, pass [text](url). Text added after bold or italic words quoted in old_text continues their formatting. Added text joins a link only if old_text starts in that link: quote the plain text before it to stay out.",
     ),
   day: z
     .string()

@@ -301,7 +301,7 @@ describe("replaceInDelta – punctuation and partial edits around a bare URL", (
     ],
     ["words replacing its start", [url(a), t("\n")], "https:", "see", [t("see//a.example/tram\n")]],
     ["words before it", [url(a), t("\n")], a, `see ${a}`, [t("see "), url(a), t("\n")]],
-    ["text glued on after it", [url(a), t(" x\n")], " x", "/x", [url(`${a}/x`), t("\n")]],
+    ["text glued on after it", [url(a), t(" x\n")], " x", "/x", [url(a), t("/x\n")]],
     [
       "a second URL",
       [url(a), t("\n")],
@@ -463,6 +463,68 @@ describe("replaceInDelta – the ops for a URL that changes", () => {
       { delete: 5 },
       { insert: "see " },
       { retain: 14, attributes: { link: null } },
+    ]);
+  });
+});
+
+describe("replaceInDelta – a URL the edit does not change", () => {
+  const map = "https://maps.x/y";
+  const dc = "https://en.wikipedia.org/wiki/Washington,_D.C.";
+
+  it.each<[string, DeltaOp[], string, string, DeltaOp[]]>([
+    [
+      "text glued on after it",
+      [url(map), t(" (closed)\n")],
+      " (closed)",
+      "—closed",
+      [url(map), t("—closed\n")],
+    ],
+    [
+      "a change after its final full stop",
+      [t("See "), url(dc), t(" is\n")],
+      " is",
+      ", is",
+      [t("See "), url(dc), t(", is\n")],
+    ],
+    [
+      "words replaced before an emoji against it",
+      [t("Go 📍"), url(map), t(" now\n")],
+      `Go 📍${map}`,
+      `Visit 📍${map}`,
+      [t("Visit 📍"), url(map), t(" now\n")],
+    ],
+    [
+      "a label replaced against it",
+      [t("Map:"), url(map), t("\n")],
+      `Map:${map}`,
+      `Karte:${map}`,
+      [t("Karte:"), url(map), t("\n")],
+    ],
+    [
+      "a change before it, keeping its final full stop",
+      [t("See "), url(dc), t("\n")],
+      `See ${dc}`,
+      `Read ${dc}`,
+      [t("Read "), url(dc), t("\n")],
+    ],
+    [
+      "a change before it, without retyping it",
+      [t("a "), bold("b "), url(dc), t("\n")],
+      `a b ${dc}`,
+      `z b ${dc}`,
+      [t("z "), bold("b "), url(dc), t("\n")],
+    ],
+  ])("keeps its link through %s", (_what, document, old, markdown, expected) => {
+    expect(edit(document, old, markdown)).toEqual(expected);
+  });
+});
+
+describe("replaceInDelta – a link with stray punctuation", () => {
+  it("is still retargeted by label", () => {
+    const stray = "https://a.io/x.";
+    expect(edit([link("here", stray), t("\n")], "here", "[here](https://a.io/x)")).toEqual([
+      link("here", "https://a.io/x"),
+      t("\n"),
     ]);
   });
 });

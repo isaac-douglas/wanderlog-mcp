@@ -479,12 +479,18 @@ export function quillText(ops: DeltaOp[]): string {
 }
 
 /** Whether keeping `old` gives the character every format `next` asks for. */
-function keeps(old: Unit | undefined, next: Unit | undefined): boolean {
+function keeps(old: Unit | undefined, next: Unit | undefined, typed: Set<Unit>): boolean {
   if (!next || old?.text !== next.text) return false;
-  return Object.entries(next.attributes).every(
-    // A bare URL as typed asks for no more than a target that differs by a slash
-    ([key, value]) => old.attributes[key] === value || old.attributes[key] === `${String(value)}/`,
-  );
+  return Object.entries(next.attributes).every(([key, value]) => {
+    const stored = old.attributes[key];
+    // A bare URL as typed asks for no more than a target that differs by a
+    // slash, or by the punctuation typing would leave off
+    return (
+      stored === value ||
+      stored === `${String(value)}/` ||
+      (typed.has(next) && typeof stored === "string" && trimUrl(stored) === value)
+    );
+  });
 }
 
 /** The index of the unit at `offset` of the text. */
@@ -526,10 +532,14 @@ function linkUrls(segment: Unit[], fixed: Set<Unit>, runs: UrlRun[]): Attributes
   // Text under a link of its own is no part of a URL around it
   const text = segment.map((unit) => (fixed.has(unit) ? " ".repeat(unit.text.length) : unit.text));
   const found = Array.from(text.join("").matchAll(URL_IN_TEXT), (match) => {
-    const url = trimUrl(match[0]);
-    // A URL the edit left as it was keeps its target, closing slash and all
-    const link = runs.find((run) => run.text === url)?.link ?? url;
-    return { start: match.index, end: match.index + url.length, link };
+    const trimmed = trimUrl(match[0]);
+    // A URL the edit left as it was stays as stored: closing slash on the
+    // target, punctuation of its own at the end, and all
+    const run = runs.find(
+      (each) => match[0].startsWith(each.text) && trimUrl(each.text) === trimmed,
+    );
+    const url = run?.text ?? trimmed;
+    return { start: match.index, end: match.index + url.length, link: run?.link ?? url };
   });
   let at = 0;
   return segment.map((unit) => {
@@ -561,11 +571,13 @@ export function replaceInDelta(
   const old = all.slice(first, unitAt(all, start + length));
   const next = units(markdownToDelta(markdown, { blocks: false }));
 
+  // The units of the URLs typed bare, which ask for a link only by being URLs
+  const typed = new Set(urlRuns(next).flatMap((run) => next.slice(run.start, run.end)));
   const shorter = Math.min(old.length, next.length);
   let head = 0;
-  while (keeps(old[head], next[head])) head++;
+  while (keeps(old[head], next[head], typed)) head++;
   let tail = 0;
-  while (tail < shorter - head && keeps(old.at(-1 - tail), next.at(-1 - tail))) tail++;
+  while (tail < shorter - head && keeps(old.at(-1 - tail), next.at(-1 - tail), typed)) tail++;
 
   const from = first + head;
   const to = first + old.length - tail;
@@ -573,18 +585,17 @@ export function replaceInDelta(
   if (from === to && replacement.length === 0) return [];
 
   const runs = urlRuns(all);
-  const inUrl = (index: number) => runs.some((run) => run.start <= index && index < run.end);
+  const runOver = (index: number) => runs.find((run) => run.start <= index && index < run.end);
 
   // A pure insertion has nothing it replaces, so it continues what is before it
   const source = from === to && from > first ? from - 1 : from;
   const inherited = inheritedFormats(all, source, first, from);
-  if (inUrl(source)) delete inherited["link"];
+  if (runOver(source)) delete inherited["link"];
 
   // A new line break ends a line like the one it splits, as Enter does in the editor
   const lineFormats = all.slice(from).find((unit) => unit.text === "\n")?.attributes ?? {};
   // Units under a link given by label, which no URL rule overrides
   const labelled = new Set<Unit>();
-  const typed = new Set(urlRuns(next).flatMap((run) => next.slice(run.start, run.end)));
   const asked = (unit: Unit | undefined) => !!unit && "link" in unit.attributes && !typed.has(unit);
   old.slice(0, head).forEach((unit, index) => {
     if (asked(next[index])) labelled.add(unit);
@@ -602,11 +613,16 @@ export function replaceInDelta(
   // Read along with the new text: what is left of a URL on either side, and the
   // rest of the match, so that what was quoted after the change can join it
   const runAt = (at: number) => runs.find((run) => run.start < at && at <= run.end);
-  const headStart = runAt(from)?.start ?? from;
+  // A URL that ends before the match is none of the edit's business
+  const before = runAt(from);
+  const headStart = before && first < before.end ? before.start : from;
   const reach = first + old.length;
   const kept = all.slice(to, runAt(reach)?.end ?? reach);
   kept.forEach((unit, index) => {
-    if ("link" in unit.attributes && !inUrl(to + index)) labelled.add(unit);
+    const run = runOver(to + index);
+    // Nor is one that the change stops short of, unless the match starts with it
+    const apart = !run || (run.start >= to && run.start > first);
+    if ("link" in unit.attributes && apart) labelled.add(unit);
   });
   const linked = linkUrls([...all.slice(headStart, from), ...added, ...kept], labelled, runs);
 
