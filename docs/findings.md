@@ -69,7 +69,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
 
 4. tools/add-place.ts:199-241 failure between ops leaves a half-written place
-5. add-expense.ts:140, add-journal.ts:168, edit-journal.ts:90,175 fail if budget/journal absent (may not occur live)
    Still unknown live: the rate-limit frame.
 
 ## Where the code breaks its own invariants (found while writing AGENTS.md)
@@ -104,6 +103,7 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 ## First live run on GitHub, 2026-12-22 (run 51191414822): 62 passed, 6 failed. Cookie and account guard work.
 
 - CONFIRMED LIVE: a transformed rich-text op reaches the other client as {ops:[...]}. Read every rich-text value or payload through `deltaOps` (src/rich-text.ts).
+- ASSUMED, confirm live: for a trip with no `itinerary.budget` or `journal` (allowed by `types.ts`, never seen), the tools create `{expenses: [...]}`, `{stops: [...]}` or `{summary}` (`appendOp`, edit-journal).
 - ASSUMED, confirm live: a stored field can also be a bare array of ops (not seen by us). A rich-text op on one leaves `{ops}` behind (the reference type does), so our writes replace such a field whole (`od`/`oi`), keeping it an array; that write does not merge with a concurrent one.
 - Live differs from the fake: bad cookie -> 200 (not 401); unknown trip -> 200 (not 404); new trip has TWO default lists (second heading ""); placeCount changes after add_place (server-side).
 - Suspected: the second default list is treated as a deletable custom list.
@@ -140,8 +140,5 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 - Test follow-up: move the hand-made `AppContext`s in tests/unit onto tests/support/tool-context.ts, add-checklist.test.ts first (its `applyLocalOp` does nothing)
 
 ## Bugs found while covering bookings, budget and journal tools (marked `it.fails`)
-
-- tools/edit-expense.ts `new_amount` / `new_currency` on an expense with no `amount` object fails: the op reaches into the missing object (hypothetical data, `types.ts` says it is optional)
-- tools/edit-flight.ts a stored `depart` / `arrive` that is a string is spread into `{"0": …}` and written back, both by an edit that leaves it alone and by one that changes that endpoint (hypothetical data)
 
 ## Bugs found while covering search, section and ordering tools (marked `it.fails`)

@@ -724,6 +724,24 @@ export function isValidDate(dateStr: string): boolean {
   );
 }
 
+/** Appends to a list of the itinerary, making it for a trip that has never had one. */
+export function appendOp(
+  itinerary: object,
+  holder: "budget" | "journal",
+  list: "expenses" | "stops",
+  item: unknown,
+): Json0Op {
+  const held = (itinerary as Record<string, Record<string, unknown[] | undefined> | undefined>)[
+    holder
+  ];
+  const path = ["itinerary", holder];
+  if (!held) return { p: path, oi: { [list]: [item] } };
+  const items = held[list];
+  return items
+    ? { p: [...path, list, items.length], li: item }
+    : { p: [...path, list], oi: [item] };
+}
+
 /** A place's time window, whichever ends it has, for a reply. */
 export function describeTimes(start: string | undefined, end: string | undefined): string {
   if (start === undefined) return `ends ${String(end)}`;

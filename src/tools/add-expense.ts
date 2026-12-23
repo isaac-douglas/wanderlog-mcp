@@ -4,7 +4,7 @@ import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { blockName } from "./move-block.js";
-import { generateBlockId, requireUserId, submitOp, requireDate } from "./shared.js";
+import { appendOp, generateBlockId, requireUserId, submitOp, requireDate } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addExpenseInputSchema = {
@@ -124,15 +124,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
         blockId,
         associatedDate: associatedDate ?? expenseDate,
       };
-      const budget = (trip.itinerary as Record<string, unknown>)["budget"] as
-        Record<string, unknown> | undefined;
-      const expenses = (budget?.["expenses"] as unknown[] | undefined) ?? [];
-      const ops: Json0Op[] = [
-        {
-          p: ["itinerary", "budget", "expenses", expenses.length],
-          li: expense,
-        },
-      ];
+      const ops: Json0Op[] = [appendOp(trip.itinerary, "budget", "expenses", expense)];
       await submit(ops);
       return { tripTitle: trip.title };
     });

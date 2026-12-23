@@ -393,9 +393,7 @@ describe("trips that have never had a budget or journal", () => {
     );
   });
 
-  // BUG (if live trips can lack these containers, as src/types.ts allows): add-expense.ts,
-  // add-journal.ts and edit-journal.ts write into a parent that does not exist.
-  it.fails.each([
+  it.each([
     ["wanderlog_add_expense", { amount: 5, description: "Coffee" }],
     ["wanderlog_add_journal", { place: "Castle" }],
     ["wanderlog_edit_journal", { new_summary: "Good" }],

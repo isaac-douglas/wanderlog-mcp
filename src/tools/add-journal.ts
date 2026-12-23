@@ -3,7 +3,14 @@ import type { AppContext } from "../context.js";
 import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { JournalStop, PlaceData } from "../types.js";
-import { findTripCenter, generateBlockId, submitOp, requireDate, requireTime } from "./shared.js";
+import {
+  appendOp,
+  findTripCenter,
+  generateBlockId,
+  submitOp,
+  requireDate,
+  requireTime,
+} from "./shared.js";
 import { findTripPlaces, getJournalStops, placeItineraryDate } from "./journal-shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
@@ -153,12 +160,7 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
         media: [],
       };
       if (args.text) stop["text"] = { ops: [{ insert: args.text }] };
-      const ops: Json0Op[] = [
-        {
-          p: ["itinerary", "journal", "stops", stops.length],
-          li: stop,
-        },
-      ];
+      const ops: Json0Op[] = [appendOp(trip.itinerary, "journal", "stops", stop)];
       await submit(ops);
       return { date, linkedToTrip, place, tripTitle: trip.title };
     });

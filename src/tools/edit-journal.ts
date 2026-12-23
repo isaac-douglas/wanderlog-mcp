@@ -169,7 +169,11 @@ export async function editJournal(ctx: AppContext, args: Args): Promise<ToolResu
       if (hasSummaryEdit) {
         const current = trip.itinerary.journal?.summary;
         if (args.new_summary !== current) {
-          ops.push(replaceField(["itinerary", "journal", "summary"], current, args.new_summary));
+          ops.push(
+            trip.itinerary.journal
+              ? replaceField(["itinerary", "journal", "summary"], current, args.new_summary)
+              : { p: ["itinerary", "journal"], oi: { summary: args.new_summary } },
+          );
           changes.push("journal summary");
         }
       }

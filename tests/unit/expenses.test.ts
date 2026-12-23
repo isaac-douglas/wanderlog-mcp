@@ -701,14 +701,31 @@ describe("edit_expense: what is sent and said", () => {
     );
   });
 
-  // BUG: the op reaches into an `amount` object that is not there, so it cannot apply.
-  // Hypothetical data; see docs/findings.md.
-  it.fails.each<Edit>([{ new_amount: 5 }, { new_currency: "usd" }])(
-    "gives an amount-less expense %j",
-    async (args) => {
-      const { result } = await edit(args, withExpenses({ id: 9, description: "Seafood" }));
+  it("gives an amount-less expense a whole amount", async () => {
+    const { result, sent } = await edit(
+      { new_amount: 5, new_currency: "usd" },
+      withExpenses({ id: 9, description: "Seafood" }),
+    );
 
-      expect(result.isError).toBeUndefined();
+    expect(reply(result)).toEqual(
+      success('Updated expense ? ? — Seafood in "Lisbon Getaway": amount → USD 5.'),
+    );
+    expect(sent).toStrictEqual([
+      [{ p: expect.any(Array) as unknown, oi: { amount: 5, currencyCode: "USD" } }],
+    ]);
+  });
+
+  it.each<Edit>([{ new_amount: 5 }, { new_currency: "usd" }])(
+    "does not guess the other half of an amount from %j",
+    async (args) => {
+      const { result, sent } = await edit(args, withExpenses({ id: 9, description: "Seafood" }));
+
+      expect(reply(result)).toEqual(
+        failure(
+          "This expense has no amount yet, so pass both new_amount and new_currency. Nothing was changed.",
+        ),
+      );
+      expect(sent).toEqual([]);
     },
   );
 

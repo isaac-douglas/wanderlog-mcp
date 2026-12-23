@@ -190,7 +190,8 @@ function mergeEndpoint(
   date: string | undefined,
   time: string | undefined,
 ): AirportEndpoint {
-  const next: AirportEndpoint = { ...existing };
+  // Spreading a string would write it back a letter at a time
+  const next: AirportEndpoint = typeof existing === "object" ? { ...existing } : {};
   if (date !== undefined) next.date = date;
   if (time !== undefined) next.time = time;
   if (airport !== undefined && existing?.airport?.iata?.toUpperCase() !== airport.toUpperCase()) {

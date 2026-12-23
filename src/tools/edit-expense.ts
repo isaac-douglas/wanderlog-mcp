@@ -122,18 +122,35 @@ function buildEditOps(
     changes.push(`category → ${args.new_category}`);
   }
 
-  if (args.new_amount !== undefined && args.new_amount !== expense.amount?.amount) {
-    ops.push(replaceField([...base, "amount", "amount"], expense.amount?.amount, args.new_amount));
-    changes.push(`amount → ${String(args.new_amount)}`);
-  }
-
-  if (args.new_currency !== undefined) {
-    const normalized = args.new_currency.toUpperCase();
-    if (normalized !== expense.amount?.currencyCode) {
-      ops.push(
-        replaceField([...base, "amount", "currencyCode"], expense.amount?.currencyCode, normalized),
+  if (!expense.amount && (args.new_amount !== undefined || args.new_currency !== undefined)) {
+    if (args.new_amount === undefined || args.new_currency === undefined) {
+      throw new WanderlogValidationError(
+        "This expense has no amount yet, so pass both new_amount and new_currency. Nothing was changed.",
       );
-      changes.push(`currency → ${normalized}`);
+    }
+    const amount = { amount: args.new_amount, currencyCode: args.new_currency.toUpperCase() };
+    ops.push(replaceField([...base, "amount"], expense.amount, amount));
+    changes.push(`amount → ${amount.currencyCode} ${String(amount.amount)}`);
+  } else {
+    if (args.new_amount !== undefined && args.new_amount !== expense.amount?.amount) {
+      ops.push(
+        replaceField([...base, "amount", "amount"], expense.amount?.amount, args.new_amount),
+      );
+      changes.push(`amount → ${String(args.new_amount)}`);
+    }
+
+    if (args.new_currency !== undefined) {
+      const normalized = args.new_currency.toUpperCase();
+      if (normalized !== expense.amount?.currencyCode) {
+        ops.push(
+          replaceField(
+            [...base, "amount", "currencyCode"],
+            expense.amount?.currencyCode,
+            normalized,
+          ),
+        );
+        changes.push(`currency → ${normalized}`);
+      }
     }
   }
 
