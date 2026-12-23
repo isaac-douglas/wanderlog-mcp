@@ -1,7 +1,6 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- assertions poke at loosely typed trip JSON */
 import { expect } from "vitest";
 import type { World } from "../../support/harness.ts";
-import type { Block, TripPlan } from "../../../src/types.ts";
+import type { TripPlan } from "../../../src/types.ts";
 import {
   addedBy,
   anyId,
@@ -14,13 +13,18 @@ import {
   place,
   S,
   text,
+  blockAt,
+  blocksOf,
+  hasText,
 } from "../../support/trips.js";
+import { must } from "../../support/must.ts";
+import { isChecklistBlock, isFlightBlock, isPlaceBlock } from "../../../src/types.ts";
 
 /**
  * One row per registered tool: a success with the exact reply and resulting
  * server state, what get_trip shows afterwards, and the main failure.
  */
-export type ToolCase = {
+export interface ToolCase {
   args: Record<string, unknown>;
   /** A string is the whole reply; an object is the reply parsed as JSON. */
   reply: string | object;
@@ -38,7 +42,7 @@ export type ToolCase = {
     /** What the fake server has to refuse to produce this failure. */
     problem?: RegExp;
   };
-};
+}
 
 /** get_trip (detailed) on the untouched fixture. */
 export const BASELINE_READ = `Lisbon Getaway · 2026-05-03 → 2026-05-05 · 3 days · 5 places
@@ -90,11 +94,8 @@ const MARKET =
 
 const trip_key = KEY;
 const id = anyId;
-const found = (name: string) => CATALOG.find((p) => p.name === name)!;
+const found = (name: string) => must(CATALOG.find((p) => p.name === name));
 const blank = text("\n");
-const blocks = (trip: TripPlan, section: number) => trip.itinerary.sections[section]!.blocks;
-const block = (trip: TripPlan, section: number, index: number) =>
-  blocks(trip, section)[index] as Block & Record<string, any>;
 
 const missingTrip = {
   args: { trip_key: "nope" },
@@ -122,7 +123,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { trip_key, mode: "view" },
     reply: expect.stringMatching(
       /^http:\/\/127\.0\.0\.1:\d+\/plan\/viewkey123\n\(Read-only link — safe to share\.\)$/,
-    ) as unknown as string,
+    ) as object,
     fails: missingTrip,
   },
 
@@ -137,8 +138,8 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     reply: "1. Time Out Market — Time Out Market Street, Lisbon\n   place_id: pid-time-out-market",
     check: (w) => {
       const sent = JSON.parse(
-        w.fake.requestsTo("/api/placesAPI/autocomplete")[0]!.query.get("request")!,
-      );
+        must(must(w.fake.requestsTo("/api/placesAPI/autocomplete")[0]).query.get("request")),
+      ) as unknown;
       expect(sent).toMatchObject({
         input: "market",
         location: { latitude: 38.7, longitude: -9.1 },
@@ -237,7 +238,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
       expect(w.fake.requestsTo("/api/sessionStore").map((r) => r.body)).toEqual([
         { key: "currencyPreference", value: "GBP" },
       ]);
-      expect(w.fake.requestsTo("/api/lodging/searchLodgings")[0]!.body).toMatchObject({
+      expect(must(w.fake.requestsTo("/api/lodging/searchLodgings")[0]).body).toMatchObject({
         geoId: 55,
         bounds: LISBON.bounds,
         dates: { startDate: "2026-05-03", endDate: "2026-05-05" },
@@ -255,9 +256,9 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { destination: "Lisbon", start_date: "2026-07-01", end_date: "2026-07-02" },
     reply: expect.stringMatching(
       /^Created "Trip to Lisbon" for Lisbon, Portugal\. Dates: 2026-07-01 → 2026-07-02 \(2 days\)\. Key: newtripkey1\n/,
-    ) as unknown as string,
+    ) as object,
     check: async (w) => {
-      expect(w.fake.requests.find((r) => r.method === "POST")!.body).toEqual({
+      expect(must(w.fake.requests.find((r) => r.method === "POST")).body).toEqual({
         geoIds: [LISBON.id],
         initialMapsPlaceIds: [],
         initialEmailId: null,
@@ -310,8 +311,8 @@ export const TOOL_CASES: Record<string, ToolCase> = {
       'Added Time Out Market to day 2026-05-04 and section "Food" in "Lisbon Getaway". Scheduled: 12:00–13:30.',
     change: (t) => {
       const added = newPlaceBlock("Time Out Market", { startTime: "12:00", endTime: "13:30" });
-      blocks(t, S.day2).push(added);
-      blocks(t, S.food).push(added);
+      blocksOf(t, S.day2).push(added);
+      blocksOf(t, S.food).push(added);
     },
     reads: [
       [MAY4, `📅 Mon May 4\n${MARKET}`],
@@ -328,7 +329,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { trip_key, hotel: "Avenida", ...stay },
     reply: 'Added Hotel Avenida to "Lisbon Getaway" · check-in 2026-05-03 → check-out 2026-05-05.',
     change: (t) => {
-      blocks(t, S.hotels).push(
+      blocksOf(t, S.hotels).push(
         newPlaceBlock("Hotel Avenida", {
           hotel: {
             checkIn: "2026-05-03",
@@ -355,7 +356,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { trip_key, text: "Sunset at the **miradouro**", day: "day 2" },
     reply: 'Added note "Sunset at the **miradouro**" to day 2026-05-04 in "Lisbon Getaway".',
     change: (t) => {
-      blocks(t, S.day2).push({
+      blocksOf(t, S.day2).push({
         id,
         type: "note",
         text: {
@@ -367,7 +368,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
         },
         addedBy,
         attachments: [],
-      } as Block);
+      });
     },
     reads: [[MAY4, `📅 Mon May 4\n  • 📝 Sunset at the **miradouro**`]],
     fails: {
@@ -381,7 +382,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { trip_key, items: ["Passport", "Adapter"], title: "Packing", section: "Food" },
     reply: 'Added checklist "Packing" (2 items) to section "Food" in "Lisbon Getaway".',
     change: (t) => {
-      blocks(t, S.food).push({
+      blocksOf(t, S.food).push({
         id,
         type: "checklist",
         title: "Packing",
@@ -392,7 +393,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
         })),
         addedBy,
         attachments: [],
-      } as Block);
+      });
     },
     reads: [
       [AQUARIUM, `${AQUARIUM}\n\n📌 Food\n  • ☑ Packing:  [0/2]\n  [ ] Passport\n  [ ] Adapter`],
@@ -414,7 +415,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     },
     reply: 'Updated Belem Tower in "Lisbon Getaway". Time: 16:00–17:00. Note: "Closed Mondays"',
     change: (t) => {
-      Object.assign(block(t, S.day1, 0), {
+      Object.assign(blockAt(t, S.day1, 0, isPlaceBlock), {
         text: text("Closed Mondays\n"),
         startTime: "16:00",
         endTime: "17:00",
@@ -443,7 +444,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     reply:
       'Added expense: EUR 12.5 for "Tower ticket" (linked to Belem Tower) in "Lisbon Getaway".',
     change: (t) => {
-      t.itinerary.budget!.expenses!.push({
+      must(must(t.itinerary.budget).expenses).push({
         id,
         amount: { amount: 12.5, currencyCode: "EUR" },
         category: "sightseeing",
@@ -479,7 +480,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { trip_key, description: "seafood" },
     reply: 'Removed expense EUR 30 — Seafood dinner (food, 2026-05-03) from "Lisbon Getaway".',
     change: (t) => {
-      t.itinerary.budget!.expenses = [];
+      must(t.itinerary.budget).expenses = [];
     },
     also: {
       tool: "wanderlog_list_expenses",
@@ -502,7 +503,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     reply:
       'Updated expense EUR 30 — Seafood dinner (food, 2026-05-03) in "Lisbon Getaway": amount → 45, currency → USD, date → 2026-05-04.',
     change: (t) => {
-      Object.assign(t.itinerary.budget!.expenses![0]!, {
+      Object.assign(must(must(must(t.itinerary.budget).expenses)[0]), {
         amount: { amount: 45, currencyCode: "USD" },
         date: "2026-05-04",
         associatedDate: "2026-05-04",
@@ -522,7 +523,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
   wanderlog_remove_place: {
     args: { trip_key, place_ref: "the hotel" },
     reply: 'Removed Bairro Hotel from "Hotels and lodging" in "Lisbon Getaway".',
-    change: (t) => void blocks(t, S.hotels).splice(0, 1),
+    change: (t) => void blocksOf(t, S.hotels).splice(0, 1),
     reads: [[`🏨 Hotels and lodging\n${HOTEL}\n\n`, ""]],
     fails: {
       args: { trip_key, place_ref: "Louvre" },
@@ -536,7 +537,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     reply:
       'Moved Jeronimos Monastery from position 3 to position 1 in day 2026-05-03 of "Lisbon Getaway".',
     change: (t) => {
-      const list = blocks(t, S.day1);
+      const list = blocksOf(t, S.day1);
       list.unshift(...list.splice(2, 1));
     },
     reads: [[`${BELEM}${TRAM}${MONASTERY}`, `${MONASTERY}${BELEM}${TRAM}`]],
@@ -551,7 +552,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { trip_key, old_text: "tram 15", new_text: "bus 728" },
     reply: 'Updated note in "Lisbon Getaway". Changed "tram 15" → "bus 728".',
     change: (t) => {
-      block(t, S.day1, 1).text = text("Take bus 728\n");
+      blockAt(t, S.day1, 1, hasText).text = text("Take bus 728\n");
     },
     reads: [[TRAM, `  • 📝 Take bus 728\n`]],
     fails: {
@@ -564,7 +565,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { trip_key, item: "transit card" },
     reply: 'Marked "Buy transit card" as ticked in day 2026-05-03 of "Lisbon Getaway".',
     change: (t) => {
-      block(t, S.day1, 3).items[0].checked = true;
+      must(blockAt(t, S.day1, 3, isChecklistBlock).items[0]).checked = true;
     },
     reads: [[`[1/2]\n  [ ] Buy`, `[2/2]\n  [x] Buy`]],
     fails: {
@@ -576,7 +577,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
   wanderlog_remove_note: {
     args: { trip_key, text: "cash" },
     reply: 'Removed note "Carry cash for trams" from "Lisbon Getaway".',
-    change: (t) => void blocks(t, S.notes).splice(0, 1),
+    change: (t) => void blocksOf(t, S.notes).splice(0, 1),
     reads: [[NOTES, ""]],
     fails: {
       args: { trip_key, text: "ta", day: "day 2" },
@@ -614,7 +615,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { trip_key, day: "May 4", heading: "Sintra" },
     reply: 'Renamed day 2026-05-04 in "Lisbon Getaway": "(auto-generated)" → "Sintra"',
     change: (t) => {
-      t.itinerary.sections[S.day2]!.heading = "Sintra";
+      must(t.itinerary.sections[S.day2]).heading = "Sintra";
     },
     reads: [[`📅 Mon May 4`, `📅 Mon May 4 — Sintra`]],
     fails: {
@@ -635,7 +636,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     reply:
       'Added journal stop "Belem Tower" (2026-05-03) at Belem Tower in "Lisbon Getaway" (reused a place already in your trip).',
     change: (t) => {
-      t.itinerary.journal!.stops!.push({
+      must(must(t.itinerary.journal).stops).push({
         id,
         type: "confirmed",
         title: "Belem Tower",
@@ -669,12 +670,12 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     reply:
       'Updated stop Castle — 2026-05-03 10:00 — "Great views" in "Lisbon Getaway": title → "São Jorge", text, when → 2026-05-03 11:15, journal summary.',
     change: (t) => {
-      Object.assign(t.itinerary.journal!.stops![0]!, {
+      Object.assign(must(must(must(t.itinerary.journal).stops)[0]), {
         title: "São Jorge",
         text: text("Peacocks!"),
         dateTime: "2026-05-03T11:15+01:00",
       });
-      t.itinerary.journal!.summary = "A fine week";
+      must(t.itinerary.journal).summary = "A fine week";
     },
     also: {
       tool: "wanderlog_list_journal",
@@ -691,7 +692,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { trip_key, title: "castle" },
     reply: 'Removed journal stop Castle — 2026-05-03 10:00 — "Great views" from "Lisbon Getaway".',
     change: (t) => {
-      t.itinerary.journal!.stops = [];
+      must(t.itinerary.journal).stops = [];
     },
     also: {
       tool: "wanderlog_list_journal",
@@ -725,7 +726,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { trip_key, section: "food", heading: "Eat" },
     reply: 'Renamed section "Food" → "Eat" in "Lisbon Getaway".',
     change: (t) => {
-      t.itinerary.sections[S.food]!.heading = "Eat";
+      must(t.itinerary.sections[S.food]).heading = "Eat";
     },
     reads: [],
     fails: {
@@ -750,7 +751,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { trip_key, place_ref: "Belem Tower", target_section: "Food" },
     reply:
       'Moved Belem Tower from day 2026-05-03 to section "Food" at place position 1 in "Lisbon Getaway".',
-    change: (t) => void blocks(t, S.food).push(...blocks(t, S.day1).splice(0, 1)),
+    change: (t) => void blocksOf(t, S.food).push(...blocksOf(t, S.day1).splice(0, 1)),
     reads: [
       [BELEM, ""],
       [
@@ -767,7 +768,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
   wanderlog_reorder_places: {
     args: { trip_key, place_ref: "Aquarium", section: "Places to visit", position: 1 },
     reply: 'Placed Aquarium at position 1 in section "Places to visit" of "Lisbon Getaway".',
-    change: (t) => void blocks(t, S.places).reverse(),
+    change: (t) => void blocksOf(t, S.places).reverse(),
     reads: [[`${CASTLE}\n${AQUARIUM}`, `${AQUARIUM}\n${CASTLE}`]],
     fails: {
       args: { trip_key, place_ref: "Aquarium", section: "Places to visit", position: 3 },
@@ -796,8 +797,8 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     reply: 'Sorted day 2026-05-03 in "Lisbon Getaway" into chronological order (2 moves).',
     change: (t) => {
       // Only the timed stops swap; the note and checklist keep their slots.
-      const list = blocks(t, S.day1);
-      [list[0], list[2]] = [list[2]!, list[0]!];
+      const list = blocksOf(t, S.day1);
+      [list[0], list[2]] = [must(list[2]), must(list[0])];
     },
     reads: [[`${BELEM}${TRAM}${MONASTERY}`, `${MONASTERY}${TRAM}${BELEM}`]],
     fails: {
@@ -836,7 +837,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
             text: text("Coach 4\n"),
             attachments: [],
             confirmationNumber: "ABC123",
-          } as Block,
+          },
         ]),
       );
     },
@@ -886,7 +887,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
             dropOff: { date: "2026-05-05", time: "18:00", place: at },
             text: blank,
             attachments: [],
-          } as Block,
+          },
         ]),
       );
     },
@@ -926,7 +927,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     reply:
       'Added flight TP 201 to "Lisbon Getaway" · LIS → EWR · 2026-05-05 10:00 → 2026-05-05 13:00.',
     change: (t) => {
-      blocks(t, S.flights).push({
+      blocksOf(t, S.flights).push({
         id,
         type: "flight",
         flightInfo: { airline: { iata: "TP", name: "TAP" }, number: 201 },
@@ -935,7 +936,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
         addedBy,
         text: blank,
         attachments: [],
-      } as Block);
+      });
     },
     reads: [
       [FLIGHT, `${FLIGHT}\n  • ✈ TP 201 · ? (LIS) → ? (EWR) · 2026-05-05 10:00 → 2026-05-05 13:00`],
@@ -967,8 +968,8 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     reply:
       'Updated flight in "Lisbon Getaway" · TP 202 EWR → LIS 2026-05-03 09:30 → 2026-05-03 20:00 · conf. XYZ789.',
     change: (t) => {
-      const flight = block(t, S.flights, 0);
-      flight.depart.time = "09:30";
+      const flight = blockAt(t, S.flights, 0, isFlightBlock);
+      must(flight.depart).time = "09:30";
       flight.confirmationNumber = "XYZ789";
       flight.text = text("Seat 3A\n");
     },

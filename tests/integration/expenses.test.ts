@@ -6,6 +6,7 @@ import { editExpense } from "../../src/tools/edit-expense.ts";
 import { removeExpense } from "../../src/tools/remove-expense.ts";
 import type { Expense, TripPlan } from "../../src/types.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
+import { must } from "../support/must.ts";
 
 /**
  * Live round-trip for the budget-expense tools against the real Wanderlog API.
@@ -14,7 +15,7 @@ import { openLiveSession, type LiveSession } from "../support/live.ts";
  * authoritative assertions.
  */
 describe("Expense tools (live round-trip)", () => {
-  let session: LiveSession;
+  let session: LiveSession | undefined;
   let ctx: AppContext;
   let tripKey: string | undefined;
 
@@ -39,35 +40,35 @@ describe("Expense tools (live round-trip)", () => {
   it("add_expense adds an UNLINKED expense (no place required)", async () => {
     expect(tripKey).toBeDefined();
     const res = await addExpense(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       amount: 42.5,
       currency: "usd",
       category: "food",
       description: "Ramen lunch",
     });
-    if (res.isError) throw new Error(`add_expense failed: ${res.content[0]!.text}`);
-    expect(res.content[0]!.text).not.toContain("linked to");
+    if (res.isError) throw new Error(`add_expense failed: ${must(res.content[0]).text}`);
+    expect(must(res.content[0]).text).not.toContain("linked to");
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const e = expenseByDesc(trip, "Ramen lunch");
     expect(e).toBeDefined();
-    expect(e!.blockId).toBeNull();
-    expect(e!.amount).toEqual({ amount: 42.5, currencyCode: "USD" });
-    expect(e!.category).toBe("food");
+    expect(must(e)["blockId"]).toBeNull();
+    expect(must(e).amount).toEqual({ amount: 42.5, currencyCode: "USD" });
+    expect(must(e).category).toBe("food");
   }, 30_000);
 
   it("list_expenses shows the expense", async () => {
     expect(tripKey).toBeDefined();
-    const res = await listExpenses(ctx, { trip_key: tripKey! });
+    const res = await listExpenses(ctx, { trip_key: must(tripKey) });
     expect(res.isError).not.toBe(true);
-    expect(res.content[0]!.text).toContain("Ramen lunch");
-    expect(res.content[0]!.text).toContain("USD 42.5");
+    expect(must(res.content[0]).text).toContain("Ramen lunch");
+    expect(must(res.content[0]).text).toContain("USD 42.5");
   }, 15_000);
 
   it("edit_expense changes amount, currency, category, description (server-confirmed)", async () => {
     expect(tripKey).toBeDefined();
     const res = await editExpense(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       description: "Ramen lunch",
       new_amount: 50,
       new_currency: "jpy",
@@ -75,39 +76,39 @@ describe("Expense tools (live round-trip)", () => {
       new_description: "Ramen + beer",
       new_date: "2099-02-02",
     });
-    if (res.isError) throw new Error(`edit_expense failed: ${res.content[0]!.text}`);
+    if (res.isError) throw new Error(`edit_expense failed: ${must(res.content[0]).text}`);
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const e = expenseByDesc(trip, "Ramen + beer");
     expect(e).toBeDefined();
-    expect(e!.amount).toEqual({ amount: 50, currencyCode: "JPY" }); // currency uppercased
-    expect(e!.category).toBe("drinks");
+    expect(must(e).amount).toEqual({ amount: 50, currencyCode: "JPY" }); // currency uppercased
+    expect(must(e).category).toBe("drinks");
     // new_date updates BOTH fields — the budget UI displays associatedDate.
-    expect(e!.date).toBe("2099-02-02");
-    expect(e!.associatedDate).toBe("2099-02-02");
+    expect(must(e).date).toBe("2099-02-02");
+    expect(must(e).associatedDate).toBe("2099-02-02");
     // Unknown fields we never touched must survive the edit.
-    expect(e!.paidByUser).toBeDefined();
-    expect(e!.splitWith).toBeDefined();
-    expect("blockId" in e!).toBe(true);
+    expect(must(e)["paidByUser"]).toBeDefined();
+    expect(must(e)["splitWith"]).toBeDefined();
+    expect("blockId" in must(e)).toBe(true);
   }, 30_000);
 
   it("edit_expense returns not-found for a non-matching description", async () => {
     expect(tripKey).toBeDefined();
     const res = await editExpense(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       description: "no_such_expense_xyz",
       new_amount: 1,
     });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text.toLowerCase()).toContain("not found");
+    expect(must(res.content[0]).text.toLowerCase()).toContain("not found");
   }, 15_000);
 
   it("remove_expense deletes the expense", async () => {
     expect(tripKey).toBeDefined();
-    const res = await removeExpense(ctx, { trip_key: tripKey!, description: "Ramen + beer" });
-    if (res.isError) throw new Error(`remove_expense failed: ${res.content[0]!.text}`);
+    const res = await removeExpense(ctx, { trip_key: must(tripKey), description: "Ramen + beer" });
+    if (res.isError) throw new Error(`remove_expense failed: ${must(res.content[0]).text}`);
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     expect(expenseByDesc(trip, "Ramen + beer")).toBeUndefined();
   }, 30_000);
 });

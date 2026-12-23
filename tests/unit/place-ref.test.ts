@@ -4,6 +4,7 @@ import type { TripPlan } from "../../src/types.ts";
 import { isFlightBlock, isPlaceBlock, isTransitBlock } from "../../src/types.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
+import { must } from "../support/must.ts";
 
 describe("resolvePlaceRef", () => {
   it("resolves an exact place name on the queenstown fixture", () => {
@@ -159,7 +160,7 @@ describe("resolvePlaceRef", () => {
     const { sectionIndex, blockIndex } = result.match;
     const section = queenstownTrip.itinerary.sections[sectionIndex];
     expect(section).toBeDefined();
-    const block = section!.blocks[blockIndex];
+    const block = must(section).blocks[blockIndex];
     expect(block).toBeDefined();
     if (block && isPlaceBlock(block)) {
       expect(block.place.name).toBe("Queenstown Gardens");
@@ -225,7 +226,7 @@ describe("resolvePlaceRef – matching", () => {
   const place = (id: number, name?: string) => ({
     id,
     type: "place",
-    place: { name, place_id: `p${id}` },
+    place: { name, place_id: `p${String(id)}` },
   });
   const section = (type: string, blocks: object[], date: string | null = null) => ({
     id: 0,
@@ -338,7 +339,7 @@ describe("resolvePlaceRef – matching", () => {
         sectionIndex: 5,
         blockIndex: 2,
         section: trip.itinerary.sections[5],
-        block: trip.itinerary.sections[5]!.blocks[2],
+        block: must(trip.itinerary.sections[5]).blocks[2],
       },
     });
   });
@@ -347,7 +348,7 @@ describe("resolvePlaceRef – matching", () => {
     const many = tripOf(
       section(
         "normal",
-        Array.from({ length: 11 }, (_, i) => place(i, `Bar ${i}`)),
+        Array.from({ length: 11 }, (_, i) => place(i, `Bar ${String(i)}`)),
       ),
     );
     expect(ids("bar", many)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);

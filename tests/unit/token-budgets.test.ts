@@ -62,7 +62,7 @@ describe("token budgets — formatter output fits within budgets", () => {
       (_, i) => ({
         id: i,
         key: `trip-${i.toString(36).padStart(12, "0")}`,
-        title: `Trip number ${i + 1}`,
+        title: `Trip number ${String(i + 1)}`,
         startDate: "2026-05-01",
         endDate: "2026-05-08",
         placeCount: 10 + i,
@@ -77,12 +77,12 @@ describe("token budgets — formatter output fits within budgets", () => {
   it("detailed list_trips is a small multiple of concise (at most 3x)", () => {
     const trips: TripPlanSummary[] = Array.from({ length: 10 }, (_, i) => ({
       id: i,
-      key: `trip-${i}`,
-      title: `Trip ${i}`,
+      key: `trip-${String(i)}`,
+      title: `Trip ${String(i)}`,
       startDate: "2026-05-01",
       endDate: "2026-05-08",
       placeCount: 10,
-      user: { id: 1, username: `user${i}` },
+      user: { id: 1, username: `user${String(i)}` },
       editedAt: "2026-04-01T00:00:00Z",
     }));
     const conciseLen = formatTripList(trips, "concise").length;

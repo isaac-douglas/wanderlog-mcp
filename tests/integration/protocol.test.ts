@@ -7,16 +7,18 @@ import { RestClient } from "../../src/transport/rest.ts";
 import { isPlaceBlock, type NoteBlock, type TripPlan } from "../../src/types.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
 import { shapeOf } from "../support/shape.ts";
+import { must } from "../support/must.ts";
+import { rawText } from "../support/raw-text.ts";
 
 /**
  * The facts about wanderlog.com that tests/support/fake-wanderlog.ts is built on. A failure
  * here means the fake, AGENTS.md and possibly the client are wrong about the real service.
  * The rate-limit frame is not checked: provoking it would mean hammering the service.
  */
-const FAKE = process.env.WANDERLOG_FAKE === "1";
+const FAKE = process.env["WANDERLOG_FAKE"] === "1";
 const BAD_COOKIE = "connect.sid=s%3Anot-a-real-session.invalid";
 
-type Frame = {
+interface Frame {
   a?: string;
   id?: string;
   v?: number;
@@ -25,14 +27,14 @@ type Frame = {
   op?: unknown[];
   error?: unknown;
   data?: { v: number; data: TripPlan };
-};
+}
 
-let session: LiveSession;
+let session: LiveSession | undefined;
 let tripKey: string;
 const sockets: WebSocket[] = [];
 
 function request(path: string, cookie?: string): Promise<Response> {
-  const { config } = session.ctx;
+  const { config } = must(session).ctx;
   return fetch(`${config.baseUrl}${path}`, {
     headers: {
       Cookie: cookie ?? config.cookieHeader,
@@ -44,8 +46,8 @@ function request(path: string, cookie?: string): Promise<Response> {
 
 /** A raw socket, to see exactly what the server says. It can only reach our own trip. */
 function openSocket(cookie?: string) {
-  session.assertOwned(tripKey);
-  const { config } = session.ctx;
+  must(session).assertOwned(tripKey);
+  const { config } = must(session).ctx;
   const ws = new WebSocket(
     `${config.wsBaseUrl}/api/tripPlans/wsOverall/${tripKey}?clientSchemaVersion=2`,
     {
@@ -58,12 +60,14 @@ function openSocket(cookie?: string) {
   );
   sockets.push(ws);
   const frames: Frame[] = [];
-  ws.on("message", (raw) => frames.push(JSON.parse(raw.toString()) as Frame));
-  ws.on("error", () => {});
+  ws.on("message", (raw) => frames.push(JSON.parse(rawText(raw)) as Frame));
+  ws.on("error", () => undefined);
   return {
     ws,
     frames,
-    send: (frame: object) => ws.send(JSON.stringify(frame)),
+    send: (frame: object) => {
+      ws.send(JSON.stringify(frame));
+    },
     /** The first frame received, past or future, that matches. */
     async next(what: string, matches: (frame: Frame) => boolean): Promise<Frame> {
       for (let waited = 0; waited < 10_000; waited += 25) {
@@ -83,11 +87,11 @@ async function subscribe() {
   socket.send({ a: "hs", id: null, protocol: 1, protocolMinor: 2 });
   await socket.next("hs", (f) => f.a === "hs");
   socket.send({ a: "s", c: "TripPlans", d: tripKey });
-  const snapshot = (await socket.next("subscribe", (f) => f.a === "s")).data!;
+  const snapshot = must((await socket.next("subscribe", (f) => f.a === "s")).data);
   let seq = 0;
   return {
     ...socket,
-    id: init.id!,
+    id: must(init.id),
     version: snapshot.v,
     trip: snapshot.data,
     /** Sends an op and waits for the server's ack or refusal of it. */
@@ -113,27 +117,30 @@ async function observe(what: string, path: string, cookie?: string) {
     body = undefined;
   }
   const shape = body === undefined ? "not JSON" : shapeOf(body);
-  console.log(`${what}: HTTP ${response.status} ${shape}`);
+  console.log(`${what}: HTTP ${String(response.status)} ${shape}`);
   return { status: response.status, body: body as Record<string, unknown> | undefined };
 }
 
-const defaultList = (trip: TripPlan) => findPlacesToVisitSection(trip)!.index;
+const defaultList = (trip: TripPlan) => must(findPlacesToVisitSection(trip)).index;
 
 const noteBlock = (id: number, value: string): NoteBlock => ({
   id,
   type: "note",
   text: { ops: [{ insert: `${value}\n` }] },
-  addedBy: { type: "user", userId: session.user.id },
+  addedBy: { type: "user", userId: must(session).user.id },
   attachments: [],
 });
 
 const insertNote = (trip: TripPlan, id: number) => [
-  { p: ["itinerary", "sections", defaultList(trip), "blocks", 0], li: noteBlock(id, `n${id}`) },
+  {
+    p: ["itinerary", "sections", defaultList(trip), "blocks", 0],
+    li: noteBlock(id, `n${String(id)}`),
+  },
 ];
 
 const noteIds = async () => {
-  const trip = await session.ctx.rest.getTrip(tripKey);
-  return trip.itinerary.sections[defaultList(trip)]!.blocks.map((block) => block.id);
+  const trip = await must(session).ctx.rest.getTrip(tripKey);
+  return must(trip.itinerary.sections[defaultList(trip)]).blocks.map((block) => block.id);
 };
 
 describe("Protocol facts the fake server relies on (live)", () => {
@@ -156,7 +163,7 @@ describe("Protocol facts the fake server relies on (live)", () => {
     const response = await request("/api/user");
     const body = (await response.json()) as Record<string, unknown>;
     expect(response.status).toBe(200);
-    expect(body.success).toBe(true);
+    expect(body["success"]).toBe(true);
     // Key names only: the body holds the account's email address
     expect(Object.keys(body)).toContain("user");
     expect(Object.keys(body)).not.toContain("payload");
@@ -165,9 +172,9 @@ describe("Protocol facts the fake server relies on (live)", () => {
   it("answers GET /api/user with a made-up cookie as a success with no user", async () => {
     const { status, body } = await observe("Bad cookie, /api/user", "/api/user", BAD_COOKIE);
     expect(status).toBe(200);
-    expect(body?.success).toBe(true);
+    expect(body?.["success"]).toBe(true);
     // Not the value: were the cookie somehow accepted, it would be an account
-    expect(body?.user === null).toBe(true);
+    expect(body?.["user"] === null).toBe(true);
   });
 
   it("refuses the trip list to a made-up cookie with 200 {success: false, error}", async () => {
@@ -177,21 +184,25 @@ describe("Protocol facts the fake server relies on (live)", () => {
       BAD_COOKIE,
     );
     expect(status).toBe(200);
-    expect(body?.success).toBe(false);
-    expect(typeof body?.error).toBe("string");
+    expect(body?.["success"]).toBe(false);
+    expect(typeof body?.["error"]).toBe("string");
   });
 
   // If this fails, an expired cookie passes the client's sign-in check
   it("does not count a bad cookie as signed in", async () => {
-    const stranger = new RestClient({ ...session.ctx.config, cookieHeader: BAD_COOKIE });
+    const stranger = new RestClient({ ...must(session).ctx.config, cookieHeader: BAD_COOKIE });
     await expect(stranger.getUser().then(() => "signed in")).rejects.toThrow(/session/i);
   });
 
   it("accepts a made-up cookie at the WebSocket upgrade", async () => {
     const socket = openSocket(BAD_COOKIE);
     const status = await new Promise((resolve) => {
-      socket.ws.on("unexpected-response", (_request, response) => resolve(response.statusCode));
-      socket.ws.on("open", () => resolve("accepted"));
+      socket.ws.on("unexpected-response", (_request, response) => {
+        resolve(response.statusCode);
+      });
+      socket.ws.on("open", () => {
+        resolve("accepted");
+      });
     });
     expect(status).toBe("accepted");
 
@@ -217,13 +228,13 @@ describe("Protocol facts the fake server relies on (live)", () => {
     const path = "/api/tripPlans/mcpnosuchtripkey?clientSchemaVersion=2";
     const { status, body } = await observe("Unknown trip", path);
     expect(status).toBe(200);
-    expect(body?.success).toBe(false);
-    expect(typeof body?.error).toBe("string");
-    expect(Boolean(body?.tripPlan)).toBe(false);
+    expect(body?.["success"]).toBe(false);
+    expect(typeof body?.["error"]).toBe("string");
+    expect(Boolean(body?.["tripPlan"])).toBe(false);
   });
 
   it("creates a trip with two default lists, a section per day, an empty budget and journal", async () => {
-    const trip = await session.ctx.rest.getTrip(tripKey);
+    const trip = await must(session).ctx.rest.getTrip(tripKey);
     // Headings of a new trip are Wanderlog's own, so safe to log
     const layout = trip.itinerary.sections.map((s) => `${s.type}/${s.mode}/"${s.heading}"`);
     console.log(`New trip sections: ${layout.join(", ")}`);
@@ -234,7 +245,7 @@ describe("Protocol facts the fake server relies on (live)", () => {
         (s.heading === "" || s.heading === "Places to visit"),
     );
     expect(defaultLists).toHaveLength(2);
-    expect(defaultLists[1]!.heading).toBe("");
+    expect(must(defaultLists[1]).heading).toBe("");
     const days = trip.itinerary.sections.filter((s) => s.mode === "dayPlan").map((s) => s.date);
     expect(days).toEqual(["2099-08-01", "2099-08-02"]);
     expect(trip.itinerary.budget?.expenses).toEqual([]);
@@ -300,8 +311,8 @@ describe("Protocol facts the fake server relies on (live)", () => {
       },
     ]);
     expect(reply.error).toBeUndefined();
-    const trip = await session.ctx.rest.getTrip(tripKey);
-    const note = trip.itinerary.sections[defaultList(trip)]!.blocks.find((b) => b.id === 401);
+    const trip = await must(session).ctx.rest.getTrip(tripKey);
+    const note = must(trip.itinerary.sections[defaultList(trip)]).blocks.find((b) => b.id === 401);
     expect((note as NoteBlock).text).toEqual({ ops: [{ insert: "x\n" }] });
   });
 
@@ -320,24 +331,24 @@ describe("Protocol facts the fake server relies on (live)", () => {
     expect((await second.submit(v, type("B"))).error).toBeUndefined();
     const received = await first.next("broadcast", (f) => f.a === "op" && f.src === second.id);
 
-    const { o } = received.op![0] as { o: unknown };
+    const { o } = must(received.op)[0] as { o: unknown };
     expect(Array.isArray((o as { ops?: unknown } | undefined)?.ops)).toBe(true);
   });
 
   describe("after add_place", () => {
     beforeAll(async () => {
-      const added = await addPlace(session.ctx, {
+      const added = await addPlace(must(session).ctx, {
         trip_key: tripKey,
         place: "Castelo de São Jorge",
         day: "day 1",
         note: "Bring water",
       });
-      if (added.isError) throw new Error(`add_place failed: ${added.content[0]!.text}`);
+      if (added.isError) throw new Error(`add_place failed: ${must(added.content[0]).text}`);
     });
 
     const addedPlace = async () => {
-      const trip = await session.ctx.rest.getTrip(tripKey);
-      const block = trip.itinerary.sections.flatMap((s) => s.blocks).find(isPlaceBlock)!;
+      const trip = await must(session).ctx.rest.getTrip(tripKey);
+      const block = must(trip.itinerary.sections.flatMap((s) => s.blocks).find(isPlaceBlock));
       return { trip, block };
     };
 
@@ -350,7 +361,7 @@ describe("Protocol facts the fake server relies on (live)", () => {
     it.fails("keeps our cached placeCount in step", async () => {
       // Time for the server to tell us, if it ever does
       await sleep(3_000);
-      const cached = await session.ctx.tripCache.get(tripKey);
+      const cached = await must(session).ctx.tripCache.get(tripKey);
       expect(cached.placeCount).toBe(1);
     });
 

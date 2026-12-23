@@ -8,39 +8,71 @@ import type { AppContext } from "../../src/context.ts";
 
 describe("validateTimeInputs", () => {
   it("accepts valid times and ranges", () => {
-    expect(() => validateTimeInputs("09:00")).not.toThrow();
-    expect(() => validateTimeInputs("00:00")).not.toThrow();
-    expect(() => validateTimeInputs("23:59")).not.toThrow();
-    expect(() => validateTimeInputs("09:00", "11:30")).not.toThrow();
+    expect(() => {
+      validateTimeInputs("09:00");
+    }).not.toThrow();
+    expect(() => {
+      validateTimeInputs("00:00");
+    }).not.toThrow();
+    expect(() => {
+      validateTimeInputs("23:59");
+    }).not.toThrow();
+    expect(() => {
+      validateTimeInputs("09:00", "11:30");
+    }).not.toThrow();
   });
 
   it("rejects invalid hours or minutes", () => {
-    expect(() => validateTimeInputs("24:00")).toThrow(WanderlogValidationError);
-    expect(() => validateTimeInputs("25:00")).toThrow(WanderlogValidationError);
-    expect(() => validateTimeInputs("09:60")).toThrow(WanderlogValidationError);
-    expect(() => validateTimeInputs("09:99")).toThrow(WanderlogValidationError);
-    expect(() => validateTimeInputs("abc:12")).toThrow(WanderlogValidationError);
+    expect(() => {
+      validateTimeInputs("24:00");
+    }).toThrow(WanderlogValidationError);
+    expect(() => {
+      validateTimeInputs("25:00");
+    }).toThrow(WanderlogValidationError);
+    expect(() => {
+      validateTimeInputs("09:60");
+    }).toThrow(WanderlogValidationError);
+    expect(() => {
+      validateTimeInputs("09:99");
+    }).toThrow(WanderlogValidationError);
+    expect(() => {
+      validateTimeInputs("abc:12");
+    }).toThrow(WanderlogValidationError);
   });
 
   it("rejects a non-chronological time range", () => {
-    expect(() => validateTimeInputs("11:30", "09:00")).toThrow(WanderlogValidationError);
-    expect(() => validateTimeInputs("09:00", "09:00")).toThrow(WanderlogValidationError);
+    expect(() => {
+      validateTimeInputs("11:30", "09:00");
+    }).toThrow(WanderlogValidationError);
+    expect(() => {
+      validateTimeInputs("09:00", "09:00");
+    }).toThrow(WanderlogValidationError);
   });
 
   it("does not range-check when only one bound is given", () => {
-    expect(() => validateTimeInputs("11:30")).not.toThrow();
-    expect(() => validateTimeInputs(undefined, "09:00")).not.toThrow();
+    expect(() => {
+      validateTimeInputs("11:30");
+    }).not.toThrow();
+    expect(() => {
+      validateTimeInputs(undefined, "09:00");
+    }).not.toThrow();
   });
 });
 
 describe("validateDateRange", () => {
   it("accepts start before or equal to end", () => {
-    expect(() => validateDateRange("2026-05-03", "2026-05-08")).not.toThrow();
-    expect(() => validateDateRange("2026-05-03", "2026-05-03")).not.toThrow();
+    expect(() => {
+      validateDateRange("2026-05-03", "2026-05-08");
+    }).not.toThrow();
+    expect(() => {
+      validateDateRange("2026-05-03", "2026-05-03");
+    }).not.toThrow();
   });
 
   it("rejects start after end", () => {
-    expect(() => validateDateRange("2026-05-10", "2026-05-05")).toThrow(WanderlogValidationError);
+    expect(() => {
+      validateDateRange("2026-05-10", "2026-05-05");
+    }).toThrow(WanderlogValidationError);
   });
 });
 
