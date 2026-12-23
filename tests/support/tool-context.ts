@@ -3,7 +3,10 @@
 // the real transport use harness.ts.
 // Unlike the real cache: getEntry returns the same entry even after invalidate (which is
 // only recorded), and entry.version never moves.
+// A refused op reaches the test as a tool error with `submitted` still empty, so a refusal test must
+// compare the whole message: "is an error, nothing sent" is also true of an op the server refused.
 import type { AppContext } from "../../src/context.ts";
+import { WanderlogError } from "../../src/errors.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import type { ToolResult } from "../../src/tools/tool-result.ts";
 import type { Geo, PlaceData, TripPlan } from "../../src/types.ts";
@@ -39,6 +42,10 @@ export function toolContext(trip: TripPlan, options: ContextOptions = {}): ToolC
     isSubscribed: true,
     version: 1,
     submit(ops: Json0Op[]) {
+      // The real client's own refusal
+      if (ops.length === 0) {
+        throw new WanderlogError("Cannot submit an empty op array", "empty_op");
+      }
       // Throws on an op the server would refuse, whatever `apply` does with it
       applyStrict(
         entry.snapshot,
