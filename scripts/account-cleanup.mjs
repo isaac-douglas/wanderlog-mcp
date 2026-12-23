@@ -8,7 +8,8 @@
 //
 // Exit codes:
 //   0  dry run passed, or removal verified: not listed, not a member, owner and members unchanged
-//   1  aborted before the removal request, or the reads show it failed or changed other members
+//   1  aborted before the removal request, or the reads show it failed, changed other members, or
+//      left the trip marked deleted
 //   2  the account lost access, so whether the trip and its other members are intact is unknown
 //      (a deleted trip looks the same): ask the owner
 //   3  inconclusive after the removal request: check by hand before running again
@@ -149,7 +150,7 @@ async function readLists(api) {
     if (!trips.every((t) => Number.isInteger(t?.id))) throw new Abort("a listed trip has no id");
     return /** @type {Listed[]} */ (trips);
   });
-  return { own: /** @type {Listed[]} */ (lists[0]), all: lists.flat() };
+  return lists.flat();
 }
 
 // No registerView: looking must not change anything
@@ -194,7 +195,7 @@ function membership(value, userId) {
  * @param {Log} log
  */
 async function findTrip(api, userId, log) {
-  const { own, all } = await readLists(api);
+  const all = await readLists(api);
   // By id: one trip can be listed under more than one key
   const trips = /** @type {Map<number, string>} */ (new Map());
   for (const t of all) {
@@ -217,12 +218,9 @@ async function findTrip(api, userId, log) {
 
   const { id, key } = match;
   const isMatch = (/** @type {Listed} */ t) => t.id === id || t.key === key;
-  return {
-    id,
-    key,
-    listedAsOwn: own.some(isMatch),
-    listedOwners: all.filter(isMatch).map((t) => t.user?.id),
-  };
+  // Which list holds it says nothing about ownership: `ownTripPlans` also holds trips the account
+  // only edits (seen in a dry run), and the web app decides for each card from the trip's owner
+  return { id, key, listedOwners: all.filter(isMatch).map((t) => t.user?.id) };
 }
 
 /**
@@ -238,14 +236,15 @@ async function confirmNotOwner(api, firstUserId, match, log) {
   const found = membership(tripPlan, userId);
   const notOwner = found.ownerId !== userId;
   const others = found.otherIds.length > 0;
+  const namesAnother = match.listedOwners.every((id) => Number.isInteger(id) && id !== userId);
   log(`account is not the owner: ${String(notOwner)}`);
+  log(`listing entry names another owner: ${String(namesAnother)}`);
   log(`owner is listed as a member: ${String(found.ownerIsEditor)}`);
   log(`other members present: ${String(others)}`);
 
   if (userId !== firstUserId) throw new Abort("the signed-in user changed");
   if (tripPlan?.id !== match.id) throw new Abort("a trip does not have its listed id");
   if (!notOwner) throw new Abort("the account owns the trip");
-  if (match.listedAsOwn) throw new Abort("the trip is listed as the account's own");
   if (!match.listedOwners.every((id) => id === found.ownerId)) {
     throw new Abort("the trip lists do not agree on the owner");
   }
@@ -264,7 +263,7 @@ async function confirmNotOwner(api, firstUserId, match, log) {
  */
 async function verify(api, before, log) {
   const { userId } = before;
-  const listed = (await readLists(api)).all.some((t) => t.id === before.id || t.key === before.key);
+  const listed = (await readLists(api)).some((t) => t.id === before.id || t.key === before.key);
   const response = await readTrip(api, before.key);
   // A session that died would show empty lists and refuse the trip, which looks like success
   await readUser(api);
@@ -277,8 +276,9 @@ async function verify(api, before, log) {
   if (succeeded(response)) {
     const { tripPlan } = /** @type {Body} */ (response.body);
     const after = membership(tripPlan, userId);
+    if (tripPlan?.id !== before.id) throw new Abort("a trip does not have its listed id");
     log("trip still readable: true");
-    const trashed = Boolean(tripPlan?.deletedAt);
+    const trashed = Boolean(tripPlan.deletedAt);
     log(`trip marked deleted: ${String(trashed)}`);
     if (trashed) return NOT_VERIFIED;
     log(`account still a member: ${String(after.member)}`);
