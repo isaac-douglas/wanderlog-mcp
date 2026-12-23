@@ -113,6 +113,12 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 - "remove_journal deletes the stop" failed: the stop was still there when read back. It passed in the first two runs. Cause unknown; a lost write by the service or a stale read are candidates. Investigate with the write-verification work.
 
+## Trip membership and leaving, 2026-12-23
+
+- Observed live: `ownTripPlans` in `GET /api/tripPlans/home` includes trips the account only edits, so being listed there does not mean owning the trip. Compare the entry's `user.id`, or the trip's `userId`, with the signed-in user.
+- From the site's code, not yet observed live: "Leave trip" sends the same `DELETE /api/tripPlans/{key}` as deleting a trip, and the server decides which by ownership.
+- Observed live: a trip can be read with its key alone, without signing in, and each such read raises `viewCount`.
+
 ## Found while applying the strictest lint set (behaviour left as it was)
 
 - `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
