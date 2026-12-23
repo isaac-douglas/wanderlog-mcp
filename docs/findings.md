@@ -27,16 +27,20 @@ Still open:
 - #11 concise cuts notes and shows 5 checklist items (formatters/trip-summary.ts:199,223,250); detailed is complete
 - #12 tick/edit OK; no add/remove item
 - #13 previews cut at 57 chars; no-op edit says "Updated" (tools/edit-note.ts:79,268)
-- #14 phantom duplicates after concurrent writes (transport/sharedb.ts:305-319); add_place notes stored "n\n\n" (tools/add-place.ts:217)
+- #14 add_place notes stored "n\n\n" (tools/add-place.ts:217)
 - #15 URLs ending in ")" lose it (rich-text.ts:21,23)
 
 Serious:
 
-1. After near-simultaneous writes from two processes, one client saw a note twice, then 7 add_notes failed "Referenced element is out of bounds" and it never recovered. Suspects: no version dedupe of remote ops; ws_op_rejected doesn't invalidate the cache (tools/shared.ts:91).
+1. After near-simultaneous writes from two processes, one client saw a note twice, then 7 add_notes failed "Referenced element is out of bounds" and it never recovered. Version dedupe of remote ops is fixed; ws_op_rejected still doesn't invalidate the cache (tools/shared.ts:91).
 2. The live service itself can lose acked writes, or store a rejected one, on simultaneous commits. Verify after conflicts.
 
 Minor: renaming "Places to visit" fails as a "system section" (update-section.ts:67); "Notes" counts as a custom list when reordering.
 Not tested: website UI edits, rate limiting, socket drop mid-write.
+
+## ShareDB versions (sharedb 9.0.0 client, `lib/client/doc.js`)
+
+The client now follows it for remote ops: below our version is a redelivery (ignored), above it is a gap. Upstream fetches the missed ops; we have never seen Wanderlog answer a fetch, so we drop the trip and subscribe afresh on a new socket, on the next use and never while a write is in flight. An op frame with an empty `op` still takes a version.
 
 ## Decided 2026-12-22: guard against Wanderlog's own flakiness (build in the fix phase)
 
@@ -51,8 +55,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
 
-1. transport/sharedb.ts:305-320 redelivered remote op applied twice; later appends rejected (matches live bug 1)
-2. same + tools/shared.ts:76 racing writes leave cache wrong (own op applied unrebased)
+2. tools/shared.ts:76 racing writes leave cache wrong (own op applied unrebased)
 3. tools/shared.ts:91 conflict that did apply isn't invalidated; stale read
 4. tools/add-place.ts:199-241 failure between ops leaves a half-written place
 5. tools/add-place.ts:206 extra newline in note

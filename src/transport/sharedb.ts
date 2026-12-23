@@ -62,6 +62,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   private seqCounter = 0;
   private snapshot?: TripPlan;
   private _version = 0;
+  /** Our copy of the document is known to have missed something. */
+  private diverged = false;
   private subscribed = false;
   private subscribePending:
     | {
@@ -91,6 +93,14 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
 
   get isSubscribed(): boolean {
     return this.subscribed;
+  }
+
+  /**
+   * The copy built from our events is behind the server's and only a new snapshot can repair it.
+   * Held back while a write is in flight, since dropping this client would fail the write.
+   */
+  get needsRefetch(): boolean {
+    return this.diverged && this.pendingOps.size === 0;
   }
 
   private url(): string {
@@ -314,10 +324,24 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       return;
     }
 
-    if (frame.op && frame.op.length > 0) {
-      this._version = frame.v + 1;
-      this.emit("remoteOp", frame.op, this._version);
+    this.receiveRemoteOp(frame);
+  }
+
+  // As ShareDB's own client does (lib/client/doc.js, _handleOp): an op below our version is a
+  // redelivery, one above it means we missed some and must not guess what they were.
+  private receiveRemoteOp({ v, op }: OpFrame): void {
+    if (v < this._version) return;
+    if (v > this._version) {
+      this.diverged = true;
+      return;
     }
+    // An op nobody hears (it can share a packet with the subscribe ack) leaves the version
+    // where the snapshot is, so the server still transforms what we send next.
+    if (op && op.length > 0 && !this.emit("remoteOp", op, v + 1)) {
+      this.diverged = true;
+      return;
+    }
+    this._version = v + 1;
   }
 
   private failAllPending(err: Error): void {
@@ -421,6 +445,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
 
     this.snapshot = ack.data.data;
     this._version = ack.data.v;
+    this.diverged = false;
     this.subscribed = true;
     return this.snapshot;
   }

@@ -16,6 +16,8 @@ export interface CacheEntry {
   closedListener: (code: number) => void;
 }
 
+const isLive = ({ client }: CacheEntry) => client.isSubscribed && !client.needsRefetch;
+
 /**
  * Live trip cache. On first access, validates the trip exists via REST
  * (fast 404 path for bad keys), then subscribes via ShareDBPool for live
@@ -47,7 +49,7 @@ export class TripCache {
    */
   async read(tripKey: string, timeoutMs = COLD_READ_TIMEOUT_MS): Promise<TripPlan> {
     const warm = this.entries.get(tripKey);
-    if (warm?.client.isSubscribed) return warm.snapshot;
+    if (warm && isLive(warm)) return warm.snapshot;
 
     const subscribe = this.ensureEntry(tripKey);
     let timer: NodeJS.Timeout | undefined;
@@ -79,7 +81,7 @@ export class TripCache {
   private async ensureEntry(tripKey: string): Promise<CacheEntry> {
     const existing = this.entries.get(tripKey);
     if (existing) {
-      if (existing.client.isSubscribed) return existing;
+      if (isLive(existing)) return existing;
       this.deleteEntry(tripKey);
     }
 

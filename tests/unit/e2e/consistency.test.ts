@@ -131,9 +131,7 @@ describe("reads see other people's edits", () => {
     await w.expectInSync(KEY);
   });
 
-  // BUG: sharedb.ts handleOpFrame applies every op frame without checking `v`, so a redelivered
-  // remote op is applied twice and the cache grows a phantom block.
-  it.fails("applies a remote op delivered twice only once", async () => {
+  it("applies a remote op delivered twice only once", async () => {
     const w = await world();
     await readTrip(w);
 
@@ -142,8 +140,8 @@ describe("reads see other people's edits", () => {
     await w.expectInSync(KEY);
   });
 
-  // BUG: same cause; every later append is then computed past the end and rejected for good.
-  it.fails("can still write after a remote op was delivered twice", async () => {
+  // Every later append used to be computed past the end and rejected for good
+  it("can still write after a remote op was delivered twice", async () => {
     const w = await world();
     await readTrip(w);
     await w.remoteEdit(KEY, insertNote(S.day2, "Once"), 2);
@@ -151,6 +149,39 @@ describe("reads see other people's edits", () => {
     await addNote(w, "first try");
 
     expect(await addNote(w, "second try")).toEqual(added("second try"));
+    await w.expectInSync(KEY);
+  });
+
+  it("refetches the trip when an op never arrives and a later one does", async () => {
+    const w = await world();
+    await readTrip(w);
+
+    await w.remoteEdit(KEY, insertNote(S.day2, "Missed"), 0);
+    await w.remoteEdit(KEY, insertNote(S.food, "Seen"));
+
+    const read = await readTrip(w);
+    expect(read).toContain("📝 Missed");
+    expect(read).toContain("📝 Seen");
+    expect(w.fake.subscribeCount).toBe(2);
+    await w.expectInSync(KEY);
+  });
+
+  it("lets a write in flight finish when a read finds the cache behind", async () => {
+    const w = await world();
+    await readTrip(w);
+    let release: (() => void) | undefined;
+    w.fake.beforeNextOp(() => new Promise<void>((resolve) => (release = resolve)));
+    const pending = addNote(w, "Ours");
+    await until(() => release !== undefined);
+    await w.remoteEdit(KEY, insertNote(S.day2, "Missed"), 0);
+    await w.remoteEdit(KEY, insertNote(S.food, "Seen"));
+
+    await readTrip(w);
+    must(release)();
+
+    expect(await pending).toEqual(added("Ours"));
+    expect(await readTrip(w)).toContain("📝 Ours");
+    await w.expectInSync(KEY);
   });
 });
 
@@ -242,8 +273,7 @@ describe("concurrent writes", () => {
     });
   });
 
-  // BUG: the server resends the op we missed; sharedb.ts applies it a second time.
-  it.fails("keeps the cache correct when a remote edit races our write", async () => {
+  it("keeps the cache correct when a remote edit races our write", async () => {
     const w = await world();
 
     await raceElsewhere(w);
