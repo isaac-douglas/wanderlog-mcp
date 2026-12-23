@@ -528,3 +528,19 @@ describe("replaceInDelta – a link with stray punctuation", () => {
     ]);
   });
 });
+
+describe("replaceInDelta – what is typed right against a URL", () => {
+  const map = "https://maps.x/y";
+
+  it("keeps its link when only the character before it changes", () => {
+    expect(edit([t("See "), url(map), t("\n")], `See ${map}`, `See:${map}`)).toEqual([
+      t("See:"),
+      url(map),
+      t("\n"),
+    ]);
+  });
+
+  it("unlinks it when the match starts with it, as typing that would", () => {
+    expect(edit([url(map), t("\n")], map, `x${map}`)).toEqual([t(`x${map}\n`)]);
+  });
+});
