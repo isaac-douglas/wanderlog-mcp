@@ -977,12 +977,30 @@ describe("offer projection edges", () => {
   });
 });
 
+describe("facets", () => {
+  it("counts nothing for a property that reports nothing", () => {
+    expect(aggregateFacets([bare("x")])).toEqual({
+      hotel_classes: {},
+      amenities: {},
+      lodging_types: {},
+      accommodation_types: {},
+      sources: {},
+      price_buckets: [],
+    });
+  });
+});
+
 describe("price buckets", () => {
   const priced = (amounts: number[]) =>
     amounts.map((amount) => bare(String(amount), { priceRates: [rate(amount, "Google")] }));
 
   it("splits unsorted prices at the quartiles", () => {
-    const f = aggregateFacets(priced([80, 10, 50, 30, 70, 20, 60, 40]));
+    // Offers with no price must not take up places in the ranking
+    const f = aggregateFacets([
+      bare("none"),
+      ...priced([80, 10, 50, 30, 70, 20, 60, 40]),
+      bare("none either"),
+    ]);
 
     expect(f.price_buckets).toEqual([
       { min: 10, max: 30, count: 2 },

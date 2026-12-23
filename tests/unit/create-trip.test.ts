@@ -76,6 +76,7 @@ describe("create_trip", () => {
       { name: "Washington, D.C.", countryName: null },
       "Washington, D.C.",
     ],
+    ["an unspaced comma and no country", { name: "A,B", countryName: null }, "A,B"],
   ])("labels a place with %s", async (_case, change, label) => {
     const world = setup([{ ...LISBON, ...change }]);
 
