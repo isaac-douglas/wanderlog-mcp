@@ -51,6 +51,7 @@ const clock: [unknown[], unknown[]] = [
   ["00:00", "09:59", "19:30", "20:00", "23:59"],
   ["24:00", "9:00", "12:60", "x12:00", "12:000"],
 ];
+// Shape only: the journal tools let 99:99 through (a bug, see impossible-dates.test.ts)
 const journalClock: [unknown[], unknown[]] = [["07:05"], ["7:05", "x07:05", "07:050", "0705"]];
 const airport: [unknown[], unknown[]] = [
   ["EWR", "lis"],
@@ -246,7 +247,13 @@ describe("refusal wording", () => {
   });
 
   it("covers every date, time and airport parameter", () => {
-    expect(worded).toHaveLength(34);
+    const named = Object.entries(RULES).flatMap(([tool, rules]) =>
+      Object.keys(rules)
+        .filter((field) => /(^|_)(date|time|airport)$|^check_(in|out)$/.test(field))
+        .map((field) => `${tool}.${field}`),
+    );
+
+    expect(worded.map(([tool, field]) => `${tool}.${field}`)).toEqual(named);
   });
 });
 

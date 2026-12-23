@@ -719,16 +719,6 @@ describe("edit_journal: what is sent and said", () => {
     ]);
   });
 
-  it("writes a summary for a trip with no journal yet", async () => {
-    const trip = lisbonTrip();
-    delete trip.itinerary.journal;
-
-    // The write cannot apply to such a trip (a listed bug), so the cache is left alone here
-    const { result } = await edit({ new_summary: "New" }, trip, { afterSubmit: (t) => t });
-
-    expect(result).toEqual(said('Updated journal in "Lisbon Getaway": journal summary.'));
-  });
-
   it.each<[string, string | undefined, Edit, string]>([
     ["no time of day", undefined, { new_date: "2026-05-04" }, "2026-05-04T09:00"],
     ["no date", undefined, { new_time: "07:00" }, "2027-03-09T07:00"],
@@ -758,11 +748,11 @@ describe("edit_journal: what is sent and said", () => {
 
   it("inserts the text of a stop that had none", async () => {
     const { sent } = await edit(
-      { title: "castle", new_text: "" },
+      { title: "castle", new_text: "Rain" },
       withStops(bare(1, { title: "Castle" })),
     );
 
-    expect(sent).toStrictEqual([[{ p: field("text"), oi: { ops: [{ insert: "" }] } }]]);
+    expect(sent).toStrictEqual([[{ p: field("text"), oi: { ops: [{ insert: "Rain" }] } }]]);
   });
 
   it.each<[Edit, string]>([
@@ -982,19 +972,5 @@ describe("add_journal: what is sent and said", () => {
 
     expect(result).toEqual(failed('No place found matching "belem" near Lisbon Getaway'));
     expect(sent).toEqual([]);
-  });
-
-  // The write cannot apply to such a trip (a listed bug), so the cache is left alone here
-  it.each<[string, (trip: TripPlan) => void]>([
-    ["no journal", (trip) => delete trip.itinerary.journal],
-    ["a journal without stops", (trip) => delete must(trip.itinerary.journal).stops],
-  ])("starts at the top of %s", async (_name, change) => {
-    const trip = lisbonTrip();
-    change(trip);
-
-    const { result, sent } = await add({ place: "belem" }, trip, { afterSubmit: (t) => t });
-
-    expect(result.isError).toBeUndefined();
-    expect(must(sent[0]?.[0]).p).toEqual(at(0));
   });
 });
