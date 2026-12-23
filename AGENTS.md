@@ -109,6 +109,7 @@ ESLint runs typescript-eslint's `strictTypeChecked` and `stylisticTypeChecked` s
 
 - No `!`. Restructure so the type follows, or use `defined(value, what)` (`src/guards.ts`) where the code already guarantees the value. `nonEmpty` covers fallbacks that must also replace an empty string.
 - An "unnecessary condition" on data from Wanderlog usually means the type claims too much. Loosen the type (where needed, on a parameter); don't delete the guard (invariant 1).
+- In tests, use `must(value)` (`tests/support/must.ts`), not `defined`: a mutant in `src` must not be able to change what a test checks.
 - A disable is for a rule that is wrong on that one line, with the reason after `--`. Unused disables are errors.
 
 ## Testing
