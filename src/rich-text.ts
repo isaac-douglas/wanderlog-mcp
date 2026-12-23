@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import type { QuillDelta } from "./types.js";
+import type { Json0Op } from "./ot/apply.js";
+import type { QuillDelta, RichText } from "./types.js";
 import { defined } from "./guards.js";
 
 export interface DeltaOp {
@@ -19,9 +20,11 @@ export const NOTE_MARKDOWN_HINT =
   "Supports Markdown: **bold**, _italic_, ~~strike~~, <u>underline</u>, [label](https://…) links (bare URLs become links), and lines starting with '- ' or '1. ' as bullet or numbered lists, indented two spaces per level. Escape a literal marker with a backslash.";
 
 const ESCAPABLE = "\\*_~<[]-.";
-const MARKDOWN_LINK = /^\[((?:\\.|[^\]\\])+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/;
+// The URL may hold parentheses in pairs, as Wikipedia's do
+const MARKDOWN_LINK =
+  /^\[((?:\\.|[^\]\\])+)\]\(((?:https?:\/\/|mailto:)(?:\([^\s()]*\)|[^\s)])+)\)/;
 const BARE_URL = /^https?:\/\/[^\s<>]+/;
-const URL_TRAILING_PUNCTUATION = /[.,;:!?'")\]]+$/;
+const URL_TRAILING_PUNCTUATION = /[.,;:!?'"]/;
 const LIST_LINE = /^((?: {2})*)(?:[-*] |(\d+)\. )/;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
@@ -103,7 +106,7 @@ function parseInline(src: string, attrs: Attributes, ops: DeltaOp[]): void {
     if (ch === "h" && !attrs["link"] && (i === 0 || /[\s(]/.test(src.charAt(i - 1)))) {
       const match = BARE_URL.exec(rest);
       if (match) {
-        const url = match[0].replace(URL_TRAILING_PUNCTUATION, "");
+        const url = trimUrl(match[0]);
         flush();
         pushInsert(ops, url, { ...attrs, link: url });
         i += url.length;
@@ -115,6 +118,17 @@ function parseInline(src: string, attrs: Attributes, ops: DeltaOp[]): void {
     i++;
   }
   flush();
+}
+
+/**
+ * A URL without what follows it in a sentence. A closing bracket stays when the
+ * URL opens it, and goes when it closes something around the URL.
+ */
+function trimUrl(url: string): string {
+  const last = url.slice(-1);
+  const opener = last === ")" ? "(" : last === "]" ? "[" : undefined;
+  const closesOutside = opener !== undefined && url.split(last).length > url.split(opener).length;
+  return closesOutside || URL_TRAILING_PUNCTUATION.test(last) ? trimUrl(url.slice(0, -1)) : url;
 }
 
 interface Span {
@@ -213,9 +227,45 @@ function pushOp(ops: DeltaOp[], op: DeltaOp): void {
   ops.push(op.attributes ? { ...op, attributes: { ...op.attributes } } : { ...op });
 }
 
-export function deltaPlainText(delta: QuillDelta | DeltaOp[] | undefined): string {
-  const ops = Array.isArray(delta) ? delta : (delta?.ops ?? []);
-  return ops.map((op) => (typeof op.insert === "string" ? op.insert : "")).join("");
+/**
+ * The ops of stored rich text or of a rich-text payload, which come as a bare
+ * array or as `{ops: [...]}`. Everything that reads either goes through here.
+ */
+export function deltaOps(value: unknown): DeltaOp[] {
+  if (Array.isArray(value)) return value as DeltaOp[];
+  // Junk under `ops` is passed on, so that the formatter still reports the block as malformed
+  return (value as { ops?: DeltaOp[] } | null | undefined)?.ops ?? [];
+}
+
+export function isRichText(value: unknown): boolean {
+  return (
+    Array.isArray(value) || Array.isArray((value as { ops?: unknown } | null | undefined)?.ops)
+  );
+}
+
+export function toDelta(value: unknown): QuillDelta {
+  return { ops: deltaOps(value) };
+}
+
+/** `ops` wrapped the way `stored` is, so that writing it back keeps the field's shape. */
+export function inShapeOf(stored: unknown, ops: DeltaOp[]): RichText {
+  return Array.isArray(stored) ? ops : { ops };
+}
+
+/**
+ * The op that applies `change` to the rich text at `path`. A rich-text subtype
+ * op leaves `{ops}` behind, so a field stored as a bare array is replaced whole.
+ */
+export function richTextEdit(path: Json0Op["p"], stored: unknown, change: DeltaOp[]): Json0Op {
+  return Array.isArray(stored)
+    ? { p: path, od: stored, oi: composeDelta(deltaOps(stored), change) }
+    : { p: path, t: "rich-text", o: change };
+}
+
+export function deltaPlainText(delta: RichText | DeltaOp[] | undefined): string {
+  return deltaOps(delta)
+    .map((op) => (typeof op.insert === "string" ? op.insert : ""))
+    .join("");
 }
 
 interface Segment {
@@ -232,9 +282,9 @@ interface Line {
  * edited and written back without losing its formatting. Embeds, and indents
  * on lines that aren't list items, have no Markdown form and are dropped.
  */
-export function deltaToMarkdown(delta: QuillDelta | undefined): string {
+export function deltaToMarkdown(delta: RichText | undefined): string {
   const lines: Line[] = [{ segments: [] }];
-  for (const op of delta?.ops ?? []) {
+  for (const op of deltaOps(delta)) {
     if (typeof op.insert !== "string") continue;
     const attributes = op.attributes ?? {};
     op.insert.split("\n").forEach((part, index) => {
@@ -400,4 +450,227 @@ export function composeDelta(document: DeltaOp[], change: DeltaOp[]): DeltaOp[] 
   while (iterator.hasNext()) pushOp(result, iterator.next(Number.POSITIVE_INFINITY));
 
   return result.map((op) => (op.attributes === undefined ? { insert: op.insert } : op));
+}
+
+/** Stands for an image or other embed: nothing a caller would search for. */
+const EMBED = "\uFFFC";
+
+interface Unit {
+  text: string;
+  attributes: Attributes;
+}
+
+/** A document character by character, an embed counting as one. */
+function units(ops: DeltaOp[]): Unit[] {
+  return ops.flatMap((op) => {
+    const attributes = op.attributes ?? {};
+    if (typeof op.insert === "string") {
+      return Array.from(op.insert, (text) => ({ text, attributes }));
+    }
+    return op.insert === undefined ? [] : [{ text: EMBED, attributes }];
+  });
+}
+
+const textOf = (list: Unit[]): string => list.map((unit) => unit.text).join("");
+
+/** The document's text with offsets in Quill units, as a rich-text op counts them. */
+export function quillText(ops: DeltaOp[]): string {
+  return textOf(units(ops));
+}
+
+/** Whether keeping `old` gives the character every format `next` asks for. */
+function keeps(old: Unit | undefined, next: Unit | undefined, typed: Set<Unit>): boolean {
+  if (!next || old?.text !== next.text) return false;
+  return Object.entries(next.attributes).every(([key, value]) => {
+    const stored = old.attributes[key];
+    // A bare URL as typed asks for no more than a target that differs by a
+    // slash, or by the punctuation typing would leave off
+    return (
+      stored === value ||
+      stored === `${String(value)}/` ||
+      (typed.has(next) && typeof stored === "string" && trimUrl(stored) === value)
+    );
+  });
+}
+
+/** The index of the unit at `offset` of the text. */
+function unitAt(list: Unit[], offset: number): number {
+  let index = 0;
+  for (let at = 0; at < offset; index++) at += defined(list[index]).text.length;
+  return index;
+}
+
+/** A link written as its own URL, give or take a closing slash on the target. */
+interface UrlRun {
+  start: number;
+  end: number;
+  text: string;
+  link: string;
+}
+
+function urlRuns(list: Unit[]): UrlRun[] {
+  const runs: UrlRun[] = [];
+  let start = 0;
+  list.forEach((unit, index) => {
+    const { link } = unit.attributes;
+    if (list[index + 1]?.attributes["link"] === link) return;
+    const end = index + 1;
+    const text = textOf(list.slice(start, end));
+    if ((link === text || link === `${text}/`) && BARE_URL.exec(text)?.[0] === text) {
+      runs.push({ start, end, text, link });
+    }
+    start = end;
+  });
+  return runs;
+}
+
+// Where markdownToDelta would link one: at the start, or after a space or "("
+const URL_IN_TEXT = /(?<![^\s(])https?:\/\/[^\s<>]+/g;
+
+/** The formats each unit of `segment` should have so that exactly its URLs are linked. */
+function linkUrls(segment: Unit[], fixed: Set<Unit>, runs: UrlRun[]): Attributes[] {
+  // Text under a link of its own is no part of a URL around it
+  const text = segment.map((unit) => (fixed.has(unit) ? " ".repeat(unit.text.length) : unit.text));
+  const found = Array.from(text.join("").matchAll(URL_IN_TEXT), (match) => {
+    const trimmed = trimUrl(match[0]);
+    // A URL the edit left as it was stays as stored: closing slash on the
+    // target, punctuation of its own at the end, and all
+    const run = runs.find(
+      (each) => match[0].startsWith(each.text) && trimUrl(each.text) === trimmed,
+    );
+    const url = run?.text ?? trimmed;
+    return { start: match.index, end: match.index + url.length, link: run?.link ?? url };
+  });
+  let at = 0;
+  return segment.map((unit) => {
+    const offset = at;
+    at += unit.text.length;
+    if (fixed.has(unit)) return unit.attributes;
+    const rest = { ...unit.attributes };
+    delete rest["link"];
+    const url = found.find((each) => offset >= each.start && offset < each.end);
+    return url ? { ...rest, link: url.link } : rest;
+  });
+}
+
+/**
+ * The change that replaces `length` units at `start` with `markdown`. Words
+ * left unchanged at either end are not touched, so they keep their formatting;
+ * what differs takes the formatting of the text where it starts, under any of
+ * its own. Where a link written as its own URL is edited, what is then a URL is
+ * linked and the rest is not. Returns no ops when nothing would change.
+ */
+export function replaceInDelta(
+  document: DeltaOp[],
+  start: number,
+  length: number,
+  markdown: string,
+): DeltaOp[] {
+  const all = units(document);
+  const first = unitAt(all, start);
+  const old = all.slice(first, unitAt(all, start + length));
+  const next = units(markdownToDelta(markdown, { blocks: false }));
+
+  // The units of the URLs typed bare, which ask for a link only by being URLs
+  const typed = new Set(urlRuns(next).flatMap((run) => next.slice(run.start, run.end)));
+  const shorter = Math.min(old.length, next.length);
+  let head = 0;
+  while (keeps(old[head], next[head], typed)) head++;
+  let tail = 0;
+  while (tail < shorter - head && keeps(old.at(-1 - tail), next.at(-1 - tail), typed)) tail++;
+
+  const from = first + head;
+  const to = first + old.length - tail;
+  const replacement = next.slice(head, next.length - tail);
+  if (from === to && replacement.length === 0) return [];
+
+  const runs = urlRuns(all);
+  const runOver = (index: number) => runs.find((run) => run.start <= index && index < run.end);
+
+  // A pure insertion has nothing it replaces, so it continues what is before it
+  const source = from === to && from > first ? from - 1 : from;
+  const inherited = inheritedFormats(all, source, first, from);
+  if (runOver(source)) delete inherited["link"];
+
+  // A new line break ends a line like the one it splits, as Enter does in the editor
+  const lineFormats = all.slice(from).find((unit) => unit.text === "\n")?.attributes ?? {};
+  // Units under a link given by label, which no URL rule overrides
+  const labelled = new Set<Unit>();
+  const asked = (unit: Unit | undefined) => !!unit && "link" in unit.attributes && !typed.has(unit);
+  old.slice(0, head).forEach((unit, index) => {
+    if (asked(next[index])) labelled.add(unit);
+  });
+  old.slice(old.length - tail).forEach((unit, index) => {
+    if (asked(next[next.length - tail + index])) labelled.add(unit);
+  });
+  const added = replacement.map((unit) => {
+    if (unit.text === "\n") return { text: unit.text, attributes: lineFormats };
+    const merged = { text: unit.text, attributes: { ...inherited, ...unit.attributes } };
+    if ("link" in merged.attributes && !typed.has(unit)) labelled.add(merged);
+    return merged;
+  });
+
+  // Read along with the new text: what is left of a URL on either side, and the
+  // rest of the match, so that what was quoted after the change can join it
+  const runAt = (at: number) => runs.find((run) => run.start < at && at <= run.end);
+  // A URL that ends before the match is none of the edit's business
+  const before = runAt(from);
+  const headStart = before && first < before.end ? before.start : from;
+  const reach = first + old.length;
+  const kept = all.slice(to, runAt(reach)?.end ?? reach);
+  kept.forEach((unit, index) => {
+    const run = runOver(to + index);
+    // Nor is one that the change stops short of, unless the match starts with it
+    const apart = !run || (run.start >= to && run.start > first);
+    if ("link" in unit.attributes && apart) labelled.add(unit);
+  });
+  const linked = linkUrls([...all.slice(headStart, from), ...added, ...kept], labelled, runs);
+
+  const change: DeltaOp[] = [];
+  // Text passed over unchanged, not yet written: at the end it needs no op
+  let skipped = textOf(all.slice(0, headStart)).length;
+  const flush = () => {
+    if (skipped > 0) change.push({ retain: skipped });
+    skipped = 0;
+  };
+  // Keeps a unit, giving it the link it should now have: null removes one
+  const keep = (unit: Unit, attributes: Attributes) => {
+    const link = attributes["link"] ?? null;
+    if (link === (unit.attributes["link"] ?? null)) {
+      skipped += unit.text.length;
+      return;
+    }
+    const last = change.at(-1);
+    if (skipped === 0 && last?.retain !== undefined && last.attributes?.["link"] === link) {
+      last.retain += unit.text.length;
+      return;
+    }
+    flush();
+    change.push({ retain: unit.text.length, attributes: { link } });
+  };
+  all.slice(headStart, from).forEach((unit, index) => {
+    keep(unit, defined(linked[index]));
+  });
+  flush();
+  if (to > from) change.push({ delete: textOf(all.slice(from, to)).length });
+  added.forEach((unit, index) => {
+    pushInsert(change, unit.text, defined(linked[from - headStart + index]));
+  });
+  kept.forEach((unit, index) => {
+    keep(unit, defined(linked[from - headStart + added.length + index]));
+  });
+  return change;
+}
+
+/** The formats of `all[source]` that new text continues. */
+function inheritedFormats(all: Unit[], source: number, first: number, from: number): Attributes {
+  const unit = all[source];
+  if (!unit || unit.text === "\n") return {};
+  const inherited = { ...unit.attributes };
+  // A link does not grow past its own end unless the match began inside it
+  const { link } = inherited;
+  if (all[first]?.attributes["link"] !== link && all[from]?.attributes["link"] !== link) {
+    delete inherited["link"];
+  }
+  return inherited;
 }

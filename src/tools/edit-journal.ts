@@ -1,3 +1,4 @@
+import { inShapeOf } from "../rich-text.js";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
@@ -99,7 +100,7 @@ function buildStopOps(
   }
 
   if (args.new_text !== undefined) {
-    const newDelta = { ops: [{ insert: args.new_text }] };
+    const newDelta = inShapeOf(stop.text, [{ insert: args.new_text }]);
     if (JSON.stringify(newDelta) !== JSON.stringify(stop.text)) {
       ops.push(replaceField([...base, "text"], stop.text, newDelta));
       changes.push("text");
