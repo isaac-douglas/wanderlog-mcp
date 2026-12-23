@@ -13,7 +13,7 @@
   "src/resolvers/flight-ref.ts": 13,
   "src/resolvers/place-ref.ts": 17,
   "src/rich-text.ts": 30,
-  "src/server.ts": 49,
+  "src/server.ts": 1,
   "src/tools/add-car-rental.ts": 0,
   "src/tools/add-checklist.ts": 0,
   "src/tools/add-expense.ts": 3,
@@ -61,7 +61,7 @@
   "src/tools/tool-result.ts": 0,
   "src/tools/update-section.ts": 0,
   "src/tools/update-trip-dates.ts": 5,
-  "src/transport/rest.ts": 3,
+  "src/transport/rest.ts": 1,
   "src/transport/sharedb.ts": 16,
   "src/types.ts": 0,
   "src/version.ts": 0

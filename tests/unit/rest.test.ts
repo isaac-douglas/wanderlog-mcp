@@ -483,12 +483,12 @@ describe("RestClient failure details", () => {
       () => {
         respondWith({}, 404);
       },
-      "Resource '/api/tripPlans/home' not found",
+      "Resource 'GET /api/tripPlans/home' not found",
     ],
     [
       "an unreadable body",
       () => fetchSpy.mockResolvedValueOnce(new Response("<html>")),
-      /^Failed to parse JSON from \/api\/tripPlans\/home$/,
+      /^Failed to parse JSON from GET \/api\/tripPlans\/home$/,
     ],
   ])("says where %s was", async (_case, arrange, message) => {
     arrange();

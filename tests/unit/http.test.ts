@@ -314,7 +314,7 @@ describe("HTTP authentication", () => {
       502,
       "Wanderlog unavailable",
       "login check failed",
-      "Wanderlog server error 503 on /api/user\n",
+      "Wanderlog server error 503 on GET /api/user\n",
     ],
   ])("refuses %s", async (_case, auth, fault, status, label, logLabel, message) => {
     if (fault) fake.failNextRequest("/api/user", fault);
