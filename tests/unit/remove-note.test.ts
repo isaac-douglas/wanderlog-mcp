@@ -352,6 +352,12 @@ describe("removeNote through the server", () => {
     expect((await remove(w, "zz", "day 2")).isError).toBe(false);
   });
 
+  it("leaves text on places alone", async () => {
+    const w = await toolWorld();
+    expect(await remove(w, "Buy tickets")).toEqual(failed("Note 'Buy tickets' not found"));
+    expect(sentOps(w)).toEqual([]);
+  });
+
   it("does not report success if the note is still there", async () => {
     const w = await toolWorld();
     vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementation(() => undefined);
