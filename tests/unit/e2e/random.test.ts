@@ -61,8 +61,11 @@ async function run(w: World, seed: number): Promise<number> {
     switch (below(6)) {
       case 0:
         return [{ p: [...list, i], ld: block }];
-      case 1:
-        return [{ p: [...list, i], lm: below(blocks.length) }];
+      case 1: {
+        // Never onto itself: such a move changes nothing, sent or not
+        const to = (i + 1 + below(blocks.length - 1)) % blocks.length;
+        return blocks.length > 1 ? [{ p: [...list, i], lm: to }] : insert();
+      }
       case 2: {
         const old = (block as { startTime?: unknown }).startTime;
         const change = { p: [...list, i, "startTime"], oi: String(id++) };
@@ -117,8 +120,11 @@ async function run(w: World, seed: number): Promise<number> {
     submitOp(w.ctx, KEY, async (entry, submit) => {
       for (let batches = below(3); batches >= 0; batches--) {
         inject();
+        const before = entry.version;
         await submit(randomOps(entry.snapshot));
         acked++;
+        // Our write is in the entry the caller holds, not only in the cache's own
+        expect(entry.version).toBeGreaterThan(before);
         expect(comparable(entry.snapshot)).toEqual(comparable(w.fake.tripAt(KEY, entry.version)));
       }
     });
