@@ -4,6 +4,7 @@ import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { computeMoveOps, computeSortedOrder, sortDay } from "../../src/tools/sort-day.ts";
 import type { Block, TripPlan } from "../../src/types.ts";
 import { must } from "../support/must.ts";
+import { failure, reply, success, toolContext } from "../support/tool-context.ts";
 
 function place(id: number, startTime?: string, endTime?: string): Block {
   const block: Record<string, unknown> = {
@@ -199,5 +200,67 @@ describe("sortDay", () => {
     const result = await sortDay(ctx, { trip_key: "k", day: "2026-06-09" });
     expect(result.isError).toBe(true);
     expect(submittedOps).toHaveLength(0);
+  });
+});
+
+describe("sort_day replies", () => {
+  const sort = async (blocks: Block[]) => {
+    const world = toolContext(tripWithDay(blocks));
+    const result = await sortDay(world.ctx, { trip_key: "k", day: "day 1" });
+    return { ...world, result: reply(result) };
+  };
+  const BLOCKS = ["itinerary", "sections", 1, "blocks"];
+
+  it.each([
+    [[place(2, "10:00"), place(1, "09:59")], "1 move", [{ p: [...BLOCKS, 1], lm: 0 }]],
+    [
+      [place(3, "12:00"), place(2, "02:00"), place(1, "01:30")],
+      "2 moves",
+      [
+        { p: [...BLOCKS, 2], lm: 0 },
+        { p: [...BLOCKS, 2], lm: 1 },
+      ],
+    ],
+  ])("counts %#: %s", async (blocks, moves, ops) => {
+    const { result, submitted } = await sort(blocks);
+
+    expect(result).toEqual(
+      success(`Sorted day 2026-06-01 in "Test Trip" into chronological order (${moves}).`),
+    );
+    expect(submitted).toEqual([ops]);
+  });
+
+  it("says so when the day is already in order", async () => {
+    const { result } = await sort([place(1, "08:00")]);
+
+    expect(result).toEqual(
+      success('Day 2026-06-01 in "Test Trip" is already in chronological order.'),
+    );
+  });
+
+  it.each([["9:00"], ["x09:00"], ["09:00x"], [["07:00"]]])(
+    "leaves a stop whose start time is %j where it is",
+    (startTime) => {
+      const odd = { ...place(2), startTime } as unknown as Block;
+
+      expect(computeSortedOrder([place(1, "08:00"), odd])).toEqual([1, 2]);
+    },
+  );
+
+  it("moves nothing for an id that is not in the day", () => {
+    expect(computeMoveOps(BLOCKS, [1, 2], [9, 1])).toEqual([]);
+  });
+
+  it.each<[string, (trip: TripPlan) => TripPlan]>([
+    ["the order did not change", (trip) => trip],
+    ["the day is gone", (trip) => ({ ...trip, itinerary: { sections: [] } })],
+  ])("reports an error when %s", async (_case, after) => {
+    const world = toolContext(tripWithDay([place(2, "10:00"), place(1, "09:00")]), {
+      apply: after,
+    });
+
+    const result = await sortDay(world.ctx, { trip_key: "k", day: "day 1" });
+
+    expect(reply(result)).toEqual(failure("Sorted day does not match the expected order"));
   });
 });

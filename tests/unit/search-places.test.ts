@@ -4,12 +4,11 @@ import type { PlaceSuggestion, TripPlan } from "../../src/types.ts";
 import { failure, reply, success, toolContext } from "../support/tool-context.ts";
 import { LISBON, lisbonTrip } from "../support/trips.ts";
 
-const suggestion = (i: number): PlaceSuggestion =>
-  ({
-    place_id: `p${String(i)}`,
-    description: `Full ${String(i)}`,
-    structured_formatting: { main_text: `Name ${String(i)}`, secondary_text: `Street ${String(i)}` },
-  }) as PlaceSuggestion;
+const suggestion = (i: number): PlaceSuggestion => ({
+  place_id: `p${String(i)}`,
+  description: `Full ${String(i)}`,
+  structured_formatting: { main_text: `Name ${String(i)}`, secondary_text: `Street ${String(i)}` },
+});
 
 function setup(found: PlaceSuggestion[], trip: TripPlan = lisbonTrip(), geos = [LISBON]) {
   const asked: Record<string, unknown>[] = [];
@@ -89,9 +88,10 @@ describe("search_places", () => {
 
     expect(reply(result)).toEqual(
       success(
-        Array.from({ length: 8 }, (_, i) => `${String(i + 1)}. Name ${String(i + 1)} — Street ${String(i + 1)}`).join(
-          "\n",
-        ),
+        Array.from(
+          { length: 8 },
+          (_, i) => `${String(i + 1)}. Name ${String(i + 1)} — Street ${String(i + 1)}`,
+        ).join("\n"),
       ),
     );
   });
@@ -112,7 +112,9 @@ describe("search_places", () => {
     const result = await searchPlaces(world.ctx, { trip_key: "T", query: "q" });
 
     expect(reply(result)).toEqual(
-      failure("Cannot determine trip location\n\nThis trip has no associated geo and no existing places."),
+      failure(
+        "Cannot determine trip location\n\nThis trip has no associated geo and no existing places.",
+      ),
     );
     expect(world.asked).toEqual([]);
   });

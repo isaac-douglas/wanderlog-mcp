@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { createTrip } from "../../src/tools/create-trip.ts";
-import type { GeoAutocompleteResult } from "../../src/types.ts";
 import { failure, reply, success, toolContext } from "../support/tool-context.ts";
 import { lisbonTrip } from "../support/trips.ts";
 
@@ -13,7 +12,7 @@ function setup(geos: object[] = [LISBON], key = "newkey") {
     rest: {
       geoAutocomplete: (query: string) => {
         asked.push(query);
-        return Promise.resolve(geos as GeoAutocompleteResult[]);
+        return Promise.resolve(geos);
       },
       createTrip: (args: unknown) => {
         created.push(args);
