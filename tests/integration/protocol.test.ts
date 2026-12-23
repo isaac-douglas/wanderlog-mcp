@@ -316,7 +316,46 @@ describe("Protocol facts the fake server relies on (live)", () => {
     expect((note as NoteBlock).text).toEqual({ ops: [{ insert: "x\n" }] });
   });
 
-  // The client ignores this form (src/ot/apply.ts:77)
+  // Only recorded, not asserted: whether Wanderlog answers ShareDB's fetch is what we want to
+  // learn. The client copes with no answer. Shapes and counts only: logs are public.
+  it("reports how it answers a fetch, with and without a version", async () => {
+    const socket = await subscribe();
+    const from = socket.version;
+    await socket.submit(from, insertNote(socket.trip, 601));
+    await socket.submit(from + 1, insertNote(socket.trip, 602));
+
+    const ask = async (what: string, frame: object) => {
+      const before = socket.frames.length;
+      const replies = () => socket.frames.slice(before);
+      const done = (f: Frame) => f.a === "f" || f.error !== undefined || f.a === undefined;
+      const started = performance.now();
+      socket.send({ a: "f", c: "TripPlans", d: tripKey, ...frame });
+      while (!replies().some(done) && performance.now() - started < 10_000) await sleep(5);
+      const ms = Math.round(performance.now() - started);
+      // Anything that trails the answer
+      await sleep(1_000);
+      const open = socket.ws.readyState === WebSocket.OPEN;
+      console.log(
+        `Fetch ${what}: ${replies().some(done) ? `answered in ${String(ms)} ms` : "no answer in 10 s"}, socket ${open ? "open" : "closed"}, ${String(replies().length)} frame(s)`,
+      );
+      for (const reply of replies()) {
+        const bytes = JSON.stringify(reply).length;
+        const ops = Array.isArray(reply.op) ? ` with ${String(reply.op.length)} op(s)` : "";
+        // Which versions, and whether an op is named as ours, but neither id
+        const which =
+          reply.a === "op"
+            ? ` v=from+${String(must(reply.v) - from)} src ${reply.src === socket.id ? "ours" : typeof reply.src} seq ${String(reply.seq)}${ops}`
+            : "";
+        console.log(`  ${shapeOf(reply)}${which} (${String(bytes)} bytes)`);
+      }
+    };
+
+    await ask("with v", { v: from });
+    await ask("with the current v", { v: from + 2 });
+    await ask("without v", {});
+  });
+
+  // The client applies this form too (src/ot/apply.ts)
   it("sends a transformed rich-text op to the other client as {ops}", async () => {
     const setup = await subscribe();
     await setup.submit(setup.version, insertNote(setup.trip, 501));

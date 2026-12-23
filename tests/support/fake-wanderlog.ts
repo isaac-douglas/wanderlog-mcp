@@ -18,6 +18,9 @@
 // returns for an unknown trip (answered here with an error), how a delete answers a refused session or unknown trip (given the same 200
 // here), whether a placeCount change is pushed to subscribers (here it is not), and the first
 // default heading.
+// Modelled on sharedb 9's source and never seen live: the fetch message (`a: "f"`), which with a
+// `v` is answered by the ops since it, one frame each, then a bare {a:"f",c,d}, and without one by
+// the snapshot; and (opt-in) refusing a resent op by its `src` and `seq`.
 // Still assumed: rate limiting as a bare {code:4001}, and new trips having empty budget and journal.
 // tests/integration/protocol.test.ts checks these against the real service, except rate limiting
 // and simultaneous commits (rejected, lost or stored twice), which are not checked live.
@@ -47,6 +50,9 @@ interface StoredTrip {
   friend: boolean;
 }
 
+/** How the fake answers ShareDB's fetch. Live is unknown; "answer" is what ShareDB does. */
+export type FetchMode = "answer" | "silent" | "error" | "bare" | "close" | "snapshot";
+
 interface Commit {
   ops: Component[];
   src: string;
@@ -68,6 +74,9 @@ export interface ReceivedRequest {
   body: unknown;
 }
 
+/** Where an acked write goes missing: the stored trip, the op log, or both. */
+type LostFrom = "both" | "snapshot" | "log";
+
 /** What to do with the next op frame instead of (or before) processing it normally. */
 type OpFault =
   | { kind: "before"; run: () => void | Promise<void> }
@@ -75,9 +84,9 @@ type OpFault =
   | { kind: "rate_limit" }
   | { kind: "drop"; applied: boolean }
   | { kind: "conflict"; applied: boolean; winner?: Component[] }
-  | { kind: "lose" }
+  | { kind: "lose"; from: LostFrom }
   | { kind: "silent"; applied: boolean }
-  | { kind: "store_twice" }
+  | { kind: "store_twice"; inLog: boolean }
   | { kind: "then"; ops: Component[] };
 
 interface Frame {
@@ -85,6 +94,7 @@ interface Frame {
   d?: string;
   v?: number;
   seq?: number;
+  src?: string;
   op?: Component[];
 }
 
@@ -102,6 +112,13 @@ export class FakeWanderlog {
   /** Successive answers to the hotel search; the last one repeats. */
   lodgingPages: LodgingSearchResponse[] = [{ isComplete: true, offers: [] }];
   subscribeCount = 0;
+  fetchCount = 0;
+  fetchMode: FetchMode = "answer";
+  /**
+   * Refuse to commit a resent op twice, as ShareDB does by its `src` and `seq`. Off by default:
+   * not known of Wanderlog, and a client must not rely on it.
+   */
+  deduplicates = false;
   /** Everything the server was not expecting or had to refuse; see the harness teardown. */
   readonly problems: string[] = [];
 
@@ -238,14 +255,17 @@ export class FakeWanderlog {
     this.opFaults.push({ kind: "silent", ...options });
   }
 
-  /** Acks the next op and advances the version without storing its changes. */
-  loseNextOp(): void {
-    this.opFaults.push({ kind: "lose" });
+  /**
+   * Acks the next op and advances the version without storing its changes. `from` "snapshot"
+   * keeps it in the log, "log" keeps it in the stored trip, "both" keeps it nowhere.
+   */
+  loseNextOp(from: LostFrom = "both"): void {
+    this.opFaults.push({ kind: "lose", from });
   }
 
-  /** Acks the next op once but stores it twice. */
-  storeNextOpTwice(): void {
-    this.opFaults.push({ kind: "store_twice" });
+  /** Acks the next op once but stores it twice; `inLog` also gives it two log entries. */
+  storeNextOpTwice({ inLog = false } = {}): void {
+    this.opFaults.push({ kind: "store_twice", inLog });
   }
 
   /**
@@ -287,12 +307,12 @@ export class FakeWanderlog {
     return trip;
   }
 
-  private commit(tripKey: string, commit: Commit): number {
+  private commit(tripKey: string, commit: Commit, logged = commit): number {
     const trip = this.stored(tripKey);
     const before = countPlaces(trip.doc);
     trip.doc = applyStrict(trip.doc, commit.ops);
     trip.doc.placeCount += countPlaces(trip.doc) - before;
-    trip.history.set(trip.version, commit);
+    trip.history.set(trip.version, logged);
     return trip.version++;
   }
 
@@ -346,7 +366,8 @@ export class FakeWanderlog {
           state.subscribed = true;
           this.subscribeCount++;
           send({ a: "s", c: "TripPlans", d: frame.d, data: { v: trip.version, data: trip.doc } });
-        } else if (frame.a === "op") await this.handleOp(ws, session, frame, send);
+        } else if (frame.a === "f") this.handleFetch(ws, frame, send);
+        else if (frame.a === "op") await this.handleOp(ws, session, frame, send);
         else this.problems.push(`unknown frame ${rawText(raw)}`);
       });
     });
@@ -356,6 +377,38 @@ export class FakeWanderlog {
       send({ a: "init", ...hello });
     });
     ws.ping();
+  }
+
+  private handleFetch(ws: WebSocket, frame: Frame, send: (frame: object) => void): void {
+    this.fetchCount++;
+    const reply = { a: "f", c: "TripPlans", d: frame.d };
+    const trip = this.stored(must(frame.d));
+    switch (this.fetchMode) {
+      case "silent":
+        return;
+      case "close":
+        ws.terminate();
+        return;
+      case "bare":
+        send({ code: 4002, message: unknownWording() });
+        return;
+      case "error":
+        send({ ...frame, error: { code: "ERR_MESSAGE_BADLY_FORMED", message: unknownWording() } });
+        return;
+      case "snapshot":
+        send({ ...reply, data: { v: trip.version, data: trip.doc } });
+        return;
+      case "answer":
+        if (frame.v === undefined) {
+          send({ ...reply, data: { v: trip.version, data: trip.doc } });
+          return;
+        }
+        for (let v = frame.v; v < trip.version; v++) {
+          const { src, seq, ops: op } = must(trip.history.get(v));
+          send({ a: "op", c: "TripPlans", d: frame.d, v, src, seq, op });
+        }
+        send(reply);
+    }
   }
 
   private async handleOp(
@@ -406,6 +459,16 @@ export class FakeWanderlog {
     try {
       const trip = this.stored(tripKey);
       let ops = sentOps;
+      const src = frame.src ?? session;
+      if (this.deduplicates) {
+        for (let v = sentVersion; v < trip.version; v++) {
+          const commit = trip.history.get(v);
+          if (commit?.src === src && commit.seq === seq) {
+            send({ a: "op", v, seq, src });
+            return;
+          }
+        }
+      }
       if (sentVersion > trip.version) {
         const message = "Invalid op submitted. Op version newer than current snapshot";
         this.problems.push(`rejected op: ${message}`);
@@ -424,22 +487,29 @@ export class FakeWanderlog {
         refuse("ERR_UNKNOWN_ERROR", "Conflict from simultaneous commit");
         return;
       }
-      const commit = { ops: fault?.kind === "lose" ? [] : ops, src: session, seq };
-      const version = this.commit(tripKey, commit);
-      if (fault?.kind === "store_twice") trip.doc = applyStrict(trip.doc, ops);
+      const lost = fault?.kind === "lose" ? fault.from : undefined;
+      const commit = { ops: lost === "both" || lost === "snapshot" ? [] : ops, src, seq };
+      // Lost from the log, the version still exists there, as somebody else's empty op
+      const nobody = { ops: [], src: "other-client", seq: 0 };
+      const logged = lost === "both" || lost === "log" ? nobody : { ops, src, seq };
+      const version = this.commit(tripKey, commit, logged);
+      if (fault?.kind === "store_twice") {
+        trip.doc = applyStrict(trip.doc, ops);
+        if (fault.inLog) trip.history.set(trip.version++, logged);
+      }
       record.accepted = true;
       if (fault?.kind === "drop") {
         ws.terminate();
         return;
       }
       if (fault?.kind === "silent") return;
-      this.broadcast(tripKey, { v: version, seq: frame.seq, src: session, op: commit.ops }, ws);
+      this.broadcast(tripKey, { v: version, seq: frame.seq, src, op: commit.ops }, ws);
       if (conflict) {
         refuse("ERR_UNKNOWN_ERROR", "Conflict from simultaneous commit");
         return;
       }
       for (const [v, { src, seq, ops: op }] of missed) send({ ...header, v, src, seq, op });
-      send({ a: "op", v: version, seq: frame.seq, src: session });
+      send({ a: "op", v: version, seq: frame.seq, src });
       if (fault?.kind === "then") this.editAsOtherClient(tripKey, fault.ops);
     } catch (err) {
       this.problems.push(`rejected op: ${(err as Error).message}`);
