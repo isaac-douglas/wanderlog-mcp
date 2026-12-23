@@ -578,7 +578,7 @@ export function buildServer(ctx: AppContext): McpServer {
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
-        idempotentHint: false,
+        idempotentHint: true,
         openWorldHint: false,
       },
     },
@@ -593,7 +593,7 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: updateSectionInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
         openWorldHint: false,
       },
@@ -625,8 +625,8 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: movePlaceInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
+        destructiveHint: true,
+        idempotentHint: false,
         openWorldHint: false,
       },
     },
@@ -641,8 +641,8 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: reorderPlacesInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
+        destructiveHint: true,
+        idempotentHint: false,
         openWorldHint: false,
       },
     },
@@ -657,7 +657,7 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: reorderSectionsInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
         openWorldHint: false,
       },
@@ -673,7 +673,7 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: sortDayInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
         openWorldHint: false,
       },
@@ -725,8 +725,8 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: editFlightInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
+        destructiveHint: true,
+        idempotentHint: false,
         openWorldHint: false,
       },
     },

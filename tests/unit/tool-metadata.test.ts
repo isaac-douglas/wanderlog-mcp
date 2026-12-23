@@ -45,14 +45,14 @@ describe("the server as a client sees it", () => {
     ).toStrictEqual({
       wanderlog_delete_trip: hints(true, true),
       wanderlog_delete_section: hints(true, true),
-      wanderlog_add_section: hints(false, false),
+      wanderlog_add_section: hints(false, true),
       wanderlog_add_flight: hints(false, false),
-      wanderlog_update_section: hints(false, true),
-      wanderlog_move_place: hints(false, true),
-      wanderlog_reorder_places: hints(false, true),
-      wanderlog_reorder_sections: hints(false, true),
-      wanderlog_sort_day: hints(false, true),
-      wanderlog_edit_flight: hints(false, true),
+      wanderlog_update_section: hints(true, true),
+      wanderlog_move_place: hints(true, false),
+      wanderlog_reorder_places: hints(true, false),
+      wanderlog_reorder_sections: hints(true, true),
+      wanderlog_sort_day: hints(true, true),
+      wanderlog_edit_flight: hints(true, false),
     });
   });
 
