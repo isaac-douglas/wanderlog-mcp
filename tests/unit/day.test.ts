@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { WanderlogValidationError } from "../../src/errors.ts";
-import { getDaySections, resolveDay } from "../../src/resolvers/day.ts";
+import { daysNamed, getDaySections, resolveDay } from "../../src/resolvers/day.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { must } from "../support/must.ts";
@@ -132,10 +132,87 @@ describe("resolveDay", () => {
     );
   });
 
-  it.fails("resolves a month and day after New Year on a trip that spans it", () => {
-    // BUG: the year always comes from startDate.
-    const trip = days("2026-12-31", "2027-01-01");
-    expect(resolveDay(trip, "Jan 1").date).toBe("2027-01-01");
+  const newYear = days("2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02");
+
+  it.each([
+    ["Dec 31", "2026-12-31"],
+    ["december 30", "2026-12-30"],
+    ["Jan 1", "2027-01-01"],
+    ["January 02", "2027-01-02"],
+    ["2026-12-31", "2026-12-31"],
+    ["2027-01-01", "2027-01-01"],
+    ["day 3", "2027-01-01"],
+    ["4", "2027-01-02"],
+  ])("resolves %j across the new year", (ref, date) => {
+    expect(resolveDay(newYear, ref).date).toBe(date);
+  });
+
+  it.each(["Jan 3", "Dec 29", "2026-01-01", "2027-12-31"])(
+    "does not move %j into another month or year",
+    (ref) => {
+      expect(() => resolveDay(newYear, ref)).toThrow("Day reference out of range");
+    },
+  );
+
+  // No tool offers weekday names, so none is guessed at
+  it.each(["Friday", "fri", "Fri Jan 1"])("refuses the weekday name %j", (ref) => {
+    expect(() => resolveDay(newYear, ref)).toThrow("Could not understand day reference");
+  });
+
+  it("says a month and day is ambiguous when the trip has it twice", () => {
+    const long = days("2026-05-04", "2026-12-31", "2027-05-04");
+    expect(() => resolveDay(long, "May 4")).toThrow(
+      expect.objectContaining({
+        constructor: WanderlogValidationError,
+        message: 'Day reference "May 4" is ambiguous: it could be 2026-05-04 or 2027-05-04',
+        hint: "Give the full date (YYYY-MM-DD) or the day number.",
+      }),
+    );
+    expect(resolveDay(long, "2027-05-04").date).toBe("2027-05-04");
+    expect(resolveDay(long, "day 1").date).toBe("2026-05-04");
+    expect(daysNamed(long, "may 4").map((s) => s.date)).toEqual(["2026-05-04", "2027-05-04"]);
+  });
+
+  it("takes the first of two sections with the same date", () => {
+    expect(resolveDay(days("2026-05-04", "2026-05-04"), "May 4").id).toBe(0);
+  });
+
+  it("counts a one-day trip in the singular", () => {
+    const trip = { ...days("2026-05-04"), days: 1 };
+    expect(() => resolveDay(trip, "day 2")).toThrow(
+      expect.objectContaining({ hint: expect.stringContaining("(1 day).") as string }),
+    );
+  });
+
+  // Seeded, so that a failure repeats
+  it("finds the calendar day for every month-and-day name, over trips that cross months and years", () => {
+    let seed = 20261223;
+    const random = (below: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % below;
+    };
+    const months = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+    for (let run = 0; run < 200; run++) {
+      const start = Date.UTC(2023 + random(8), random(12), 20 + random(20));
+      const length = run % 20 === 0 ? 360 + random(20) : 1 + random(45);
+      const dates = Array.from({ length }, (_, i) =>
+        new Date(start + i * 86_400_000).toISOString().slice(0, 10),
+      );
+      const trip = days(...dates);
+      // Inside the trip and up to ten days either side of it
+      for (let probe = 0; probe < 10; probe++) {
+        const at = new Date(start + (random(length + 20) - 10) * 86_400_000);
+        const ref = `${must(months[at.getUTCMonth()])} ${String(at.getUTCDate())}`;
+        const calendar = dates.filter((d) => d.slice(5) === at.toISOString().slice(5, 10));
+        let found: string[];
+        try {
+          found = daysNamed(trip, ref).map((s) => s.date);
+        } catch {
+          found = [];
+        }
+        expect(found, `${ref} on ${must(dates[0])} + ${String(length)}`).toEqual(calendar);
+      }
+    }
   });
 });
 

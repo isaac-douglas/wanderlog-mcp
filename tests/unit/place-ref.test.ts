@@ -354,6 +354,17 @@ describe("resolvePlaceRef – matching", () => {
     expect(ids("bar", many)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
+  it("leaves places ambiguous when 'on May 4' can mean two years", () => {
+    const long = tripOf(
+      ...["2026-05-04", "2027-05-04"].map((date, i) => ({
+        ...section("normal", [place(i, "Cafe")]),
+        mode: "dayPlan" as const,
+        date,
+      })),
+    );
+    expect(resolvePlaceRef(long, "cafe on May 4").kind).toBe("ambiguous");
+  });
+
   it.fails("understands an ISO date after 'on'", () => {
     // BUG: normalize() turns the date's hyphens into spaces before resolveDay sees it.
     expect(ids("cafe on 2026-05-03")).toEqual([15]);

@@ -32,9 +32,27 @@ const MONTHS: Record<string, number> = {
 /**
  * Given a trip and a natural-language day reference, returns the section
  * matching that day. Accepts "day 2", "May 4", "2026-05-04".
- * Throws WanderlogValidationError with helpful message if unresolvable.
+ * Throws WanderlogValidationError with helpful message if unresolvable, or if
+ * the reference names several days.
  */
 export function resolveDay(trip: TripPlan, ref: string): DaySection {
+  const matches = daysNamed(trip, ref);
+  const [first] = matches;
+  if (matches.some((s) => s.date !== first.date)) {
+    const dates = matches.map((s) => s.date).join(" or ");
+    throw new WanderlogValidationError(
+      `Day reference "${ref}" is ambiguous: it could be ${dates}`,
+      "Give the full date (YYYY-MM-DD) or the day number.",
+    );
+  }
+  return first;
+}
+
+/**
+ * Every day a reference can mean. Only a month and day can mean more than one,
+ * on a trip longer than a year.
+ */
+export function daysNamed(trip: TripPlan, ref: string): [DaySection, ...DaySection[]] {
   const daySections = getDaySections(trip);
   const trimmed = ref.trim().toLowerCase();
 
@@ -52,7 +70,7 @@ export function resolveDay(trip: TripPlan, ref: string): DaySection {
     if (!section) {
       throw outOfRange(trip, `no day matches ${iso}`);
     }
-    return section;
+    return [section];
   }
 
   const dayNumMatch = /^day\s*(\d+)$/.exec(trimmed);
@@ -61,7 +79,7 @@ export function resolveDay(trip: TripPlan, ref: string): DaySection {
     if (n < 1 || n > daySections.length) {
       throw outOfRange(trip, `you asked for day ${String(n)}`);
     }
-    return defined(daySections[n - 1]);
+    return [defined(daySections[n - 1])];
   }
 
   const plainNum = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : null;
@@ -69,7 +87,7 @@ export function resolveDay(trip: TripPlan, ref: string): DaySection {
     if (plainNum < 1 || plainNum > daySections.length) {
       throw outOfRange(trip, `you asked for day ${String(plainNum)}`);
     }
-    return defined(daySections[plainNum - 1]);
+    return [defined(daySections[plainNum - 1])];
   }
 
   const monthDayMatch = /^([a-z]+)\s+(\d{1,2})$/.exec(trimmed);
@@ -83,13 +101,13 @@ export function resolveDay(trip: TripPlan, ref: string): DaySection {
         'Try a format like "day 2", "May 4", or "2026-05-04".',
       );
     }
-    const year = new Date(trip.startDate).getUTCFullYear();
-    const iso = `${String(year)}-${pad(month)}-${pad(day)}`;
-    const section = daySections.find((s) => s.date === iso);
-    if (!section) {
+    // The year comes from the trip's days: it can differ from the start's
+    const suffix = `-${pad(month)}-${pad(day)}`;
+    const [first, ...others] = daySections.filter((s) => s.date.endsWith(suffix));
+    if (!first) {
       throw outOfRange(trip, `${monthName} ${String(day)} is not in this trip`);
     }
-    return section;
+    return [first, ...others];
   }
 
   throw new WanderlogValidationError(
@@ -113,7 +131,7 @@ function pad(n: number): string {
 
 function outOfRange(trip: TripPlan, detail: string): WanderlogValidationError {
   return new WanderlogValidationError(`Day reference out of range: ${detail}`, {
-    hint: `Trip "${trip.title}" runs ${trip.startDate} to ${trip.endDate} (${String(trip.days)} days).`,
+    hint: `Trip "${trip.title}" runs ${trip.startDate} to ${trip.endDate} (${String(trip.days)} ${trip.days === 1 ? "day" : "days"}).`,
     followUps: [
       `Call wanderlog_get_trip with trip_key "${trip.key}" (no day filter) to see the available dates, then retry with a valid day.`,
     ],

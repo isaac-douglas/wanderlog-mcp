@@ -88,7 +88,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 
 ## Bugs found while covering core logic (marked `it.fails`)
 
-- resolvers/day.ts:85 "Jan 1" on a Dec-Jan trip -> out of range
 - resolvers/flight-ref.ts:83 undated flights sort first; :109 "0042" misses stored "0042"
 - resolvers/place-ref.ts:256 "cafe on 2026-05-03" -> none; :112 "Stratford on Avon" -> none; :56 "Second Cup" -> none; :144 "last hotel" -> returns the first
 - formatters/trip-summary.ts:196 "out null"; :145 blank-notes day shows bare header

@@ -477,6 +477,24 @@ describe("resolveFlightRef – matching", () => {
     expect(ids(sameDay, "flight")).toEqual([3, 2, 1]);
   });
 
+  it("leaves flights ambiguous when 'on May 4' can mean two years", () => {
+    const long = tripWithFlights(
+      flight(1, "UA", 1, "2026-05-04"),
+      flight(2, "UA", 1, "2027-05-04"),
+    );
+    long.itinerary.sections.push(
+      ...["2026-05-04", "2027-05-04"].map((date, i) => ({
+        id: 90 + i,
+        type: "normal",
+        mode: "dayPlan" as const,
+        heading: "",
+        date,
+        blocks: [],
+      })),
+    );
+    expect(resolveFlightRef(long, "UA1 on May 4")).toMatchObject({ kind: "ambiguous" });
+  });
+
   it.fails("sorts flights without a departure date after dated ones", () => {
     // BUG: localeCompare puts the "~" sentinel before digits, so undated flights come first.
     const mixed = tripWithFlights(leg(1, {}), flight(2, "UA", 1, "2027-01-28"));

@@ -1,6 +1,6 @@
 import type { Block, PlaceData, Section, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
-import { resolveDay } from "./day.js";
+import { type DaySection, daysNamed } from "./day.js";
 import { defined } from "../guards.js";
 
 export interface PlaceRefMatch {
@@ -226,19 +226,16 @@ function filterByContext(
 ): PlaceRefMatch[] {
   if (candidates.length === 0) return candidates;
 
-  const contextSection = tryResolveDay(trip, context);
-  if (contextSection) {
-    return candidates.filter((c) => c.section === contextSection);
-  }
-
-  return [];
+  // A day that can mean two dates keeps both, leaving the places ambiguous
+  const days: Section[] = tryDaysNamed(trip, context);
+  return candidates.filter((c) => days.includes(c.section));
 }
 
-function tryResolveDay(trip: TripPlan, ref: string): Section | null {
+function tryDaysNamed(trip: TripPlan, ref: string): DaySection[] {
   try {
-    return resolveDay(trip, ref);
+    return daysNamed(trip, ref);
   } catch {
-    return null;
+    return [];
   }
 }
 
