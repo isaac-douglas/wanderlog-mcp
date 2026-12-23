@@ -186,7 +186,7 @@ export function toolRegistrar(server: McpServer, ctx: AppContext) {
       title: string;
       description: string;
       inputSchema: Schema;
-      annotations?: ToolAnnotations;
+      annotations: ToolAnnotations;
     },
     handler: Handler & NoExtraArgs<Handler, NoInfer<Schema>>,
   ): void => {
