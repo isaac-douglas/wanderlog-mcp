@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createServer, get } from "node:http";
 import { connect as netConnect, type AddressInfo } from "node:net";
 import { connect as tlsConnect } from "node:tls";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
 
 // Reserved names and addresses, so nothing real is reached even if the guard is broken
@@ -14,6 +14,11 @@ async function errorFrom(emitter: NodeJS.EventEmitter): Promise<unknown> {
 }
 
 describe("unit tests cannot reach the network", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
   it.each([
     ["net", () => netConnect(443, "wanderlog.invalid"), "wanderlog.invalid"],
     ["net, by address", () => netConnect({ port: 443, host: "192.0.2.1" }), "192.0.2.1"],
@@ -52,7 +57,9 @@ describe("unit tests cannot reach the network", () => {
     ["a URL", new URL("https://wanderlog.invalid/api/user")],
     ["a Request", new Request("https://wanderlog.invalid/api/user")],
   ])("refuses fetch given %s", async (_case, input) => {
-    await expect(fetch(input)).rejects.toThrow(refused("wanderlog.invalid"));
+    await expect(fetch(input)).rejects.toMatchObject({
+      cause: { message: refused("wanderlog.invalid") },
+    });
   });
 
   it.each(["127.0.0.1", "localhost"])("still reaches a server on %s", async (host) => {
@@ -65,5 +72,23 @@ describe("unit tests cannot reach the network", () => {
     await expect(response.text()).resolves.toBe("here");
     server.closeAllConnections();
     server.close();
+  });
+
+  it("refuses a connection while the timers are fake", async () => {
+    vi.useFakeTimers();
+
+    const error = await errorFrom(netConnect(443, "wanderlog.invalid"));
+
+    expect(error).toMatchObject({ message: refused("wanderlog.invalid") });
+  });
+
+  it.each([
+    ["NODE_USE_ENV_PROXY", "1"],
+    ["NODE_OPTIONS", "--use-env-proxy"],
+  ])("will not run when %s turns on the environment's proxy", async (name, value) => {
+    vi.stubEnv(name, value);
+    vi.resetModules();
+
+    await expect(import("../support/no-network.ts")).rejects.toThrow("unset NODE_USE_ENV_PROXY");
   });
 });
