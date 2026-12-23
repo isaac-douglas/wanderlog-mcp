@@ -46,7 +46,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - If it can't be confirmed, say so plainly in the tool result; never report success.
 - Never auto-revert or "repair" content we didn't write (could be another editor's change).
 - Measure added latency before deciding whether to check every write or only after signs of concurrency.
-- move_place checks only our local copy after a move, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here.
+- move_place, sort_day, reorder_places, reorder_sections, delete_section and update_trip_dates check only our local copy after a write, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here. Suggested fix: `submitOp` invalidates whenever the callback throws after a successful submit.
 - Test with the fake server's opt-in lost-ack / applied-but-rejected / stored-twice controls, then live.
 
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
@@ -127,3 +127,12 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
 - tools/create-trip.ts: a geo with a state but no country is labelled "Town, State, null" (or "undefined").
 - formatters/trip-summary.ts: a hotel with no check-out prints "null" (the "out null" bug above).
+
+## Bugs found while covering search, section and ordering tools (marked `it.fails`)
+
+- tools/search-guides.ts `response_format` says `detailed` adds blurb, like_count and edited_at; concise replies already carry them (and url).
+- Already listed above, now with a test: create_trip's "Town, State, null", and update_section calling an unheaded default list a "system section".
+- tools/create-trip.ts: a create that returns no key is reported as success, "(0 days). Key: ".
+- tools/search-hotels.ts `aggregateFacets`: an offer whose amount arrives as null is counted in all four price buckets, each with null bounds.
+- A list with no heading is named by its type, "normal" (move_block replies, delete_section and update_section refusals), not "(untitled)".
+- Already listed above, now with a test: "Notes" counts as a custom list in reorder_sections.

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { WanderlogNotFoundError } from "../../src/errors.ts";
+import { formatTrip } from "../../src/formatters/trip-summary.ts";
 import { getGuide } from "../../src/tools/get-guide.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { must } from "../support/must.ts";
+import { failure, reply, success, toolContext } from "../support/tool-context.ts";
+import { lisbonTrip } from "../support/trips.ts";
 
 function tripFixture(): TripPlan {
   return {
@@ -68,5 +71,50 @@ describe("getGuide", () => {
     const res = await getGuide(ctx, { guide_key: "abc" });
     expect(res.isError).toBe(true);
     expect(must(res.content[0]).text).toMatch(/Unexpected error.*network down/);
+  });
+});
+
+describe("getGuide output", () => {
+  const read = async (args: {
+    guide_key: string;
+    day?: string;
+    response_format?: "concise" | "detailed";
+  }) => {
+    const asked: string[] = [];
+    const { ctx } = toolContext(lisbonTrip(), {
+      rest: {
+        getGuideContent: (key: string) => {
+          asked.push(key);
+          return Promise.resolve(lisbonTrip());
+        },
+      },
+    });
+    return { result: reply(await getGuide(ctx, args)), asked };
+  };
+
+  it("asks for the guide by its key and renders it concisely by default", async () => {
+    const { result, asked } = await read({ guide_key: "abc" });
+
+    expect(asked).toEqual(["abc"]);
+    expect(result).toEqual(success(formatTrip(lisbonTrip(), "concise")));
+  });
+
+  it("renders detail when asked", async () => {
+    const { result } = await read({ guide_key: "abc", response_format: "detailed" });
+
+    expect(result).toEqual(success(formatTrip(lisbonTrip(), "detailed")));
+  });
+
+  it("narrows to one day", async () => {
+    const { result } = await read({ guide_key: "abc", day: "day 2" });
+
+    expect(result).toEqual(success("Lisbon Getaway — Mon May 4\n(no plans for this day yet)"));
+  });
+
+  it("refuses a blank key without asking Wanderlog", async () => {
+    const { result, asked } = await read({ guide_key: "   " });
+
+    expect(result).toEqual(failure("guide_key is required"));
+    expect(asked).toEqual([]);
   });
 });
