@@ -638,6 +638,12 @@ describe("edit_expense: what is sent and said", () => {
     expect(sent).toEqual([]);
   });
 
+  it("does not mention a date that stays as it was", async () => {
+    const { result } = await edit({ new_description: "Fish", new_date: "2026-05-03" });
+
+    expect(result).toEqual(updated('description → "Fish"'));
+  });
+
   it.each<[string, Partial<Expense>, object]>([
     [
       "only the day it is shown under",
@@ -655,7 +661,9 @@ describe("edit_expense: what is sent and said", () => {
       withExpenses({ ...DINNER, ...stored }),
     );
 
-    expect(result.isError).toBeUndefined();
+    expect(result).toMatchObject({
+      content: [{ text: expect.stringMatching(/: date → 2026-05-04\.$/) as string }],
+    });
     expect(sent).toStrictEqual([[op]]);
   });
 
@@ -687,6 +695,18 @@ describe("edit_expense: what is sent and said", () => {
     expect(result).toEqual(
       said('Updated expense ? ? — Seafood in "Lisbon Getaway": description → "Fish".'),
     );
+  });
+
+  it.each<[Edit, string]>([
+    [{ new_amount: 5 }, "5"],
+    [{ new_currency: "usd" }, '"USD"'],
+  ])("sends the value of %j for an expense without an amount", async (args, value) => {
+    const trip = withExpenses({ id: 9, description: "Seafood" });
+
+    // Whether that can be applied is the bug below, so the cache is left alone here
+    const { sent } = await edit(args, trip, { afterSubmit: (cached) => cached });
+
+    expect(JSON.stringify(sent)).toContain(`"oi":${value}`);
   });
 
   // BUG: the op reaches into an `amount` object that is not there, so it cannot apply.
