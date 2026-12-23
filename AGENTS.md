@@ -36,7 +36,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 8. **All mutations go through `submitOp` in `src/tools/shared.ts`.** That helper holds the per-trip mutex, wraps the submit in try/catch, and invalidates the cache on failure. Do NOT call `ShareDBClient.submit()` directly from a tool: it bypasses parallel-safety and cache-consistency guarantees.
    - Creating or deleting a trip and setting the currency preference are REST calls, not ops.
 9. Failed submits must invalidate the cache (`tripCache.invalidate(tripKey)`) so the next read refetches a fresh snapshot.
-   - Note: `submitOp` keeps the cache for `empty_op`, `rate_limited`, `ws_not_open` and `ws_op_rejected`, which it treats as confirmed not applied. Live testing contradicts that for some rejections (see below).
+   - Note: `submitOp` keeps the cache for `empty_op`, `rate_limited` and `ws_not_open`, which mean the server never processed the op. A rejection (`ws_op_rejected`) drops it: Wanderlog has applied ops it reported as rejected. A callback that throws after a successful submit does not drop it.
 10. Error frames in `ShareDBClient.handleFrame` must be matched by `seq` first; only fall back to `failAllPending` when the error can't be attributed. One op's error must not kill unrelated in-flight ops.
     - Note: bare `{code}` frames (no `a`) fail all pending ops without checking `seq`.
 
@@ -58,6 +58,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 - **REST limits:** every request has a time limit (20 s, hotel search 45 s). Only a GET is ever sent twice (429 or 503, at most twice more, `Retry-After` honoured up to 10 s). The MCP request's cancellation (`cancellation.ts`) stops reads, never a write already sent, nor a read other calls share (`shared: true`). A new `RestClient` POST that changes nothing needs `readOnly: true`.
 - **Shutdown:** the stdio server ends when stdin ends or closes, stdout breaks or it is signalled. It first waits, up to 10 s, for calls to tools without `readOnlyHint`; HTTP mode does the same on a signal.
 - **Write:** tool → `submitOp` (per-trip lock, cache entry) → resolve targets in `entry.snapshot` → build JSON0 ops → `submit` (waits for ack, retries rate limits) → `tripCache.applyLocalOp`. Other clients' ops arrive as `remoteOp` events and are applied to the snapshot.
+- **Versions** (as ShareDB's client, `lib/client/doc.js`): a remote op below our version is dropped, one above it is a gap. After a gap, a frame with no `op` (create, delete), or an ack at another version than the op was written for, the trip is subscribed afresh: inside `submit` for the writer (tried twice), otherwise on the next use (never during a `submitOp` call, rate-limit waits included). `ws` hands over every frame of a packet at once, so whatever a frame establishes is set in `handleFrame`, not after an `await`.
 
 ### Adding a tool
 

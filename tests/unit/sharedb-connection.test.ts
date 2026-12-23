@@ -332,35 +332,143 @@ describe("ShareDBClient subscribe", () => {
 describe("ShareDBClient remote ops", () => {
   const remoteOp = [{ p: ["title"], od: "t", oi: "Renamed in the browser" }];
 
-  it("emits another client's op and adopts the server's version", async () => {
+  const browserOp = (v: number, op: unknown[] = remoteOp) => ({
+    a: "op",
+    c: "TripPlans",
+    d: "tripA",
+    v,
+    src: "browser",
+    seq: 3,
+    op,
+  });
+  const listening = async () => {
     const client = await subscribedClient();
     const listener = vi.fn();
     client.on("remoteOp", listener);
+    return { client, listener };
+  };
 
-    latestSocket().receive({
-      a: "op",
-      c: "TripPlans",
-      d: "tripA",
-      v: 12,
-      src: "browser",
-      seq: 3,
-      op: remoteOp,
-    });
+  it("emits another client's op at the current version and moves past it", async () => {
+    const { client, listener } = await listening();
 
-    expect(listener).toHaveBeenCalledWith(remoteOp, 13);
-    expect(client.version).toBe(13);
+    latestSocket().receive(browserOp(7));
+
+    expect(listener).toHaveBeenCalledWith(remoteOp, 8);
+    expect(client.version).toBe(8);
+    expect(client.needsRefetch).toBe(false);
     client.close();
   });
 
-  it("ignores an op frame that carries no operations", async () => {
-    const client = await subscribedClient();
-    const listener = vi.fn();
-    client.on("remoteOp", listener);
+  it("ignores an op at a version it already has", async () => {
+    const { client, listener } = await listening();
 
-    latestSocket().receive({ a: "op", c: "TripPlans", d: "tripA", v: 7, src: "browser", op: [] });
+    latestSocket().receive(browserOp(7));
+    latestSocket().receive(browserOp(7));
+    latestSocket().receive(browserOp(6));
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(client.version).toBe(8);
+    expect(client.needsRefetch).toBe(false);
+    client.close();
+  });
+
+  it("asks for a fresh snapshot instead of applying an op past a gap", async () => {
+    const { client, listener } = await listening();
+
+    latestSocket().receive(browserOp(8));
 
     expect(listener).not.toHaveBeenCalled();
     expect(client.version).toBe(7);
+    expect(client.needsRefetch).toBe(true);
+    client.close();
+  });
+
+  it("asks for a fresh snapshot when an op arrives before anyone listens", async () => {
+    const client = await subscribedClient();
+
+    latestSocket().receive(browserOp(7));
+
+    expect(client.version).toBe(7);
+    expect(client.needsRefetch).toBe(true);
+    client.close();
+  });
+
+  it("holds back a new snapshot while a write is waiting for its ack", async () => {
+    const { client } = await listening();
+    const write = client.submit(remoteOp);
+    write.catch(() => undefined);
+
+    latestSocket().receive(browserOp(8));
+
+    expect(client.needsRefetch).toBe(false);
+    client.close();
+  });
+
+  it("does not hold it back for a write that was never sent", async () => {
+    const { client } = await listening();
+    latestSocket().readyState = 3;
+    await settlesAtOnce(expect(client.submit(remoteOp)).rejects.toThrow("not open"));
+
+    latestSocket().receive(browserOp(8));
+
+    expect(client.needsRefetch).toBe(true);
+    client.close();
+  });
+
+  it("ignores frames that are not ops", async () => {
+    const { client, listener } = await listening();
+
+    for (const frame of [null, 5, HS, { a: "pp", d: "tripA" }]) latestSocket().receive(frame);
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(client.needsRefetch).toBe(false);
+    client.close();
+  });
+
+  it("is current again after a new subscription", async () => {
+    const client = await subscribedClient();
+    latestSocket().receive(browserOp(9));
+    latestSocket().terminate();
+
+    const again = client.subscribe();
+    completeHandshake(latestSocket());
+    await flush();
+    latestSocket().receive(SUBSCRIBE_ACK);
+    await settlesAtOnce(again);
+
+    expect(client.needsRefetch).toBe(false);
+    client.close();
+  });
+
+  it.each([{ create: { type: "json0", data: {} } }, { del: true }])(
+    "needs a new snapshot after another client's frame without ops: %j",
+    async (change) => {
+      const { client, listener } = await listening();
+
+      latestSocket().receive({
+        a: "op",
+        c: "TripPlans",
+        d: "tripA",
+        v: 7,
+        src: "b",
+        seq: 1,
+        ...change,
+      });
+
+      expect(listener).not.toHaveBeenCalled();
+      expect(client.needsRefetch).toBe(true);
+      client.close();
+    },
+  );
+
+  // A committed op takes a version even when it changes nothing
+  it("counts an op frame that carries no operations, without emitting it", async () => {
+    const { client, listener } = await listening();
+
+    latestSocket().receive(browserOp(7, []));
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(client.version).toBe(8);
     client.close();
   });
 });
@@ -437,14 +545,14 @@ describe("ShareDBClient submit", () => {
       () => (settled = true),
     );
 
-    latestSocket().receive({ ...ack(1, { v: 9, src: "browser" }), op });
+    latestSocket().receive({ ...ack(1, { v: 7, src: "browser" }), op });
     await flush();
     expect(settled).toBe(false);
-    expect(remote).toHaveBeenCalledWith(op, 10);
+    expect(remote).toHaveBeenCalledWith(op, 8);
 
-    latestSocket().receive(ack(1, { v: 12 }));
+    latestSocket().receive(ack(1, { v: 8 }));
     await settlesAtOnce(expect(submitted).resolves.toBeUndefined());
-    expect(client.version).toBe(13);
+    expect(client.version).toBe(9);
     client.close();
   });
 
@@ -820,9 +928,9 @@ describe("ShareDBClient incoming frames", () => {
     await fail();
     await settlesAtOnce(failed);
 
-    latestSocket().receive(opFrame(1, { op: change }));
+    latestSocket().receive(opFrame(1, { v: 7, op: change }));
 
-    expect(listener).toHaveBeenCalledExactlyOnceWith(change, 21);
+    expect(listener).toHaveBeenCalledExactlyOnceWith(change, 8);
     client.close();
   });
 });

@@ -10,6 +10,7 @@ import {
   newPlaceBlock,
   S,
 } from "../../support/trips.ts";
+import { submitOp } from "../../../src/tools/shared.ts";
 import { isChecklistBlock, type TripPlan } from "../../../src/types.ts";
 import { must } from "../../support/must.ts";
 
@@ -131,9 +132,7 @@ describe("reads see other people's edits", () => {
     await w.expectInSync(KEY);
   });
 
-  // BUG: sharedb.ts handleOpFrame applies every op frame without checking `v`, so a redelivered
-  // remote op is applied twice and the cache grows a phantom block.
-  it.fails("applies a remote op delivered twice only once", async () => {
+  it("applies a remote op delivered twice only once", async () => {
     const w = await world();
     await readTrip(w);
 
@@ -142,8 +141,8 @@ describe("reads see other people's edits", () => {
     await w.expectInSync(KEY);
   });
 
-  // BUG: same cause; every later append is then computed past the end and rejected for good.
-  it.fails("can still write after a remote op was delivered twice", async () => {
+  // Every later append used to be computed past the end and rejected for good
+  it("can still write after a remote op was delivered twice", async () => {
     const w = await world();
     await readTrip(w);
     await w.remoteEdit(KEY, insertNote(S.day2, "Once"), 2);
@@ -151,6 +150,39 @@ describe("reads see other people's edits", () => {
     await addNote(w, "first try");
 
     expect(await addNote(w, "second try")).toEqual(added("second try"));
+    await w.expectInSync(KEY);
+  });
+
+  it("refetches the trip when an op never arrives and a later one does", async () => {
+    const w = await world();
+    await readTrip(w);
+
+    await w.remoteEdit(KEY, insertNote(S.day2, "Missed"), 0);
+    await w.remoteEdit(KEY, insertNote(S.food, "Seen"));
+
+    const read = await readTrip(w);
+    expect(read).toContain("📝 Missed");
+    expect(read).toContain("📝 Seen");
+    expect(w.fake.subscribeCount).toBe(2);
+    await w.expectInSync(KEY);
+  });
+
+  it("lets a write in flight finish when a read finds the cache behind", async () => {
+    const w = await world();
+    await readTrip(w);
+    let release: (() => void) | undefined;
+    w.fake.beforeNextOp(() => new Promise<void>((resolve) => (release = resolve)));
+    const pending = addNote(w, "Ours");
+    await until(() => release !== undefined);
+    await w.remoteEdit(KEY, insertNote(S.day2, "Missed"), 0);
+    await w.remoteEdit(KEY, insertNote(S.food, "Seen"));
+
+    await readTrip(w);
+    must(release)();
+
+    expect(await pending).toEqual(added("Ours"));
+    expect(await readTrip(w)).toContain("📝 Ours");
+    await w.expectInSync(KEY);
   });
 });
 
@@ -242,8 +274,7 @@ describe("concurrent writes", () => {
     });
   });
 
-  // BUG: the server resends the op we missed; sharedb.ts applies it a second time.
-  it.fails("keeps the cache correct when a remote edit races our write", async () => {
+  it("keeps the cache correct when a remote edit races our write", async () => {
     const w = await world();
 
     await raceElsewhere(w);
@@ -251,8 +282,7 @@ describe("concurrent writes", () => {
     await w.expectInSync(KEY);
   });
 
-  // BUG: sharedb.ts/trip-cache.ts also apply our own op as sent, not as the server rebased it.
-  it.fails("keeps the cache in order when a remote insert races ours in one list", async () => {
+  it("keeps the cache in order when a remote insert races ours in one list", async () => {
     const w = await world();
     w.fake.beforeNextOp(() => {
       w.fake.editAsOtherClient(KEY, insertNote(S.places, "Theirs"));
@@ -261,6 +291,98 @@ describe("concurrent writes", () => {
     // Appends after the two places; the server moves it to index 3, the client keeps index 2.
     await w.call("wanderlog_add_note", { trip_key, text: "Ours" });
 
+    await w.expectInSync(KEY);
+  });
+
+  it("keeps the cache in order when a remote insert lands right behind our ack", async () => {
+    const w = await world();
+    w.fake.editAfterNextAck(insertNote(S.day2, "Theirs"));
+
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+    await w.fake.flush();
+
+    await w.expectInSync(KEY);
+  });
+
+  it("writes a place's note on that place after the server moved our insert", async () => {
+    const w = await world();
+    w.fake.beforeNextOp(() => {
+      w.fake.editAsOtherClient(KEY, insertNote(S.places, "Theirs"));
+    });
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      note: "Go hungry",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    w.expectTrip(untouched, (t) => {
+      list(t, S.places).unshift(noteBlock(900, "Theirs\n"));
+      // The doubled newline is a separate bug
+      list(t, S.places).push(
+        newPlaceBlock("Time Out Market", { text: { ops: [{ insert: "Go hungry\n\n" }] } }),
+      );
+    });
+    // One refetch for the race; the note's own write needed none
+    expect(w.fake.subscribeCount).toBe(2);
+    await w.expectInSync(KEY);
+  });
+
+  // Their edit names our new place before the cache holds it, so the cache is dropped mid-write
+  it("finishes a place whose insert another edit built on before our ack was handled", async () => {
+    const w = await world();
+    w.fake.editAfterNextAck([{ p: [...notePath(S.places, 2), "startTime"], oi: "09:00" }]);
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      note: "Go hungry",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    await w.expectInSync(KEY);
+  });
+
+  it("says a write was accepted when the trip cannot be re-read after a race", async () => {
+    const w = await world();
+    await readTrip(w);
+    w.fake.beforeNextOp(() => {
+      w.fake.editAsOtherClient(KEY, insertNote(S.food, "Theirs"));
+      w.fake.expireAuth();
+    });
+
+    expect(await addNote(w, "Ours")).toEqual({
+      isError: true,
+      text: "Wanderlog accepted a change, but the trip could not be re-read afterwards, so any later steps of this request may not have been made.\n\nCheck the trip with wanderlog_get_trip, and redo only what is missing.",
+    });
+    w.expectTrip(untouched, (t) => {
+      day2Notes("Ours")(t);
+      list(t, S.food).push(noteBlock(900, "Theirs\n"));
+    });
+    expect(w.ctx.pool.has(KEY)).toBe(false);
+  });
+
+  // Resent at the newer version, the server would not move our insert past theirs
+  it("resends a rate-limited op at the version it was written for", async () => {
+    const w = await world();
+    await readTrip(w);
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
+      if (ms !== 2_000) return real(fn, ms);
+      w.fake.editAsOtherClient(KEY, insertNote(S.places, "Theirs"));
+      void w.fake.flush().then(fn);
+      return real(() => undefined, 0);
+    });
+    w.fake.rateLimitNextOps(1);
+
+    const result = await w.call("wanderlog_add_note", { trip_key, text: "Ours" });
+
+    expect(result.isError, result.text).toBe(false);
+    w.expectTrip(untouched, (t) => {
+      list(t, S.places).unshift(noteBlock(900, "Theirs\n"));
+      list(t, S.places).push(addedNote("Ours"));
+    });
     await w.expectInSync(KEY);
   });
 });
@@ -330,9 +452,8 @@ describe("rejected writes", () => {
     await w.expectInSync(KEY);
   });
 
-  // BUG: shared.ts treats ws_op_rejected as proof the op did not apply and keeps the cache,
-  // but the live service can apply an op and still report a conflict.
-  it.fails("reads the truth after a conflict that had applied", async () => {
+  // The live service can apply an op and still report a conflict
+  it("reads the truth after a conflict that had applied", async () => {
     const w = await world();
     w.fake.conflictNextOp({ applied: true });
     expect(await addNote(w, "Landed")).toEqual(conflict);
@@ -353,8 +474,7 @@ describe("rejected writes", () => {
     await expectReadable(w);
   });
 
-  // BUG: the same missing invalidation, with another editor's write arriving on the same op.
-  it.fails("reads both edits after a conflict that applied during a race", async () => {
+  it("reads both edits after a conflict that applied during a race", async () => {
     const w = await world();
     w.fake.conflictNextOp({ applied: true, winner: theirs });
     await addNote(w, "Landed");
@@ -560,5 +680,112 @@ describe("authentication and upstream failures", () => {
     expect(failed.isError).toBe(true);
     expect(failed.text).toMatch(message);
     expect((await w.call("wanderlog_list_trips")).isError).toBe(false);
+  });
+});
+
+describe("frames that arrive together or out of turn", () => {
+  it("shows an edit sent in the same packet as the snapshot", async () => {
+    const w = await world();
+    w.fake.editBehindNextSubscribe(insertNote(S.day2, "Behind"));
+
+    await readTrip(w);
+    await w.fake.flush();
+
+    expect(await readTrip(w)).toContain("📝 Behind");
+    await w.expectInSync(KEY);
+  });
+
+  it("shows an edit sent right behind the snapshot that follows a raced write", async () => {
+    const w = await world();
+    await readTrip(w);
+    w.fake.beforeNextOp(() => {
+      w.fake.editAsOtherClient(KEY, insertNote(S.food, "Theirs"));
+    });
+    w.fake.editBehindNextSubscribe(insertNote(S.places, "Behind"));
+
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+    await w.fake.flush();
+
+    expect(await readTrip(w)).toContain("📝 Behind");
+    await w.expectInSync(KEY);
+  });
+
+  it("refetches when a later edit overtakes our ack", async () => {
+    const w = await world();
+    await readTrip(w);
+    w.fake.editBeforeNextAck(insertNote(S.food, "Later"));
+
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+
+    expect(w.fake.subscribeCount).toBe(2);
+    await w.expectInSync(KEY);
+  });
+
+  it("writes after a read that found a gap during a rate-limit wait", async () => {
+    const w = await world();
+    await readTrip(w);
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
+      if (ms !== 2_000) return real(fn, ms);
+      w.fake.editAsOtherClient(KEY, insertNote(S.food, "Unheard"), 0);
+      w.fake.editAsOtherClient(KEY, insertNote(S.sights, "Heard"));
+      void w.fake
+        .flush()
+        .then(() => readTrip(w))
+        .then(fn);
+      return real(() => undefined, 0);
+    });
+    w.fake.rateLimitNextOps(1);
+
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+
+    await w.expectInSync(KEY);
+  });
+});
+
+describe("a re-read that fails after an accepted write", () => {
+  it("is tried once more", async () => {
+    const w = await world();
+    await readTrip(w);
+    const refresh = vi.spyOn(w.ctx.tripCache, "refresh");
+    refresh.mockRejectedValueOnce(new Error("socket"));
+    w.fake.editBeforeNextAck(insertNote(S.food, "Theirs"));
+
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+
+    expect(refresh).toHaveBeenCalledTimes(2);
+    await w.expectInSync(KEY);
+  });
+
+  it("gives up after the second try, saying why", async () => {
+    const w = await world();
+    await readTrip(w);
+    const refresh = vi.spyOn(w.ctx.tripCache, "refresh").mockRejectedValue(new Error("socket"));
+    w.fake.editBeforeNextAck(insertNote(S.food, "Theirs"));
+
+    const write = submitOp(w.ctx, KEY, (_entry, submit) => submit(insertNote(S.day2, "Ours")));
+
+    await expect(write).rejects.toMatchObject({ code: "reread_failed" });
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the caller's entry current through later writes of the same call", async () => {
+    const w = await world();
+    await readTrip(w);
+    w.fake.editBeforeNextAck(insertNote(S.food, "Theirs"));
+    const note = (id: number) => [{ p: notePath(S.day2, 0), li: noteBlock(id, "Mine\n") }];
+    const server = () => ({ ...w.fake.trip(KEY), placeCount: 5 });
+
+    await submitOp(w.ctx, KEY, async (entry, submit) => {
+      for (const id of [901, 902, 903]) {
+        await submit(note(id));
+        expect(entry.snapshot).toEqual(server());
+        expect(await w.ctx.tripCache.getEntry(KEY)).toBe(entry);
+      }
+    });
+
+    expect(w.fake.subscribeCount).toBe(2);
+    // The geos from the first load are reused
+    expect(w.fake.requestsTo(`/api/tripPlans/${KEY}`)).toHaveLength(1);
   });
 });

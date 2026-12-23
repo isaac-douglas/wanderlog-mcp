@@ -48,9 +48,11 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
  *
  * Rules:
  * - Per-trip mutex: concurrent calls on the same trip serialize automatically.
- * - Each successful batch is applied to the stable entry before `submit` returns.
- * - Ambiguous submit failures and local apply failures invalidate the cache.
- * - Confirmed server rejections and callback errors leave the cache intact.
+ * - When `submit` returns, the stable entry holds the server's document: our batch applied to
+ *   it, or a new snapshot if anything else was committed around the batch.
+ * - Server rejections, ambiguous submit failures and local apply failures invalidate the cache:
+ *   Wanderlog can report an op as rejected and have applied it.
+ * - Failures before the op was processed and callback errors leave the cache intact.
  */
 export async function submitOp<T>(
   ctx: AppContext,
@@ -59,7 +61,7 @@ export async function submitOp<T>(
 ): Promise<T> {
   return withSubmitLock(tripKey, async () => {
     const entry = await ctx.tripCache.getEntry(tripKey);
-    const client = ctx.pool.get(tripKey);
+    let client = ctx.pool.get(tripKey);
     const submit = async (ops: Json0Op[]): Promise<void> => {
       try {
         if (!client.isSubscribed) {
@@ -67,7 +69,7 @@ export async function submitOp<T>(
         }
         await submitWithRateLimitRetry(client, ops);
       } catch (err) {
-        if (!isConfirmedNonApplication(err)) {
+        if (!isNeverProcessed(err)) {
           ctx.tripCache.invalidate(tripKey);
         }
         throw err;
@@ -79,21 +81,36 @@ export async function submitOp<T>(
         ctx.tripCache.invalidate(tripKey);
         throw err;
       }
+      if (!entry.outOfDate) return;
+
+      const refresh = () => ctx.tripCache.refresh(tripKey, entry);
+      try {
+        await refresh().catch(refresh);
+      } catch {
+        // The cause may carry transport details; all the caller needs is that the write landed
+        throw new WanderlogError(
+          "Wanderlog accepted a change, but the trip could not be re-read afterwards, so any later steps of this request may not have been made.",
+          "reread_failed",
+          "Check the trip with wanderlog_get_trip, and redo only what is missing.",
+        );
+      }
+      client = entry.client;
     };
 
-    return mutate(entry, submit);
+    // Held for the whole call, rate-limit waits included, when no op is pending
+    entry.writing = true;
+    try {
+      return await mutate(entry, submit);
+    } finally {
+      entry.writing = false;
+    }
   });
 }
 
-const CONFIRMED_NON_APPLICATION_CODES = new Set([
-  "empty_op",
-  "rate_limited",
-  "ws_not_open",
-  "ws_op_rejected",
-]);
+const NEVER_PROCESSED_CODES = new Set(["empty_op", "rate_limited", "ws_not_open"]);
 
-function isConfirmedNonApplication(err: unknown): boolean {
-  return err instanceof WanderlogError && CONFIRMED_NON_APPLICATION_CODES.has(err.code);
+function isNeverProcessed(err: unknown): boolean {
+  return err instanceof WanderlogError && NEVER_PROCESSED_CODES.has(err.code);
 }
 
 const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
@@ -103,13 +120,15 @@ const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
 // version is safe. Burst mutations (e.g. an LLM building a full itinerary)
 // hit the limit routinely; waiting out the window beats surfacing an error.
 async function submitWithRateLimitRetry(
-  client: { submit(ops: Json0Op[]): Promise<void> },
+  client: { version: number; submit(ops: Json0Op[], atVersion: number): Promise<void> },
   ops: Json0Op[],
 ): Promise<void> {
+  // Edits that arrive during a backoff move the client on, but not the paths in these ops
+  const writtenFor = client.version;
   let attempt = 0;
   for (;;) {
     try {
-      await client.submit(ops);
+      await client.submit(ops, writtenFor);
       return;
     } catch (err) {
       const isRateLimit = err instanceof WanderlogError && err.code === "rate_limited";
