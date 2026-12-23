@@ -576,6 +576,26 @@ describe("editNote through the server", () => {
     expect(findEditTargets(trip, "Stryker", "day 2")).toEqual([]);
   });
 
+  it.each(["object", "Stryker"])("does not find %j inside an embedded image", (query) => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push({
+      id: 900,
+      type: "note",
+      text: { ops: [{ insert: { image: "k" } }, { insert: "see map\n" }] },
+    });
+    expect(findEditTargets(trip, query, "day 2")).toEqual([]);
+  });
+
+  it("keeps a replacement's line breaks and dashes literal rather than making a list", async () => {
+    const w = await toolWorld();
+
+    await edit(w, "tram 15", "- metro\nor bus");
+
+    expect(sentOps(w)).toEqual([
+      [delta(S.day1, 1, [{ retain: 5 }, { delete: 7 }, { insert: "- metro\nor bus" }])],
+    ]);
+  });
+
   // BUG: matchInDelta finds the offset in a lower-cased copy, and "İ" lower-cases to two units,
   // so every offset after one is shifted and the wrong characters are replaced
   it.fails("replaces the right characters after a dotted capital I", async () => {
