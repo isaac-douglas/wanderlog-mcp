@@ -49,7 +49,19 @@ Our own op is applied to the cache as sent only if the ack's `v` is the version 
 
 Not confirmed live: that Wanderlog's ack `v` for a transformed op is the version it was applied at (the protocol test checks one case), and that missed ops always precede the ack (if not, we see a gap and refetch).
 
+<<<<<<< HEAD
 ## Write verification (`src/tools/write-check.ts`, built 2026-12-23)
+=======
+## Lagging reads (live runs on 3a302c5, 2026-12-23)
+
+Run 51416324310 failed and runs 51417007490, 51417659301 and 51418299806 of the same commit passed: 1 run in 4. The two failures, in a suite that had also passed earlier that day: a REST read straight after an acked `add_expense` did not show the expense (it was there later), and an `add_place` op was refused with `ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT` for a version Wanderlog's own frames had given us. Inferred, not proven: Wanderlog sometimes reads the document from a copy that is behind what it has acked. The client cannot run ahead on its own: the version comes only from the `s` frame, our own ack and a remote op at exactly our version.
+
+So a read, REST or snapshot, may be behind an ack. A refusal as "newer" is retried once after 750 ms at the same version: ShareDB (`lib/submit-request.js`) returns it before applying or committing anything.
+
+The live tests' REST checks read again for a few seconds (`tests/support/read-back.ts`) and print `read-back ok: N tries` or `read-back never matched` for each, so the lag can be counted from the run logs. A write that never lands still fails.
+
+## Decided 2026-12-22: guard against Wanderlog's own flakiness (build in the fix phase)
+>>>>>>> fix/stale-reads
 
 Decided 2026-12-22: check after each write; retry only what is confirmed missing, with the same block ids, a bounded number of times; say plainly when nothing can be confirmed; never "repair" content we did not write.
 

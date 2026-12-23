@@ -6,6 +6,8 @@ import { removePlace } from "../../src/tools/remove-place.ts";
 import { isPlaceBlock } from "../../src/types.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
 import { must } from "../support/must.ts";
+import type { TripPlan } from "../../src/types.ts";
+import { readBack } from "../support/read-back.ts";
 
 /**
  * Isolated live test for the per-trip submit mutex introduced to fix the
@@ -61,34 +63,44 @@ describe("Parallel write safety (live)", () => {
       );
     }
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const dayBlocks = trip.itinerary.sections
-      .filter((s) => s.mode === "dayPlan")
-      .map((s) => ({
-        date: s.date,
-        count: s.blocks.length,
-      }));
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const dayBlocks = trip.itinerary.sections
+          .filter((s) => s.mode === "dayPlan")
+          .map((s) => ({
+            date: s.date,
+            count: s.blocks.length,
+          }));
 
-    // Each of the 5 days should have exactly 1 place. Before the mutex fix,
-    // most would race and fail with "Conflict from simultaneous commit",
-    // leaving days empty, and LLM retries would create duplicates.
-    const counts = dayBlocks.map((d) => d.count);
-    expect(counts).toEqual([1, 1, 1, 1, 1]);
+        // Each of the 5 days should have exactly 1 place. Before the mutex fix,
+        // most would race and fail with "Conflict from simultaneous commit",
+        // leaving days empty, and LLM retries would create duplicates.
+        const counts = dayBlocks.map((d) => d.count);
+        expect(counts).toEqual([1, 1, 1, 1, 1]);
 
-    // Total = 5 blocks across 5 days, no duplicates on any day
-    const total = counts.reduce((a, b) => a + b, 0);
-    expect(total).toBe(5);
+        // Total = 5 blocks across 5 days, no duplicates on any day
+        const total = counts.reduce((a, b) => a + b, 0);
+        expect(total).toBe(5);
+      },
+    );
   }, 90_000);
 
   it("keeps an annotation attached to its place while a preceding removal shifts the list", async () => {
-    const before = await ctx.rest.getTrip(must(tripKey));
-    const dayOne = must(
-      before.itinerary.sections.find(
-        (section) => section.mode === "dayPlan" && section.date === "2099-06-01",
-      ),
+    const june1 = (trip: TripPlan) =>
+      must(
+        trip.itinerary.sections.find(
+          (section) => section.mode === "dayPlan" && section.date === "2099-06-01",
+        ),
+      ).blocks;
+    const before = await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        expect(june1(trip).some(isPlaceBlock)).toBe(true);
+      },
     );
-    const removed = must(dayOne.blocks.find(isPlaceBlock));
-    const existingIds = new Set(dayOne.blocks.map((block) => block.id));
+    const removed = must(june1(before).find(isPlaceBlock));
+    const existingIds = new Set(june1(before).map((block) => block.id));
 
     const added = await addPlace(ctx, {
       trip_key: must(tripKey),
@@ -97,16 +109,15 @@ describe("Parallel write safety (live)", () => {
     });
     if (added.isError) throw new Error(must(added.content[0]).text);
 
-    const afterAdd = await ctx.rest.getTrip(must(tripKey));
-    const updatedDayOne = must(
-      afterAdd.itinerary.sections.find(
-        (section) => section.mode === "dayPlan" && section.date === "2099-06-01",
-      ),
+    const newPlace = (trip: TripPlan) =>
+      june1(trip).find((block) => !existingIds.has(block.id) && isPlaceBlock(block));
+    const afterAdd = await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        expect(newPlace(trip)).toBeDefined();
+      },
     );
-    const target = updatedDayOne.blocks.find(
-      (block) => !existingIds.has(block.id) && isPlaceBlock(block),
-    );
-    expect(target && isPlaceBlock(target)).toBe(true);
+    const target = newPlace(afterAdd);
     if (!target || !isPlaceBlock(target)) throw new Error("new place block not found");
 
     const note = `PARALLEL_IDENTITY_${String(Date.now())}`;
@@ -126,18 +137,24 @@ describe("Parallel write safety (live)", () => {
     if (removeResult.isError) throw new Error(must(removeResult.content[0]).text);
     if (annotateResult.isError) throw new Error(must(annotateResult.content[0]).text);
 
-    const finalTrip = await ctx.rest.getTrip(must(tripKey));
-    const finalBlocks = finalTrip.itinerary.sections.flatMap((section) => section.blocks);
-    expect(finalBlocks.some((block) => block.id === removed.id)).toBe(false);
-    const finalTarget = finalBlocks.find((block) => block.id === target.id);
-    expect(finalTarget && isPlaceBlock(finalTarget)).toBe(true);
-    if (!finalTarget || !isPlaceBlock(finalTarget)) {
-      throw new Error("annotated place block not found");
-    }
-    expect(finalTarget.startTime).toBe("14:15");
-    expect(finalTarget.endTime).toBe("15:30");
-    expect(
-      finalTarget.text?.ops?.map((op) => (typeof op.insert === "string" ? op.insert : "")).join(""),
-    ).toContain(note);
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (finalTrip) => {
+        const finalBlocks = finalTrip.itinerary.sections.flatMap((section) => section.blocks);
+        expect(finalBlocks.some((block) => block.id === removed.id)).toBe(false);
+        const finalTarget = finalBlocks.find((block) => block.id === target.id);
+        expect(finalTarget && isPlaceBlock(finalTarget)).toBe(true);
+        if (!finalTarget || !isPlaceBlock(finalTarget)) {
+          throw new Error("annotated place block not found");
+        }
+        expect(finalTarget.startTime).toBe("14:15");
+        expect(finalTarget.endTime).toBe("15:30");
+        expect(
+          finalTarget.text?.ops
+            ?.map((op) => (typeof op.insert === "string" ? op.insert : ""))
+            .join(""),
+        ).toContain(note);
+      },
+    );
   }, 90_000);
 });

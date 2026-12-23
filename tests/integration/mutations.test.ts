@@ -19,6 +19,8 @@ import { isChecklistBlock, isPlaceBlock } from "../../src/types.ts";
 import type { Block, ChecklistBlock, NoteBlock } from "../../src/types.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
 import { must } from "../support/must.ts";
+import type { TripPlan } from "../../src/types.ts";
+import { readBack } from "../support/read-back.ts";
 
 /**
  * End-to-end mutation round trip on one throwaway trip: the tests run in order and build on
@@ -79,14 +81,18 @@ describe("Mutation tools (live round-trip)", () => {
     }
     expect(must(result.content[0]).text.toLowerCase()).toContain("castelo");
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const foundInDay1 = trip.itinerary.sections.some(
-      (s) =>
-        s.mode === "dayPlan" &&
-        s.date === "2099-01-01" &&
-        s.blocks.some((b) => isPlaceBlock(b) && /castelo/i.test(b.place.name)),
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const foundInDay1 = trip.itinerary.sections.some(
+          (s) =>
+            s.mode === "dayPlan" &&
+            s.date === "2099-01-01" &&
+            s.blocks.some((b) => isPlaceBlock(b) && /castelo/i.test(b.place.name)),
+        );
+        expect(foundInDay1).toBe(true);
+      },
     );
-    expect(foundInDay1).toBe(true);
   }, 30_000);
 
   it("annotate_place replaces the castle's note instead of appending to it", async () => {
@@ -98,15 +104,19 @@ describe("Mutation tools (live round-trip)", () => {
       }
     }
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const castle = trip.itinerary.sections
-      .flatMap((s) => s.blocks)
-      .find((b) => isPlaceBlock(b) && /castelo/i.test(b.place.name));
-    if (!castle || !isPlaceBlock(castle)) throw new Error("castle not found");
-    const noteText = castle.text?.ops
-      ?.map((op) => (typeof op.insert === "string" ? op.insert : ""))
-      .join("");
-    expect(noteText).toBe("BOOKED for 10:00\n");
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const castle = trip.itinerary.sections
+          .flatMap((s) => s.blocks)
+          .find((b) => isPlaceBlock(b) && /castelo/i.test(b.place.name));
+        if (!castle || !isPlaceBlock(castle)) throw new Error("castle not found");
+        const noteText = castle.text?.ops
+          ?.map((op) => (typeof op.insert === "string" ? op.insert : ""))
+          .join("");
+        expect(noteText).toBe("BOOKED for 10:00\n");
+      },
+    );
   }, 30_000);
 
   it("move_block reorders day places in both directions without changing their blocks", async () => {
@@ -125,16 +135,21 @@ describe("Mutation tools (live round-trip)", () => {
       }
     }
 
-    const before = await ctx.rest.getTrip(must(tripKey));
-    const beforeDay = must(
-      before.itinerary.sections.find(
-        (section) => section.mode === "dayPlan" && section.date === "2099-01-01",
-      ),
+    const dayOne = (trip: TripPlan) =>
+      must(
+        trip.itinerary.sections.find(
+          (section) => section.mode === "dayPlan" && section.date === "2099-01-01",
+        ),
+      ).blocks;
+    const before = await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        expect(dayOne(trip)).toHaveLength(3);
+        expect(dayOne(trip).every(isPlaceBlock)).toBe(true);
+      },
     );
-    const originalBlocks = beforeDay.blocks.map((block) => structuredClone(block));
+    const originalBlocks = dayOne(before).map((block) => structuredClone(block));
     const originalIds = originalBlocks.map((block) => block.id);
-    expect(originalIds).toHaveLength(3);
-    expect(originalBlocks.every(isPlaceBlock)).toBe(true);
     const nameOf = (block: Block | undefined) => {
       const found = must(block);
       return isPlaceBlock(found) ? found.place.name : "";
@@ -152,20 +167,20 @@ describe("Mutation tools (live round-trip)", () => {
       throw new Error(`move_block backward failed: ${must(backward.content[0]).text}`);
     }
 
-    const afterBackward = await ctx.rest.getTrip(must(tripKey));
-    const backwardBlocks = must(
-      afterBackward.itinerary.sections.find(
-        (section) => section.mode === "dayPlan" && section.date === "2099-01-01",
-      ),
-    ).blocks;
-    expect(backwardBlocks.map((block) => block.id)).toEqual([
-      originalIds[2],
-      originalIds[0],
-      originalIds[1],
-    ]);
-    for (const original of originalBlocks) {
-      expect(backwardBlocks.find((block) => block.id === original.id)).toEqual(original);
-    }
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (afterBackward) => {
+        const backwardBlocks = dayOne(afterBackward);
+        expect(backwardBlocks.map((block) => block.id)).toEqual([
+          originalIds[2],
+          originalIds[0],
+          originalIds[1],
+        ]);
+        for (const original of originalBlocks) {
+          expect(backwardBlocks.find((block) => block.id === original.id)).toEqual(original);
+        }
+      },
+    );
 
     const forward = await moveBlock(ctx, {
       trip_key: must(tripKey),
@@ -176,16 +191,16 @@ describe("Mutation tools (live round-trip)", () => {
       throw new Error(`move_block forward failed: ${must(forward.content[0]).text}`);
     }
 
-    const afterForward = await ctx.rest.getTrip(must(tripKey));
-    const forwardBlocks = must(
-      afterForward.itinerary.sections.find(
-        (section) => section.mode === "dayPlan" && section.date === "2099-01-01",
-      ),
-    ).blocks;
-    expect(forwardBlocks.map((block) => block.id)).toEqual(originalIds);
-    for (const original of originalBlocks) {
-      expect(forwardBlocks.find((block) => block.id === original.id)).toEqual(original);
-    }
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (afterForward) => {
+        const forwardBlocks = dayOne(afterForward);
+        expect(forwardBlocks.map((block) => block.id)).toEqual(originalIds);
+        for (const original of originalBlocks) {
+          expect(forwardBlocks.find((block) => block.id === original.id)).toEqual(original);
+        }
+      },
+    );
   }, 90_000);
 
   it("round-trips safe custom-section lifecycle operations", async () => {
@@ -203,9 +218,13 @@ describe("Mutation tools (live round-trip)", () => {
     const deleted = await deleteSection(ctx, { trip_key: must(tripKey), section: "Dining" });
     if (deleted.isError) throw new Error(`delete_section failed: ${must(deleted.content[0]).text}`);
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    expect(trip.itinerary.sections.some((section) => section.heading === "Dining")).toBe(false);
-    expect(trip.itinerary.sections.some((section) => section.heading === "Sights")).toBe(true);
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        expect(trip.itinerary.sections.some((section) => section.heading === "Dining")).toBe(false);
+        expect(trip.itinerary.sections.some((section) => section.heading === "Sights")).toBe(true);
+      },
+    );
   }, 45_000);
 
   it("moves a place to another day with notes and times intact", async () => {
@@ -233,21 +252,27 @@ describe("Mutation tools (live round-trip)", () => {
     });
     if (moved.isError) throw new Error(`move_place failed: ${must(moved.content[0]).text}`);
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const day2 = trip.itinerary.sections.find(
-      (section) => section.mode === "dayPlan" && section.date === "2099-01-02",
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const day2 = trip.itinerary.sections.find(
+          (section) => section.mode === "dayPlan" && section.date === "2099-01-02",
+        );
+        const market = day2?.blocks.find(
+          (block) => isPlaceBlock(block) && block.place.name === name,
+        );
+        expect(market).toBeDefined();
+        if (market && isPlaceBlock(market)) {
+          expect(market.startTime).toBe("11:00");
+          expect(market.endTime).toBe("12:00");
+          expect(
+            market.text?.ops?.some(
+              (op) => typeof op.insert === "string" && op.insert.includes("integration-test note"),
+            ),
+          ).toBe(true);
+        }
+      },
     );
-    const market = day2?.blocks.find((block) => isPlaceBlock(block) && block.place.name === name);
-    expect(market).toBeDefined();
-    if (market && isPlaceBlock(market)) {
-      expect(market.startTime).toBe("11:00");
-      expect(market.endTime).toBe("12:00");
-      expect(
-        market.text?.ops?.some(
-          (op) => typeof op.insert === "string" && op.insert.includes("integration-test note"),
-        ),
-      ).toBe(true);
-    }
   }, 60_000);
 
   it("reorders places within a list and reorders custom lists", async () => {
@@ -280,14 +305,19 @@ describe("Mutation tools (live round-trip)", () => {
       throw new Error(`reorder_sections failed: ${must(sections.content[0]).text}`);
     }
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const customHeadings = trip.itinerary.sections
-      .filter((section) => section.heading === "Food" || section.heading === "Sights")
-      .map((section) => section.heading);
-    expect(customHeadings).toEqual(["Food", "Sights"]);
-    const sights = trip.itinerary.sections.find((section) => section.heading === "Sights");
-    const placeNames = sights?.blocks.filter(isPlaceBlock).map((block) => block.place.name) ?? [];
-    expect(placeNames[0]).toMatch(/Praça do Comércio/i);
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const customHeadings = trip.itinerary.sections
+          .filter((section) => section.heading === "Food" || section.heading === "Sights")
+          .map((section) => section.heading);
+        expect(customHeadings).toEqual(["Food", "Sights"]);
+        const sights = trip.itinerary.sections.find((section) => section.heading === "Sights");
+        const placeNames =
+          sights?.blocks.filter(isPlaceBlock).map((block) => block.place.name) ?? [];
+        expect(placeNames[0]).toMatch(/Praça do Comércio/i);
+      },
+    );
   }, 60_000);
 
   it("add_hotel adds a hotel with a check-in window", async () => {
@@ -302,16 +332,20 @@ describe("Mutation tools (live round-trip)", () => {
       throw new Error(`add_hotel failed: ${must(result.content[0]).text}`);
     }
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const hotelsSection = trip.itinerary.sections.find((s) => s.type === "hotels");
-    expect(hotelsSection).toBeDefined();
-    expect(must(hotelsSection).blocks.length).toBeGreaterThanOrEqual(1);
-    const first = must(must(hotelsSection).blocks[0]);
-    expect(isPlaceBlock(first)).toBe(true);
-    if (isPlaceBlock(first)) {
-      expect(first.hotel?.checkIn).toBe("2099-01-01");
-      expect(first.hotel?.checkOut).toBe("2099-01-03");
-    }
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const hotelsSection = trip.itinerary.sections.find((s) => s.type === "hotels");
+        expect(hotelsSection).toBeDefined();
+        expect(must(hotelsSection).blocks.length).toBeGreaterThanOrEqual(1);
+        const first = must(must(hotelsSection).blocks[0]);
+        expect(isPlaceBlock(first)).toBe(true);
+        if (isPlaceBlock(first)) {
+          expect(first.hotel?.checkIn).toBe("2099-01-01");
+          expect(first.hotel?.checkOut).toBe("2099-01-03");
+        }
+      },
+    );
   }, 30_000);
 
   it("add_note adds a note to day 1", async () => {
@@ -326,18 +360,22 @@ describe("Mutation tools (live round-trip)", () => {
     }
     expect(must(result.content[0]).text).toContain("note");
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const day1 = trip.itinerary.sections.find(
-      (s) => s.mode === "dayPlan" && s.date === "2099-01-01",
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const day1 = trip.itinerary.sections.find(
+          (s) => s.mode === "dayPlan" && s.date === "2099-01-01",
+        );
+        expect(day1).toBeDefined();
+        const noteBlock = must(day1).blocks.find((b) => b.type === "note") as NoteBlock | undefined;
+        expect(noteBlock).toBeDefined();
+        expect(
+          must(noteBlock).text?.ops?.some(
+            (op) => typeof op.insert === "string" && op.insert.includes("sunscreen"),
+          ),
+        ).toBe(true);
+      },
     );
-    expect(day1).toBeDefined();
-    const noteBlock = must(day1).blocks.find((b) => b.type === "note") as NoteBlock | undefined;
-    expect(noteBlock).toBeDefined();
-    expect(
-      must(noteBlock).text?.ops?.some(
-        (op) => typeof op.insert === "string" && op.insert.includes("sunscreen"),
-      ),
-    ).toBe(true);
   }, 30_000);
 
   it("add_note adds a note to the unscheduled list", async () => {
@@ -366,17 +404,21 @@ describe("Mutation tools (live round-trip)", () => {
     expect(must(result.content[0]).text).toContain("checklist");
     expect(must(result.content[0]).text).toContain("3 items");
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const day2 = trip.itinerary.sections.find(
-      (s) => s.mode === "dayPlan" && s.date === "2099-01-02",
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const day2 = trip.itinerary.sections.find(
+          (s) => s.mode === "dayPlan" && s.date === "2099-01-02",
+        );
+        expect(day2).toBeDefined();
+        const clBlock = must(day2).blocks.find((b) => b.type === "checklist") as
+          ChecklistBlock | undefined;
+        expect(clBlock).toBeDefined();
+        expect(isChecklistBlock(must(clBlock))).toBe(true);
+        expect(must(clBlock).items).toHaveLength(3);
+        expect(must(clBlock).title).toBe("Evening prep");
+      },
     );
-    expect(day2).toBeDefined();
-    const clBlock = must(day2).blocks.find((b) => b.type === "checklist") as
-      ChecklistBlock | undefined;
-    expect(clBlock).toBeDefined();
-    expect(isChecklistBlock(must(clBlock))).toBe(true);
-    expect(must(clBlock).items).toHaveLength(3);
-    expect(must(clBlock).title).toBe("Evening prep");
   }, 30_000);
 
   it("remove_place removes the castle", async () => {
@@ -390,11 +432,15 @@ describe("Mutation tools (live round-trip)", () => {
     }
     expect(must(result.content[0]).text.toLowerCase()).toContain("removed");
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const stillThere = trip.itinerary.sections.some((s) =>
-      s.blocks.some((b) => isPlaceBlock(b) && /castelo/i.test(b.place.name)),
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        const stillThere = trip.itinerary.sections.some((s) =>
+          s.blocks.some((b) => isPlaceBlock(b) && /castelo/i.test(b.place.name)),
+        );
+        expect(stillThere).toBe(false);
+      },
     );
-    expect(stillThere).toBe(false);
   }, 30_000);
 
   it("remove_place with ambiguous ref returns candidates without mutating", async () => {
@@ -419,17 +465,21 @@ describe("Mutation tools (live round-trip)", () => {
       throw new Error(`update_trip_dates failed: ${must(result.content[0]).text}`);
     }
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    expect(trip.startDate).toBe("2099-01-01");
-    expect(trip.endDate).toBe("2099-01-05");
-    expect(trip.days).toBe(5);
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        expect(trip.startDate).toBe("2099-01-01");
+        expect(trip.endDate).toBe("2099-01-05");
+        expect(trip.days).toBe(5);
 
-    const dayDates = trip.itinerary.sections
-      .filter((s) => s.mode === "dayPlan" && s.date)
-      .map((s) => s.date);
-    expect(dayDates).toContain("2099-01-04");
-    expect(dayDates).toContain("2099-01-05");
-    expect(dayDates).toHaveLength(5);
+        const dayDates = trip.itinerary.sections
+          .filter((s) => s.mode === "dayPlan" && s.date)
+          .map((s) => s.date);
+        expect(dayDates).toContain("2099-01-04");
+        expect(dayDates).toContain("2099-01-05");
+        expect(dayDates).toHaveLength(5);
+      },
+    );
   }, 30_000);
 
   it("update_trip_dates refuses to shorten a trip that would drop a day with content", async () => {
@@ -455,8 +505,12 @@ describe("Mutation tools (live round-trip)", () => {
     expect(must(shortenResult.content[0]).text.toLowerCase()).toContain("force");
 
     // Confirm the trip is unchanged
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    expect(trip.endDate).toBe("2099-01-05");
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        expect(trip.endDate).toBe("2099-01-05");
+      },
+    );
   }, 45_000);
 
   it("update_trip_dates shortens with force:true when content would be dropped", async () => {
@@ -471,15 +525,19 @@ describe("Mutation tools (live round-trip)", () => {
       throw new Error(`update_trip_dates(force) failed: ${must(result.content[0]).text}`);
     }
 
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    expect(trip.startDate).toBe("2099-01-01");
-    expect(trip.endDate).toBe("2099-01-03");
-    expect(trip.days).toBe(3);
+    await readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        expect(trip.startDate).toBe("2099-01-01");
+        expect(trip.endDate).toBe("2099-01-03");
+        expect(trip.days).toBe(3);
 
-    const dayDates = trip.itinerary.sections
-      .filter((s) => s.mode === "dayPlan" && s.date)
-      .map((s) => s.date);
-    expect(dayDates).toHaveLength(3);
-    expect(dayDates).not.toContain("2099-01-04");
+        const dayDates = trip.itinerary.sections
+          .filter((s) => s.mode === "dayPlan" && s.date)
+          .map((s) => s.date);
+        expect(dayDates).toHaveLength(3);
+        expect(dayDates).not.toContain("2099-01-04");
+      },
+    );
   }, 30_000);
 });

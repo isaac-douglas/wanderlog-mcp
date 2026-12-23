@@ -86,6 +86,7 @@ type LostFrom = "both" | "snapshot" | "log";
 type OpFault =
   | { kind: "before"; run: () => void | Promise<void> }
   | { kind: "reject"; message: string }
+  | { kind: "ahead" }
   | { kind: "rate_limit" }
   | { kind: "drop"; applied: boolean }
   | { kind: "conflict"; applied: boolean; winner?: Component[] }
@@ -133,6 +134,10 @@ export class FakeWanderlog {
   private authValid = true;
   private readonly opFaults: OpFault[] = [];
   private readonly behindSubscribe: Component[][] = [];
+  private readonly staleSnapshots: number[] = [];
+  private readonly staleRestReads: number[] = [];
+  /** How many stale snapshots have been served. */
+  staleServed = 0;
   private requestFaults: { path: string; status: number }[] = [];
   private readonly sockets = new Map<WebSocket, { tripKey: string; subscribed: boolean }>();
   private readonly http: Server;
@@ -251,6 +256,14 @@ export class FakeWanderlog {
     this.opFaults.push({ kind: "reject", message });
   }
 
+  /**
+   * Refuses ops as coming from the future, unapplied, as a server reading a copy of the document
+   * that is behind its own acks would (seen live once, on a version it had given us).
+   */
+  refuseNextOpsAsAhead(count = 1): void {
+    for (let i = 0; i < count; i++) this.opFaults.push({ kind: "ahead" });
+  }
+
   rateLimitNextOps(count = 1): void {
     for (let i = 0; i < count; i++) this.opFaults.push({ kind: "rate_limit" });
   }
@@ -307,10 +320,24 @@ export class FakeWanderlog {
     this.behindSubscribe.push(ops);
   }
 
+  /**
+   * The next snapshots, or REST reads, show the trip `behind` commits ago, as a lagging copy
+   * would (inferred from one live run, see docs/findings.md).
+   */
+  staleNextSnapshots(count = 1, behind = 1): void {
+    for (let i = 0; i < count; i++) this.staleSnapshots.push(behind);
+  }
+
+  staleNextRestReads(count = 1, behind = 1): void {
+    for (let i = 0; i < count; i++) this.staleRestReads.push(behind);
+  }
+
   /** For tests where a correct client may never send the op a fault is waiting for. */
   clearFaults(): void {
     this.opFaults.length = 0;
     this.behindSubscribe.length = 0;
+    this.staleSnapshots.length = 0;
+    this.staleRestReads.length = 0;
   }
 
   /** A status of 200 is a refusal although signed in: {success: false, error}. */
@@ -327,6 +354,8 @@ export class FakeWanderlog {
     return [
       ...this.opFaults.map((f) => `op ${f.kind}`),
       ...this.behindSubscribe.map(() => "edit behind a subscribe"),
+      ...this.staleSnapshots.map(() => "stale snapshot"),
+      ...this.staleRestReads.map(() => "stale REST read"),
       ...this.requestFaults.map((f) => `${String(f.status)} ${f.path}`),
     ];
   }
@@ -339,6 +368,14 @@ export class FakeWanderlog {
     const trip = this.trips.get(tripKey);
     if (!trip) throw new Error(`fake has no trip ${tripKey}`);
     return trip;
+  }
+
+  /** The trip as a copy `behind` commits behind would hold it. */
+  private lagging(trip: StoredTrip, behind: number): { v: number; data: TripPlan } {
+    let v = Math.max(1, trip.version - behind);
+    // A doubled log entry has a version but no document of its own
+    while (!trip.docs.has(v)) v--;
+    return { v, data: JSON.parse(must(trip.docs.get(v))) as TripPlan };
   }
 
   private commit(tripKey: string, commit: Commit, logged = commit): number {
@@ -403,7 +440,11 @@ export class FakeWanderlog {
           const behind = this.behindSubscribe.shift();
           const tripKey = trip.doc.key;
           inOnePacket(ws, () => {
-            send({ a: "s", c: "TripPlans", d: tripKey, data: { v: trip.version, data: trip.doc } });
+            const stale = this.staleSnapshots.shift();
+            if (stale !== undefined) this.staleServed++;
+            const data =
+              stale === undefined ? { v: trip.version, data: trip.doc } : this.lagging(trip, stale);
+            send({ a: "s", c: "TripPlans", d: tripKey, data });
             if (behind) this.editAsOtherClient(tripKey, behind);
           });
         } else if (frame.a === "f") this.handleFetch(ws, frame, send);
@@ -490,6 +531,10 @@ export class FakeWanderlog {
       return;
     }
     if (fault?.kind === "silent" && !fault.applied) return;
+    if (fault?.kind === "ahead") {
+      refuse("ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT", unknownWording());
+      return;
+    }
     if (fault?.kind === "reject") {
       refuse("ERR_OT_OP_NOT_APPLIED", fault.message);
       return;
@@ -695,7 +740,10 @@ export class FakeWanderlog {
       const guide = this.guideContent.get(param());
       if (guide) return { tripPlan: guide };
       const trip = this.trips.get(param());
-      return trip && { tripPlan: trip.doc, resources: { geos: trip.geos } };
+      if (!trip) return undefined;
+      const stale = this.staleRestReads.shift();
+      const tripPlan = stale === undefined ? trip.doc : this.lagging(trip, stale).data;
+      return { tripPlan, resources: { geos: trip.geos } };
     }
     return undefined;
   }

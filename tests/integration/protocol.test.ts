@@ -8,6 +8,7 @@ import { isPlaceBlock, type NoteBlock, type TripPlan } from "../../src/types.ts"
 import { openLiveSession, type LiveSession } from "../support/live.ts";
 import { shapeOf } from "../support/shape.ts";
 import { must } from "../support/must.ts";
+import { readBack } from "../support/read-back.ts";
 import { rawText } from "../support/raw-text.ts";
 
 /**
@@ -234,25 +235,29 @@ describe("Protocol facts the fake server relies on (live)", () => {
   });
 
   it("creates a trip with two default lists, a section per day, an empty budget and journal", async () => {
-    const trip = await must(session).ctx.rest.getTrip(tripKey);
-    // Headings of a new trip are Wanderlog's own, so safe to log
-    const layout = trip.itinerary.sections.map((s) => `${s.type}/${s.mode}/"${s.heading}"`);
-    console.log(`New trip sections: ${layout.join(", ")}`);
-    const defaultLists = trip.itinerary.sections.filter(
-      (s) =>
-        s.type === "normal" &&
-        s.mode === "placeList" &&
-        (s.heading === "" || s.heading === "Places to visit"),
+    await readBack(
+      () => must(session).ctx.rest.getTrip(tripKey),
+      (trip) => {
+        // Headings of a new trip are Wanderlog's own, so safe to log
+        const layout = trip.itinerary.sections.map((s) => `${s.type}/${s.mode}/"${s.heading}"`);
+        console.log(`New trip sections: ${layout.join(", ")}`);
+        const defaultLists = trip.itinerary.sections.filter(
+          (s) =>
+            s.type === "normal" &&
+            s.mode === "placeList" &&
+            (s.heading === "" || s.heading === "Places to visit"),
+        );
+        expect(defaultLists).toHaveLength(2);
+        expect(must(defaultLists[1]).heading).toBe("");
+        const days = trip.itinerary.sections.filter((s) => s.mode === "dayPlan").map((s) => s.date);
+        expect(days).toEqual(["2099-08-01", "2099-08-02"]);
+        expect(trip.itinerary.budget?.expenses).toEqual([]);
+        expect(trip.itinerary.journal?.stops).toEqual([]);
+        expect(trip.placeCount).toBe(0);
+        // The leftover cleanup depends on this date
+        expect(Math.abs(Date.now() - Date.parse(trip.createdAt))).toBeLessThan(60 * 60 * 1000);
+      },
     );
-    expect(defaultLists).toHaveLength(2);
-    expect(must(defaultLists[1]).heading).toBe("");
-    const days = trip.itinerary.sections.filter((s) => s.mode === "dayPlan").map((s) => s.date);
-    expect(days).toEqual(["2099-08-01", "2099-08-02"]);
-    expect(trip.itinerary.budget?.expenses).toEqual([]);
-    expect(trip.itinerary.journal?.stops).toEqual([]);
-    expect(trip.placeCount).toBe(0);
-    // The leftover cleanup depends on this date
-    expect(Math.abs(Date.now() - Date.parse(trip.createdAt))).toBeLessThan(60 * 60 * 1000);
   });
 
   it("sends a snapshot on subscribe and acks an op without echoing it", async () => {
@@ -281,7 +286,9 @@ describe("Protocol facts the fake server relies on (live)", () => {
     expect(ack.v).toBe(v + 1);
     expect(second.frames.filter(theirs)).toHaveLength(2);
     // Both inserted at index 0: the later one lands first
-    expect(await noteIds()).toEqual([202, 201, ...before]);
+    await readBack(noteIds, (ids) => {
+      expect(ids).toEqual([202, 201, ...before]);
+    });
   });
 
   it("refuses an op from a version in the future", async () => {
@@ -311,9 +318,14 @@ describe("Protocol facts the fake server relies on (live)", () => {
       },
     ]);
     expect(reply.error).toBeUndefined();
-    const trip = await must(session).ctx.rest.getTrip(tripKey);
-    const note = must(trip.itinerary.sections[defaultList(trip)]).blocks.find((b) => b.id === 401);
-    expect((note as NoteBlock).text).toEqual({ ops: [{ insert: "x\n" }] });
+    await readBack(
+      () => must(session).ctx.rest.getTrip(tripKey),
+      (trip) => {
+        const list = must(trip.itinerary.sections[defaultList(trip)]);
+        const note = list.blocks.find((b) => b.id === 401);
+        expect((note as NoteBlock).text).toEqual({ ops: [{ insert: "x\n" }] });
+      },
+    );
   });
 
   // Only recorded, not asserted: whether Wanderlog answers ShareDB's fetch is what we want to
@@ -385,10 +397,16 @@ describe("Protocol facts the fake server relies on (live)", () => {
       if (added.isError) throw new Error(`add_place failed: ${must(added.content[0]).text}`);
     });
 
+    const blockIn = (trip: TripPlan) =>
+      must(trip.itinerary.sections.flatMap((s) => s.blocks).find(isPlaceBlock));
     const addedPlace = async () => {
-      const trip = await must(session).ctx.rest.getTrip(tripKey);
-      const block = must(trip.itinerary.sections.flatMap((s) => s.blocks).find(isPlaceBlock));
-      return { trip, block };
+      const trip = await readBack(
+        () => must(session).ctx.rest.getTrip(tripKey),
+        (read) => {
+          blockIn(read);
+        },
+      );
+      return { trip, block: blockIn(trip) };
     };
 
     it("updates placeCount itself", async () => {

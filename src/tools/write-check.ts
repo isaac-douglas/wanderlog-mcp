@@ -12,6 +12,8 @@ export interface Link {
 
 /** A first send and one more, only ever after finding the first is not there. */
 const MAX_SENDS = 2;
+/** How long to give Wanderlog's copy of the trip before believing that a change is not in it. */
+const SECOND_LOOK_MS = 750;
 
 const LOOK_FIRST =
   "Look at the trip with wanderlog_get_trip before trying again, so the change is not made twice.";
@@ -88,27 +90,47 @@ export async function checkedSubmit(
       }
     }
 
-    // Something is off, so only the trip itself can say what happened
-    const refresh = () => ctx.tripCache.refresh(tripKey, entry);
-    try {
-      await refresh().catch(refresh);
-    } catch {
-      // The cause may carry transport details; all the caller needs is what we know
-      if (failure) throw unconfirmed();
-      throw new WanderlogError(
-        "Wanderlog accepted a change, but the trip could not be re-read afterwards, so any later steps of this request may not have been made.",
-        "reread_failed",
-        "Check the trip with wanderlog_get_trip, and redo only what is missing.",
-      );
-    }
-    link.client = entry.client;
-    entry.othersChanged = true;
+    // Something is off, so only the trip itself can say what happened. No copy of it older
+    // than this can: the version we wrote for, or the one our ack promised
+    const known = link.client.version;
+    ctx.tripCache.sawVersion(tripKey, known);
+    const reread = async () => {
+      const refresh = () => ctx.tripCache.refresh(tripKey, entry);
+      try {
+        await refresh().catch(refresh);
+      } catch {
+        // The cause may carry transport details; all the caller needs is what we know
+        if (failure) throw unconfirmed();
+        throw new WanderlogError(
+          "Wanderlog accepted a change, but the trip could not be re-read afterwards, so any later steps of this request may not have been made.",
+          "reread_failed",
+          "Check the trip with wanderlog_get_trip, and redo only what is missing.",
+        );
+      }
+      link.client = entry.client;
+      entry.othersChanged = true;
+    };
     // An ack with nothing to look up can only come from a stand-in client
-    if (!sent) return;
+    if (!sent) return reread();
 
-    const log = await readLog(link.client, sent);
+    const look = async () => {
+      await reread();
+      const log = await readLog(link.client, sent);
+      const latest = Math.max(known, ...(log ?? []).map((logged) => logged.v + 1));
+      ctx.tripCache.sawVersion(tripKey, latest);
+      const verdict = verifyOps(before, ops, entry.snapshot);
+      return { log, verdict, behind: entry.version < latest };
+    };
+    let seen = await look();
+    // Wanderlog's reads can lag behind its writes, so one look is not enough to call a change
+    // missing, unless an ack says which version must have it and the copy is that new
+    if (seen.verdict === "missing" && (failure || seen.behind)) {
+      await new Promise((resolve) => setTimeout(resolve, SECOND_LOOK_MS));
+      seen = await look();
+    }
+
+    const { log, verdict } = seen;
     const mine = log?.filter((logged) => isOurs(logged, sent)) ?? [];
-    const verdict = verifyOps(before, ops, entry.snapshot);
     if (mine.length > 1 || verdict === "duplicated") throw storedTwice();
     if (verdict === "present") return;
     // Acked, and since changed again by someone else: theirs to decide, not ours to repair
@@ -117,12 +139,15 @@ export async function checkedSubmit(
       return;
     }
 
-    // Missing. If later edits follow ours in the log, one of them may have taken it out
+    // Missing, but from a copy too old to have it, which says nothing
+    if (seen.behind) throw unconfirmed();
+    // If later edits follow ours in the log, one of them may have taken it out
     const [first] = mine;
     if (first && log?.some((logged) => logged.v > first.v)) throw unconfirmed();
-    if (!failure && !log) throw unconfirmed();
     // A plain rejection, with nobody else writing, is an answer rather than an accident
     if (failure?.rejected && !log?.length) throw failure.error;
+    // Without the log, a copy behind its own writes would look just like this
+    if (!log) throw unconfirmed();
 
     const again = attempt < MAX_SENDS ? reanchorOps(before, ops, entry.snapshot) : undefined;
     if (!again) throw failure?.rejected ? failure.error : notSaved();
@@ -156,6 +181,7 @@ function isNeverProcessed(err: unknown): boolean {
 }
 
 const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
+const VERSION_AHEAD_RETRY_MS = 750;
 
 // A rate-limited op (code 4001) is rejected before the server processes it —
 // it never acks and never applies — so resubmitting the same ops at the same
@@ -169,17 +195,24 @@ async function submitWithRateLimitRetry(
   // Edits that arrive during a backoff move the client on, but not the paths in these ops
   const writtenFor = client.version;
   let attempt = 0;
+  let caughtUp = false;
   for (;;) {
     try {
       await client.submit(ops, writtenFor, resend);
       return;
     } catch (err) {
-      const isRateLimit = err instanceof WanderlogError && err.code === "rate_limited";
-      if (!isRateLimit || attempt >= RATE_LIMIT_RETRY_DELAYS_MS.length) {
+      const code = err instanceof WanderlogError ? err.code : undefined;
+      // The server gave us this version, so whatever it checked against was behind: nothing
+      // was applied, and a moment later it may not be
+      if (code === "version_ahead" && !caughtUp) {
+        caughtUp = true;
+        await new Promise((r) => setTimeout(r, VERSION_AHEAD_RETRY_MS));
+      } else if (code === "rate_limited" && attempt < RATE_LIMIT_RETRY_DELAYS_MS.length) {
+        await new Promise((r) => setTimeout(r, RATE_LIMIT_RETRY_DELAYS_MS[attempt]));
+        attempt += 1;
+      } else {
         throw err;
       }
-      await new Promise((r) => setTimeout(r, RATE_LIMIT_RETRY_DELAYS_MS[attempt]));
-      attempt += 1;
     }
   }
 }

@@ -39,6 +39,19 @@ const open: ((knownBug: boolean) => Promise<void>)[] = [];
 /** Failures that must not be mistaken for the failure an `it.fails` test expects. */
 const leaks: string[] = [];
 
+/** The timer as it was, for a stub that has to start a real one. */
+export const realSetTimeout = globalThis.setTimeout;
+
+/** The waits before another look at Wanderlog's copy of a trip, which may be lagging. */
+export const LAG_WAITS_MS: readonly number[] = [250, 750];
+
+export function skipLagWaits(): void {
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(
+    (fn: () => void, ms?: number, ...args: []) =>
+      realSetTimeout(fn, LAG_WAITS_MS.includes(ms ?? 0) ? 0 : ms, ...args),
+  );
+}
+
 // `it.fails` swallows anything thrown by the test or its afterEach, so for those tests the
 // refusal and fault bookkeeping is skipped (it would only echo the bug, and would keep the
 // test "failing" after a fix); only the test body decides. Cookie leaks surface in afterAll.
