@@ -266,11 +266,14 @@ describe("concurrent writes", () => {
 });
 
 describe("rejected writes", () => {
+  // The server's own words are not repeated, only its error code
+  const rejected = { isError: true, text: "Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)" };
+
   it("leaves no phantom state after the server rejects an op", async () => {
     const w = await world();
     w.fake.rejectNextOp("Nope");
 
-    expect(await addNote(w, "Ghost")).toEqual({ isError: true, text: "Nope" });
+    expect(await addNote(w, "Ghost")).toEqual(rejected);
 
     w.expectTrip(untouched);
     await expectReadable(w);
@@ -285,12 +288,12 @@ describe("rejected writes", () => {
 
     const results = await Promise.all([addNote(w, "first"), addNote(w, "second")]);
 
-    expect(results).toEqual([{ isError: true, text: "Nope" }, added("second")]);
+    expect(results).toEqual([rejected, added("second")]);
     w.expectTrip(untouched, day2Notes("second"));
     await expectReadable(w);
   });
 
-  const conflict = { isError: true, text: "Conflict from simultaneous commit" };
+  const conflict = { isError: true, text: "Wanderlog rejected the edit (ERR_UNKNOWN_ERROR)" };
 
   it("reports a simultaneous-commit conflict that did not apply", async () => {
     const w = await world();
@@ -448,7 +451,7 @@ describe("rejected writes", () => {
 
     expect(await addNote(w, "Never")).toEqual({
       isError: true,
-      text: "Wanderlog rejected the request (4001): Too many requests",
+      text: "Wanderlog rejected the request (4001): too many requests",
     });
 
     expect(delays).toEqual([2_000, 4_000, 8_000]);

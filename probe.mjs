@@ -20,6 +20,12 @@ if (!cookie || !tripKey) {
   process.exit(1);
 }
 
+// ws and node can quote a header they reject, so this one must not get that far
+if (/[^ -~]/.test(cookie)) {
+  console.error("[probe] WANDERLOG_COOKIE contains a line break or other unprintable character");
+  process.exit(1);
+}
+
 const url = `wss://wanderlog.com/api/tripPlans/wsOverall/${tripKey}?clientSchemaVersion=2`;
 
 console.log(`[probe] connecting to ${url}`);
@@ -93,13 +99,14 @@ ws.on("message", (/** @type {Buffer} */ raw) => {
   }
 });
 
-ws.on("close", (code, reason) => {
-  console.log(`[probe] closed code=${String(code)} reason="${String(reason)}"`);
+ws.on("close", (code) => {
+  console.log(`[probe] closed code=${String(code)}`);
   process.exit(0);
 });
 
 ws.on("error", (err) => {
-  console.error(`[probe] error: ${err.message}`);
+  // Only the code: the message can quote a request header
+  console.error(`[probe] error: ${String(/** @type {{ code?: unknown }} */ (err).code)}`);
   process.exit(1);
 });
 

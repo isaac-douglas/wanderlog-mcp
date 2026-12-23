@@ -112,3 +112,18 @@ export function loginFailureStatus(err: unknown): 403 | 502 {
     (err instanceof WanderlogError && err.code === "upstream_error");
   return wanderlogDown ? 502 : 403;
 }
+
+// Upper case only, which no cookie value is
+const SAFE_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/**
+ * The error code of a transport failure, as " (CODE)", or "". Nothing else of such an error is
+ * passed on: its message can quote request headers, the cookie among them.
+ */
+export function codeSuffix(err: unknown): string {
+  const { code, cause } = (err ?? {}) as { code?: unknown; cause?: { code?: unknown } | null };
+  const safe = [code, cause?.code].find(
+    (value): value is string => typeof value === "string" && SAFE_CODE.test(value),
+  );
+  return safe === undefined ? "" : ` (${safe})`;
+}

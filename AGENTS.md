@@ -27,8 +27,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
    - Note: there is no `payload` key in `src/transport/rest.ts`. Data sits beside `success` under endpoint-specific keys (`user`, `tripPlan`, `data`, ...). Unwrap in `RestClient` and return the inner value. `RestClient` never checks `success`.
 4. Startup must surface auth errors clearly. The server stays alive (for hosting platform health checks) but every tool returns an auth-required error until valid credentials are provided.
    - Note: this covers a failed auth probe (retried once on the first tool call). A missing or malformed `WANDERLOG_COOKIE` exits `src/index.ts` with status 1. `src/http.ts` authenticates each request instead.
-5. Cookie value must never appear in tool responses, logs, or error messages.
-   - Note: `RestClient.request` copies fetch's error text, so a cookie containing a line break is printed in full to stderr (`index.ts`) and into `http.ts`'s log line and response.
+5. Cookie value must never appear in tool responses, logs, or error messages. So never pass on the text of a `fetch`, `ws` or JSON parse error, or of a server error frame: they can quote it. Use fixed wording plus `codeSuffix` (`errors.ts`), and attach no raw error as `cause`.
 6. Section indices are not stable across edits. Always resolve by `date`/`heading`/`type` from a fresh snapshot.
 7. Natural language in, natural language out: the LLM shouldn't need to touch ShareDB paths or `ChIJ...` place_ids.
 8. **All mutations go through `submitOp` in `src/tools/shared.ts`.** That helper holds the per-trip mutex, wraps the submit in try/catch, and invalidates the cache on failure. Do NOT call `ShareDBClient.submit()` directly from a tool: it bypasses parallel-safety and cache-consistency guarantees.

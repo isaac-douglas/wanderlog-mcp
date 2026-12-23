@@ -1,5 +1,6 @@
 import type { Config } from "../config.js";
 import {
+  codeSuffix,
   WanderlogAuthError,
   WanderlogError,
   WanderlogNetworkError,
@@ -50,9 +51,7 @@ export class RestClient {
     try {
       response = await fetch(url, init);
     } catch (err) {
-      throw new WanderlogNetworkError(
-        `Request to ${method} ${path} failed: ${(err as Error).message}`,
-      );
+      throw new WanderlogNetworkError(`Request to ${method} ${path} failed${codeSuffix(err)}`);
     }
 
     if (response.status === 401 || response.status === 403) {
@@ -77,11 +76,9 @@ export class RestClient {
 
     try {
       return (await response.json()) as T;
-    } catch (err) {
-      throw new WanderlogError(
-        `Failed to parse JSON from ${path}: ${(err as Error).message}`,
-        "parse_error",
-      );
+    } catch {
+      // JSON.parse quotes the body, which might echo our headers
+      throw new WanderlogError(`Failed to parse JSON from ${path}`, "parse_error");
     }
   }
 

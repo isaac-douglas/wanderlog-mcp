@@ -6,7 +6,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline.
-3. Fixes, in this order: cookie leak; `{ops}` rich text ignored; `success: false` and expired logins; duplicate and conflicting ops; write verification; the rest.
+3. Fixes, in this order: `{ops}` rich text ignored; `success: false` and expired logins; duplicate and conflicting ops; write verification; the rest.
 4. Remaining gaps (#2-#5, #8, #9, #11-#15).
 5. MCP: annotations on every tool, failed auth probe not cached, exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
 
@@ -66,7 +66,6 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 ## Where the code breaks its own invariants (found while writing AGENTS.md)
 
-- FIX FIRST: cookie can leak. transport/rest.ts:51-54 echoes fetch errors; a newline inside the cookie puts its value in the message (reproduced with a dummy).
 - tools/shared.ts:69,87 skips cache invalidation for "confirmed" rejections (same as e2e bug 3).
 - index.ts:15 exits on a missing/malformed cookie instead of staying up with a clear error.
 - ot/apply.ts:28 errors expose internal ShareDB paths.

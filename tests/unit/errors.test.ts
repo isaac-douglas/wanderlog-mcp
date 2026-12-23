@@ -5,6 +5,7 @@ import {
   WanderlogNetworkError,
   WanderlogNotFoundError,
   WanderlogValidationError,
+  codeSuffix,
   loginFailureStatus,
 } from "../../src/errors.ts";
 import { resolveDay } from "../../src/resolvers/day.ts";
@@ -241,5 +242,21 @@ describe("error types", () => {
 
   it("is not a login outage for a value that isn't a Wanderlog error", () => {
     expect(loginFailureStatus({ code: "upstream_error" })).toBe(403);
+  });
+});
+
+describe("codeSuffix", () => {
+  it.each([
+    ["the error's own code", { code: "ERR_X" }, " (ERR_X)"],
+    ["its cause's code", { cause: { code: "ECONNRESET" } }, " (ECONNRESET)"],
+    ["no code", new Error("text"), ""],
+    ["nothing thrown", undefined, ""],
+    ["a null cause", { cause: null }, ""],
+    ["a numeric code", { code: 4001 }, ""],
+    // Anything but a constant's name could be data, a cookie included
+    ["a code that only starts like one", { code: "ERR s%3Asecret" }, ""],
+    ["a code that only ends like one", { code: "s%3AERR" }, ""],
+  ])("shows %s", (_case, error, suffix) => {
+    expect(codeSuffix(error)).toBe(suffix);
   });
 });

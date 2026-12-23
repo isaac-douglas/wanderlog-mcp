@@ -1,4 +1,9 @@
+import { spawnSync } from "node:child_process";
+import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WebSocketServer } from "ws";
 import {
   WanderlogAuthError,
   WanderlogError,
@@ -8,6 +13,7 @@ import {
 } from "../../src/errors.ts";
 import { loadConfig, normalizeCookie } from "../../src/config.ts";
 import { RestClient } from "../../src/transport/rest.ts";
+import { ShareDBClient } from "../../src/transport/sharedb.ts";
 
 /**
  * Secret-leak canary. The `connect.sid` cookie is a long-lived credential.
@@ -27,6 +33,32 @@ function containsSentinel(s: string): string | null {
     if (s.includes(f)) return f;
   }
   return null;
+}
+
+async function assertNoLeakFromThrowable(fn: () => Promise<unknown>) {
+  const err = await fn().then(
+    () => {
+      throw new Error("expected function to throw");
+    },
+    (thrown: unknown) => thrown,
+  );
+  const e = err as Error & { toUserMessage?: () => string; stack?: string };
+  const surfaces = [
+    e.message,
+    e.stack ?? "",
+    e instanceof WanderlogError ? e.toUserMessage() : "",
+    JSON.stringify(e, Object.getOwnPropertyNames(e)),
+    // Follows `cause`, nested errors and hidden properties
+    inspect(e, { depth: Infinity, showHidden: true }),
+  ];
+  for (const s of surfaces) {
+    const hit = containsSentinel(s);
+    if (hit) {
+      throw new Error(`secret leak: surface contained '${hit}'\n--- surface ---\n${s}`, {
+        cause: err,
+      });
+    }
+  }
 }
 
 describe("secret-leak canary — cookie never appears in errors", () => {
@@ -49,29 +81,6 @@ describe("secret-leak canary — cookie never appears in errors", () => {
       wsBaseUrl: "wss://wanderlog.test",
       userAgent: "wanderdog-test",
     });
-  }
-
-  async function assertNoLeakFromThrowable(fn: () => Promise<unknown>) {
-    try {
-      await fn();
-      throw new Error("expected function to throw");
-    } catch (err) {
-      const e = err as Error & { toUserMessage?: () => string; stack?: string };
-      const surfaces = [
-        e.message,
-        e.stack ?? "",
-        e instanceof WanderlogError ? e.toUserMessage() : "",
-        JSON.stringify(e, Object.getOwnPropertyNames(e)),
-      ];
-      for (const s of surfaces) {
-        const hit = containsSentinel(s);
-        if (hit) {
-          throw new Error(`secret leak: surface contained '${hit}'\n--- surface ---\n${s}`, {
-            cause: err,
-          });
-        }
-      }
-    }
   }
 
   it("401 auth errors do not include the cookie", async () => {
@@ -99,8 +108,8 @@ describe("secret-leak canary — cookie never appears in errors", () => {
     await assertNoLeakFromThrowable(() => makeClient().listTrips());
   });
 
-  // fetch quotes a header value it rejects, and RestClient copies that text
-  it.fails("a cookie containing a line break is not echoed in the error", async () => {
+  // fetch quotes a header value it rejects
+  it("a cookie containing a line break is not echoed in the error", async () => {
     globalThis.fetch = originalFetch;
     const client = new RestClient({
       cookieHeader: `connect.sid=${SENTINEL}\nsecond-line`,
@@ -109,6 +118,20 @@ describe("secret-leak canary — cookie never appears in errors", () => {
       userAgent: "wanderdog-test",
     });
     await assertNoLeakFromThrowable(() => client.listTrips());
+  });
+
+  it("a fetch failure quoting the cookie, at any depth, is not repeated", async () => {
+    const quoted = new TypeError(`Headers.append: "connect.sid=${SENTINEL}" is invalid`, {
+      cause: Object.assign(new Error(SENTINEL), { code: SENTINEL }),
+    });
+    fetchSpy.mockRejectedValueOnce(Object.assign(quoted, { code: SENTINEL }));
+    await assertNoLeakFromThrowable(() => makeClient().listTrips());
+  });
+
+  // JSON.parse quotes the text it could not read
+  it("a body echoing the cookie is not quoted by the parse error", async () => {
+    fetchSpy.mockResolvedValueOnce(new Response("signaturepart"));
+    await assertNoLeakFromThrowable(() => makeClient().listTrips());
   });
 
   it("JSON parse errors do not include the cookie", async () => {
@@ -132,7 +155,77 @@ describe("secret-leak canary — cookie never appears in errors", () => {
   });
 });
 
+describe("secret-leak canary — WebSocket errors", () => {
+  const config = (wsBaseUrl: string, cookie = `connect.sid=${SENTINEL}`) => ({
+    cookieHeader: cookie,
+    baseUrl: "http://127.0.0.1:9",
+    wsBaseUrl,
+    userAgent: "wanderdog-test",
+  });
+
+  it("a cookie the socket cannot send is not echoed", async () => {
+    const client = new ShareDBClient(
+      config("ws://127.0.0.1:9", `connect.sid=${SENTINEL}\nsecond-line`),
+      "trip",
+    );
+    await assertNoLeakFromThrowable(() => client.connect());
+    client.close();
+  });
+
+  it.each([
+    ["a bare rejection", { code: 4001, message: SENTINEL }],
+    ["an error frame", { a: "hs", error: { code: SENTINEL, message: SENTINEL } }],
+    ["a string error frame", { error: SENTINEL }],
+  ])("%s quoting the cookie is not repeated", async (_case, frame) => {
+    const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    server.on("connection", (socket) => {
+      socket.send(JSON.stringify(frame));
+    });
+    await new Promise((resolve) => server.once("listening", resolve));
+    const { port } = server.address() as AddressInfo;
+    const client = new ShareDBClient(config(`ws://127.0.0.1:${String(port)}`), "trip");
+    try {
+      await assertNoLeakFromThrowable(() => client.connect());
+    } finally {
+      client.close();
+      server.close();
+    }
+  });
+});
+
+describe("secret-leak canary — probe.mjs", () => {
+  it("refuses a cookie with a line break before connecting, without printing it", () => {
+    const script = fileURLToPath(new URL("../../probe.mjs", import.meta.url));
+    const run = spawnSync(process.execPath, [script, "trip"], {
+      env: { WANDERLOG_COOKIE: `connect.sid=${SENTINEL}\nsecond-line` },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+
+    expect(run.status).toBe(1);
+    expect(containsSentinel(run.stdout + run.stderr)).toBeNull();
+    // No "connecting" line and no stack: it never got as far as a socket
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toBe(
+      "[probe] WANDERLOG_COOKIE contains a line break or other unprintable character\n",
+    );
+  });
+});
+
 describe("secret-leak canary — config errors", () => {
+  it.each([
+    ["a line feed", "\n"],
+    ["a carriage return", "\r"],
+    ["a NUL", "\0"],
+    ["a tab", "\t"],
+    ["a non-ASCII character", "é"],
+  ])("a cookie holding %s is refused when configured, without quoting it", async (_case, bad) => {
+    const raw = `${SENTINEL}${bad}tail`;
+    const load = () => Promise.resolve().then(() => loadConfig({ WANDERLOG_COOKIE: raw }));
+    await assertNoLeakFromThrowable(load);
+    await expect(load()).rejects.toThrow("cannot be sent in an HTTP header");
+  });
+
   it("normalizeCookie validation error for malformed value does not echo the input", () => {
     // Defense in depth: even if a malformed cookie is passed in, we don't
     // want to echo it back in the error message.

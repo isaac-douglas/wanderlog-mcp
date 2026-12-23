@@ -339,10 +339,12 @@ describe("HTTP authentication", () => {
     expect(logs.error).toEqual(["[wanderdog] auth failed: boom"]);
   });
 
-  // fetch quotes a header value it rejects, and RestClient copies that text
-  it.fails("does not echo a token containing a line break", async () => {
+  // fetch quotes a header value it rejects
+  it("does not echo a token containing a line break", async () => {
     const reply = await listTrips({ path: "/mcp?token=s%3Aleaky%0Asecond", auth: null });
 
+    expect(reply.status).toBe(403);
+    expect(fake.requests).toEqual([]);
     expect(JSON.stringify(reply.body) + logs.error.join()).not.toContain("leaky");
   });
 });

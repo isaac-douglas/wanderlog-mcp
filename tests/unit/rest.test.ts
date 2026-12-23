@@ -96,10 +96,11 @@ describe("RestClient requests", () => {
   });
 
   it("reports a network failure with the method and path", async () => {
-    fetchSpy.mockRejectedValueOnce(new Error("ECONNRESET"));
+    const cause = Object.assign(new Error("made-up detail"), { code: "ECONNRESET" });
+    fetchSpy.mockRejectedValueOnce(new TypeError("fetch failed", { cause }));
     const error = await client.listTrips().catch((err: unknown) => err);
     expect(error).toBeInstanceOf(WanderlogNetworkError);
-    expect((error as Error).message).toBe("Request to GET /api/tripPlans/home failed: ECONNRESET");
+    expect((error as Error).message).toBe("Request to GET /api/tripPlans/home failed (ECONNRESET)");
   });
 
   it("reports a body that isn't JSON as a parse error", async () => {
@@ -489,7 +490,7 @@ describe("RestClient failure details", () => {
     [
       "an unreadable body",
       () => fetchSpy.mockResolvedValueOnce(new Response("<html>")),
-      /^Failed to parse JSON from \/api\/tripPlans\/home: .*JSON/,
+      /^Failed to parse JSON from \/api\/tripPlans\/home$/,
     ],
   ])("says where %s was", async (_case, arrange, message) => {
     arrange();
