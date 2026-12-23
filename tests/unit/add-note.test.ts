@@ -1,3 +1,5 @@
+import { addedNote, KEY, lisbonTrip, S } from "../support/trips.ts";
+import { blockPath, ok, sentOps, toolWorld } from "../support/tool-world.ts";
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
@@ -190,5 +192,83 @@ describe("addNote section targeting", () => {
     expect(result.isError).toBeUndefined();
     expect(must(result.content[0]).text).toContain("day 2026-06-01");
     expect(must(submittedOps[0]?.[0]).p).toEqual(["itinerary", "sections", 2, "blocks", 3]);
+  });
+});
+
+describe("addNote through the server", () => {
+  it.each([
+    ["x".repeat(60), "x".repeat(60)],
+    ["y".repeat(61), `${"y".repeat(57)}…`],
+  ])("writes %j in one op and previews it", async (value, preview) => {
+    const w = await toolWorld();
+
+    const result = await w.call("wanderlog_add_note", {
+      trip_key: KEY,
+      text: value,
+      day: "day 2",
+    });
+
+    expect(result).toEqual(ok(`Added note "${preview}" to day 2026-05-04 in "Lisbon Getaway".`));
+    expect(sentOps(w)).toEqual([[{ p: blockPath(S.day2, 0), li: addedNote(value) }]]);
+  });
+
+  it("appends to Places to visit by default", async () => {
+    const w = await toolWorld();
+
+    const result = await w.call("wanderlog_add_note", { trip_key: KEY, text: "Hi" });
+
+    expect(result).toEqual(ok('Added note "Hi" to places to visit in "Lisbon Getaway".'));
+    expect(sentOps(w)).toEqual([[{ p: blockPath(S.places, 2), li: addedNote("Hi") }]]);
+  });
+
+  it("fails before reading the trip when the user is unknown", async () => {
+    const { ctx } = makeFakeContext(checklistTrip);
+    delete ctx.userId;
+    const result = await addNote(ctx, { trip_key: "T", text: "x" });
+    expect(result).toEqual({
+      content: [{ type: "text", text: "User ID not available — auth probe has not completed" }],
+      isError: true,
+    });
+  });
+
+  it.each(["trip_key", "text", "day", "section"])("refuses an empty %s", async (field) => {
+    const w = await toolWorld();
+    const result = await w.call("wanderlog_add_note", { trip_key: KEY, text: "x", [field]: "" });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Input validation error");
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it("says a note belongs on a day, not on the day's section", async () => {
+    const w = await toolWorld();
+    const { snapshot } = await w.ctx.tripCache.getEntry(KEY);
+    must(snapshot.itinerary.sections[S.day1]).heading = "Arrival";
+
+    const result = await w.call("wanderlog_add_note", {
+      trip_key: KEY,
+      text: "x",
+      section: "Arrival",
+    });
+
+    expect(result).toEqual({
+      isError: true,
+      text: 'Section "Arrival" is a dated section. Use the "day" parameter to add a note to an itinerary day.',
+    });
+  });
+
+  // BUG: findBlockTargetSection treats an ambiguous heading as an unknown one
+  it.fails("does not call a heading two lists share missing", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.sights]).heading = "Food";
+    const w = await toolWorld(trip);
+
+    const result = await w.call("wanderlog_add_note", {
+      trip_key: KEY,
+      text: "x",
+      section: "Food",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).not.toContain("not found");
   });
 });

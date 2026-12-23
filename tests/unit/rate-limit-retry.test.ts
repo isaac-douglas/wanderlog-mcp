@@ -4,6 +4,7 @@ import { WanderlogError } from "../../src/errors.ts";
 import type { Json0Op } from "../../src/ot/apply.ts";
 import { submitOp } from "../../src/tools/shared.ts";
 import { ShareDBClient } from "../../src/transport/sharedb.ts";
+import { settlesAtOnce } from "../support/settles-at-once.ts";
 
 const ops: Json0Op[] = [{ p: ["days"], od: 3, oi: 5 }];
 
@@ -69,7 +70,7 @@ describe("submitOp rate-limit retry", () => {
     const fake = makeFakeContext([rateLimitError(), null]);
     const promise = submitOp(fake.ctx, "tripA", (_entry, submit) => submit(ops));
     await vi.advanceTimersByTimeAsync(2_000);
-    await promise;
+    await settlesAtOnce(promise);
     expect(fake.submitCalls()).toBe(2);
     expect(fake.applyLocalOpCount()).toBe(1);
     expect(fake.invalidateCount()).toBe(0);
@@ -87,7 +88,7 @@ describe("submitOp rate-limit retry", () => {
       code: "rate_limited",
     });
     await vi.advanceTimersByTimeAsync(2_000 + 4_000 + 8_000);
-    await assertion;
+    await settlesAtOnce(assertion);
     expect(fake.submitCalls()).toBe(4);
     expect(fake.applyLocalOpCount()).toBe(0);
     expect(fake.invalidateCount()).toBe(0);
@@ -97,9 +98,11 @@ describe("submitOp rate-limit retry", () => {
     "preserves the cache after confirmed non-application error %s",
     async (code) => {
       const fake = makeFakeContext([new WanderlogError("rejected", code)]);
-      await expect(
-        submitOp(fake.ctx, "tripA", (_entry, submit) => submit(ops)),
-      ).rejects.toMatchObject({ code });
+      await settlesAtOnce(
+        expect(submitOp(fake.ctx, "tripA", (_entry, submit) => submit(ops))).rejects.toMatchObject({
+          code,
+        }),
+      );
       expect(fake.submitCalls()).toBe(1);
       expect(fake.invalidateCount()).toBe(0);
     },
@@ -107,14 +110,56 @@ describe("submitOp rate-limit retry", () => {
 
   it("invalidates after an ambiguous non-rate-limit error", async () => {
     const fake = makeFakeContext([new WanderlogError("Submit op timeout", "submit_timeout")]);
-    await expect(
-      submitOp(fake.ctx, "tripA", (_entry, submit) => submit(ops)),
-    ).rejects.toMatchObject({
-      code: "submit_timeout",
-    });
+    await settlesAtOnce(
+      expect(submitOp(fake.ctx, "tripA", (_entry, submit) => submit(ops))).rejects.toMatchObject({
+        code: "submit_timeout",
+      }),
+    );
     expect(fake.submitCalls()).toBe(1);
     expect(fake.invalidateCount()).toBe(1);
   });
+});
+
+describe("submitOp backoff and failure classification", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("waits 2, then 4, then 8 seconds between attempts", async () => {
+    const fake = makeFakeContext([rateLimitError(), rateLimitError(), rateLimitError(), null]);
+    const promise = submitOp(fake.ctx, "tripA", (_entry, submit) => submit(ops));
+    for (const [attempts, delay] of [
+      [1, 2_000],
+      [2, 4_000],
+      [3, 8_000],
+    ] as const) {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(fake.submitCalls()).toBe(attempts);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fake.submitCalls()).toBe(attempts + 1);
+    }
+    await settlesAtOnce(promise);
+    expect(fake.applyLocalOpCount()).toBe(1);
+  });
+
+  // Only our own errors say the op never landed; a foreign one with the same code proves nothing
+  it.each(["rate_limited", "ws_not_open", "ws_op_rejected", "empty_op"])(
+    "neither retries nor trusts the cache after a foreign error coded %s",
+    async (code) => {
+      const fake = makeFakeContext([Object.assign(new Error("foreign"), { code })]);
+      await settlesAtOnce(
+        expect(submitOp(fake.ctx, "tripA", (_entry, submit) => submit(ops))).rejects.toThrow(
+          "foreign",
+        ),
+      );
+      expect(fake.submitCalls()).toBe(1);
+      expect(fake.invalidateCount()).toBe(1);
+      expect(fake.applyLocalOpCount()).toBe(0);
+    },
+  );
 });
 
 describe("ShareDBClient bare {code, message} rejection frames", () => {

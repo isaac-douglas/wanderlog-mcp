@@ -1,3 +1,13 @@
+import { KEY, lisbonTrip, noteBlock, S } from "../support/trips.ts";
+import {
+  blockPath,
+  failed,
+  ok,
+  sentOps,
+  toolWorld,
+  type ToolWorld,
+} from "../support/tool-world.ts";
+import { vi } from "vitest";
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
@@ -291,5 +301,77 @@ describe("removeNote", () => {
     expect(result.isError).toBe(true);
     expect(must(result.content[0]).text).toContain("not found");
     expect(submittedOps).toHaveLength(0);
+  });
+});
+
+describe("removeNote through the server", () => {
+  const remove = (w: ToolWorld, text: string, day?: string) =>
+    w.call("wanderlog_remove_note", { trip_key: KEY, text, ...(day ? { day } : {}) });
+
+  /** Day 2 holds these notes. */
+  function withNotes(...values: string[]) {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push(
+      ...values.map((value, i) => noteBlock(900 + i, `${value}\n`)),
+    );
+    return trip;
+  }
+  const more = "Call again with a more specific substring to identify the one you want.";
+
+  it.each([
+    ["z".repeat(60), "z".repeat(60)],
+    [`z\n${"z".repeat(59)}`, `z ${"z".repeat(55)}…`],
+  ])("removes the whole note %j and previews it", async (value, preview) => {
+    const trip = withNotes(value);
+    const w = await toolWorld(trip);
+
+    expect(await remove(w, "zz")).toEqual(ok(`Removed note "${preview}" from "Lisbon Getaway".`));
+    expect(sentOps(w)).toEqual([[{ p: blockPath(S.day2, 0), ld: noteBlock(900, `${value}\n`) }]]);
+  });
+
+  it.each([
+    [5, ""],
+    [6, "\n  (1 more…)"],
+  ])("lists at most five of %i matches", async (count, suffix) => {
+    const names = ["a", "b", "c", "d", "e", "f"].slice(0, count);
+    const w = await toolWorld(withNotes(...names.map((n) => `zz ${n}`)));
+    const lines = names
+      .slice(0, 5)
+      .map((n, i) => `  ${String(i + 1)}. "zz ${n}"`)
+      .join("\n");
+
+    expect(await remove(w, "zz")).toEqual(
+      failed(`"zz" matches ${String(count)} notes:\n${lines}${suffix}\n\n${more}`),
+    );
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it("searches only the day asked for", async () => {
+    const w = await toolWorld(withNotes("zz here"));
+    expect(await remove(w, "zz", "day 1")).toEqual(failed("Note 'zz' not found"));
+    expect((await remove(w, "zz", "day 2")).isError).toBe(false);
+  });
+
+  it("leaves text on places alone", async () => {
+    const w = await toolWorld();
+    expect(await remove(w, "Buy tickets")).toEqual(failed("Note 'Buy tickets' not found"));
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it("does not report success if the note is still there", async () => {
+    const w = await toolWorld();
+    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementation(() => undefined);
+    expect(await remove(w, "tram 15")).toEqual(failed("Removed note is still present"));
+  });
+
+  it.each<Record<string, unknown>>([{ trip_key: "" }, { text: "" }])("refuses %j", async (args) => {
+    const w = await toolWorld();
+    const result = await w.call("wanderlog_remove_note", {
+      trip_key: KEY,
+      text: "tram",
+      ...args,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Input validation error");
   });
 });

@@ -46,7 +46,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - If it can't be confirmed, say so plainly in the tool result; never report success.
 - Never auto-revert or "repair" content we didn't write (could be another editor's change).
 - Measure added latency before deciding whether to check every write or only after signs of concurrency.
-- move_place, sort_day, reorder_places, reorder_sections, delete_section and update_trip_dates check only our local copy after a write, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here. Suggested fix: `submitOp` invalidates whenever the callback throws after a successful submit.
+- move_place, sort_day, reorder_places, reorder_sections, delete_section, update_trip_dates, add_place, annotate_place, remove_place, remove_note, remove_expense, remove_journal and edit_flight check only our local copy after a write, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here. Suggested fix: `submitOp` invalidates whenever the callback throws after a successful submit.
 - Test with the fake server's opt-in lost-ack / applied-but-rejected / stored-twice controls, then live.
 
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
@@ -127,6 +127,18 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
 - tools/create-trip.ts: a geo with a state but no country is labelled "Town, State, null" (or "undefined").
 - formatters/trip-summary.ts: a hotel with no check-out prints "null" (the "out null" bug above).
+
+## Bugs found while covering shared code, places and notes tools (marked `it.fails`)
+
+- tools/edit-note.ts:84 `matchInDelta` takes offsets from a lower-cased copy; "İ" lower-cases to two units, so edit_note after one replaces the wrong characters
+- tools/remove-place.ts:67 an ambiguous reply counts the candidates `resolvePlaceRef` kept (10 at most), not the matches
+- tools/remove-place.ts:106 a place removed from the untitled list is reported as from "normal" (the section type), a name no tool accepts
+- tools/shared.ts `findBlockTargetSection` and tools/add-place.ts: a section heading two lists share is reported as "not found" (add_note, add_place; add_checklist shares the code)
+- tools/annotate-place.ts given only end_time or only start_time checks it against nothing, so it can save a backwards time range and report success
+- tools/edit-note.ts `matchInDelta` stops at the first match in a note: with two matches in one note it changes the first and reports success, though the description promises to act only on a single match
+- Already listed under invariant 2, now with a test: annotate_place names a block that is not a place "block #<id>"
+- Open question, no test: add_place and annotate_place save an end_time given alone but leave it out of the reply, and add_place's schema says end_time is "Only used with start_time"
+- Test follow-up: move the hand-made `AppContext`s in tests/unit onto tests/support/tool-context.ts, add-checklist.test.ts first (its `applyLocalOp` does nothing)
 
 ## Bugs found while covering bookings, budget and journal tools (marked `it.fails`)
 
