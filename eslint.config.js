@@ -19,7 +19,11 @@ const strykerReason = {
 
 export default tseslint.config(
   eslint.configs.recommended,
-  ...tseslint.configs.recommended,
+  ...tseslint.configs.strictTypeChecked,
+  ...tseslint.configs.stylisticTypeChecked,
+  {
+    linterOptions: { reportUnusedDisableDirectives: "error" },
+  },
   {
     files: ["**/*.ts"],
     languageOptions: {
@@ -37,6 +41,11 @@ export default tseslint.config(
     },
   },
   {
+    // Plain JavaScript (scripts, config files) is outside the TypeScript projects
+    files: ["**/*.{js,mjs,cjs}"],
+    ...tseslint.configs.disableTypeChecked,
+  },
+  {
     languageOptions: {
       globals: {
         ...globals.node,
@@ -45,11 +54,7 @@ export default tseslint.config(
   },
   {
     rules: {
-      "@typescript-eslint/no-unsafe-declaration-merging": "off",
-      "@typescript-eslint/no-non-null-assertion": "off",
-      "@typescript-eslint/no-empty-object-type": "off",
       "@typescript-eslint/no-explicit-any": "error",
-      "preserve-caught-error": "off",
       "@typescript-eslint/no-unused-vars": [
         "error",
         {
