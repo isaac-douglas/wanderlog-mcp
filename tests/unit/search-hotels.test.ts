@@ -6,8 +6,9 @@ import {
   projectOffer,
   searchHotels,
 } from "../../src/tools/search-hotels.ts";
-import type { LodgingOffer, LodgingSearchResponse } from "../../src/types.ts";
+import type { HotelSearchResult, LodgingOffer } from "../../src/types.ts";
 import type { AppContext } from "../../src/context.ts";
+import { must } from "../support/must.ts";
 
 const GEO = {
   geo_id: 80,
@@ -177,17 +178,21 @@ function offerWith(args: {
   amenities?: string[];
   lodgingType?: string;
   accommodationType?: string;
-  rates: Array<{ amount: number; site: string }>;
+  rates: { amount: number; site: string }[];
 }): LodgingOffer {
   return {
     lodging: {
       id: { type: "google", lodgingId: Math.random().toString() },
       name: "Test",
       location: { latitude: 0, longitude: 0 },
-      hotelClass: args.hotelClass,
-      amenities: args.amenities?.map((name) => ({ name, category: null })),
-      lodgingType: args.lodgingType,
-      accommodationType: args.accommodationType,
+      ...(args.hotelClass === undefined ? {} : { hotelClass: args.hotelClass }),
+      ...(args.amenities && {
+        amenities: args.amenities.map((name) => ({ name, category: null })),
+      }),
+      ...(args.lodgingType === undefined ? {} : { lodgingType: args.lodgingType }),
+      ...(args.accommodationType === undefined
+        ? {}
+        : { accommodationType: args.accommodationType }),
     },
     priceRates: args.rates.map((r) => ({
       amount: r.amount,
@@ -262,12 +267,12 @@ describe("aggregateFacets", () => {
 function fakeCtx(overrides: Partial<AppContext["rest"]> = {}): AppContext {
   return {
     rest: {
-      geoAutocomplete: async () => [],
-      getGeo: async () => {
-        throw new Error("getGeo not stubbed");
+      geoAutocomplete: () => Promise.resolve([]),
+      getGeo: () => {
+        return Promise.reject(new Error("getGeo not stubbed"));
       },
-      getTripWithResources: async () => {
-        throw new Error("getTripWithResources not stubbed");
+      getTripWithResources: () => {
+        return Promise.reject(new Error("getTripWithResources not stubbed"));
       },
       ...overrides,
     },
@@ -278,26 +283,27 @@ describe("resolveGeo", () => {
   it("auto-picks highest-popularity candidate and returns top 2 as alternatives", async () => {
     const { resolveGeo } = await import("../../src/tools/search-hotels.ts");
     const ctx = fakeCtx({
-      geoAutocomplete: async () => [
-        { id: 1, name: "Pattaya", countryName: "USA", popularity: 5, latitude: 0, longitude: 0 },
-        {
-          id: 2,
-          name: "Pattaya",
-          countryName: "Thailand",
-          popularity: 95,
-          latitude: 0,
-          longitude: 0,
-          bounds: [1, 2, 3, 4] as [number, number, number, number],
-        },
-        {
-          id: 3,
-          name: "Pattaya Beach",
-          countryName: "Thailand",
-          popularity: 50,
-          latitude: 0,
-          longitude: 0,
-        },
-      ],
+      geoAutocomplete: () =>
+        Promise.resolve([
+          { id: 1, name: "Pattaya", countryName: "USA", popularity: 5, latitude: 0, longitude: 0 },
+          {
+            id: 2,
+            name: "Pattaya",
+            countryName: "Thailand",
+            popularity: 95,
+            latitude: 0,
+            longitude: 0,
+            bounds: [1, 2, 3, 4] as [number, number, number, number],
+          },
+          {
+            id: 3,
+            name: "Pattaya Beach",
+            countryName: "Thailand",
+            popularity: 50,
+            latitude: 0,
+            longitude: 0,
+          },
+        ]),
     });
     const result = await resolveGeo(ctx, { destination: "Pattaya" });
     expect(result.geo.geo_id).toBe(2);
@@ -308,7 +314,7 @@ describe("resolveGeo", () => {
 
   it("throws destination_not_found when geoAutocomplete returns []", async () => {
     const { resolveGeo } = await import("../../src/tools/search-hotels.ts");
-    const ctx = fakeCtx({ geoAutocomplete: async () => [] });
+    const ctx = fakeCtx({ geoAutocomplete: () => Promise.resolve([]) });
     await expect(resolveGeo(ctx, { destination: "NowhereLand" })).rejects.toMatchObject({
       code: "destination_not_found",
     });
@@ -317,12 +323,13 @@ describe("resolveGeo", () => {
   it("uses getGeo for explicit geo_id", async () => {
     const { resolveGeo } = await import("../../src/tools/search-hotels.ts");
     const ctx = fakeCtx({
-      getGeo: async (id: number) => ({
-        id,
-        name: "Pattaya",
-        countryName: "Thailand",
-        bounds: [10, 20, 30, 40] as [number, number, number, number],
-      }),
+      getGeo: (id: number) =>
+        Promise.resolve({
+          id,
+          name: "Pattaya",
+          countryName: "Thailand",
+          bounds: [10, 20, 30, 40] as [number, number, number, number],
+        }),
     });
     const result = await resolveGeo(ctx, { geo_id: 80 });
     expect(result.geo.geo_id).toBe(80);
@@ -351,16 +358,16 @@ describe("pollSearch", () => {
   it("returns immediately when isComplete:true on first call", async () => {
     let calls = 0;
     const result = await pollSearch({
-      fetchPage: async () => {
+      fetchPage: () => {
         calls++;
-        return {
+        return Promise.resolve({
           isComplete: true,
           offers: [makeOffer("A")],
-        } as LodgingSearchResponse;
+        });
       },
       limit: 10,
       maxRetries: 3,
-      sleep: async () => {},
+      sleep: () => Promise.resolve(undefined),
     });
     expect(calls).toBe(1);
     expect(result.complete).toBe(true);
@@ -370,16 +377,16 @@ describe("pollSearch", () => {
   it("stops early when offers.length >= limit even if incomplete", async () => {
     let calls = 0;
     const result = await pollSearch({
-      fetchPage: async () => {
+      fetchPage: () => {
         calls++;
-        return {
+        return Promise.resolve({
           isComplete: false,
           offers: [makeOffer("A"), makeOffer("B"), makeOffer("C")],
-        } as LodgingSearchResponse;
+        });
       },
       limit: 2,
       maxRetries: 3,
-      sleep: async () => {},
+      sleep: () => Promise.resolve(undefined),
     });
     expect(calls).toBe(1);
     expect(result.complete).toBe(false);
@@ -389,16 +396,16 @@ describe("pollSearch", () => {
   it("polls up to maxRetries then returns complete:false", async () => {
     let calls = 0;
     const result = await pollSearch({
-      fetchPage: async () => {
+      fetchPage: () => {
         calls++;
-        return {
+        return Promise.resolve({
           isComplete: false,
           offers: [makeOffer("A")],
-        } as LodgingSearchResponse;
+        });
       },
       limit: 10,
       maxRetries: 3,
-      sleep: async () => {},
+      sleep: () => Promise.resolve(undefined),
     });
     expect(calls).toBe(4); // initial + 3 retries
     expect(result.complete).toBe(false);
@@ -409,14 +416,15 @@ function handlerCtx(overrides: Partial<AppContext["rest"]> = {}): AppContext {
   return {
     config: {} as never,
     rest: {
-      geoAutocomplete: async () => [],
-      getGeo: async () => ({ id: 80, name: "Pattaya", bounds: [1, 2, 3, 4] }),
-      getTripWithResources: async () => ({
-        tripPlan: {} as never,
-        geos: [],
-      }),
-      searchLodgings: async () => ({ isComplete: true, offers: [] }),
-      setCurrencyPreference: async () => {},
+      geoAutocomplete: () => Promise.resolve([]),
+      getGeo: () => Promise.resolve({ id: 80, name: "Pattaya", bounds: [1, 2, 3, 4] }),
+      getTripWithResources: () =>
+        Promise.resolve({
+          tripPlan: {} as never,
+          geos: [],
+        }),
+      searchLodgings: () => Promise.resolve({ isComplete: true, offers: [] }),
+      setCurrencyPreference: () => Promise.resolve(undefined),
       ...overrides,
     },
   } as unknown as AppContext;
@@ -469,18 +477,19 @@ describe("searchHotels (handler)", () => {
       ],
     };
     const ctx = handlerCtx({
-      geoAutocomplete: async () => [
-        {
-          id: 80,
-          name: "Pattaya",
-          countryName: "Thailand",
-          popularity: 90,
-          latitude: 0,
-          longitude: 0,
-          bounds: [1, 2, 3, 4],
-        },
-      ],
-      searchLodgings: async () => ({ isComplete: true, offers: [offer] }),
+      geoAutocomplete: () =>
+        Promise.resolve([
+          {
+            id: 80,
+            name: "Pattaya",
+            countryName: "Thailand",
+            popularity: 90,
+            latitude: 0,
+            longitude: 0,
+            bounds: [1, 2, 3, 4],
+          },
+        ]),
+      searchLodgings: () => Promise.resolve({ isComplete: true, offers: [offer] }),
     });
     const res = await searchHotels(ctx, {
       destination: "Pattaya",
@@ -489,13 +498,13 @@ describe("searchHotels (handler)", () => {
       limit: 5,
     });
     expect(res.isError).toBeUndefined();
-    const parsed = JSON.parse(res.content[0]!.text);
+    const parsed = JSON.parse(must(res.content[0]).text) as HotelSearchResult;
     expect(parsed.geo.geo_id).toBe(80);
     expect(parsed.offers).toHaveLength(1);
-    expect(parsed.offers[0].name).toBe("Hotel Pattaya");
+    expect(must(parsed.offers[0]).name).toBe("Hotel Pattaya");
     expect(parsed.total_results).toBe(1);
     expect(parsed.returned).toBe(1);
-    expect(parsed.available_filters.amenities.pool).toBe(1);
+    expect(parsed.available_filters.amenities["pool"]).toBe(1);
     expect(parsed.complete).toBe(true);
     // No currency requested => response is labelled with the offers' own currency.
     expect(parsed.currency).toBe("INR");
@@ -505,7 +514,7 @@ describe("searchHotels (handler)", () => {
     const offers: LodgingOffer[] = Array.from({ length: 25 }, (_, i) => ({
       lodging: {
         id: { type: "google", lodgingId: String(i) },
-        name: `Hotel ${i}`,
+        name: `Hotel ${String(i)}`,
         location: { latitude: 0, longitude: 0 },
       },
       priceRate: {
@@ -516,12 +525,13 @@ describe("searchHotels (handler)", () => {
       },
     }));
     const ctx = handlerCtx({
-      getGeo: async () => ({
-        id: 80,
-        name: "Pattaya",
-        bounds: [1, 2, 3, 4] as [number, number, number, number],
-      }),
-      searchLodgings: async () => ({ isComplete: true, offers }),
+      getGeo: () =>
+        Promise.resolve({
+          id: 80,
+          name: "Pattaya",
+          bounds: [1, 2, 3, 4] as [number, number, number, number],
+        }),
+      searchLodgings: () => Promise.resolve({ isComplete: true, offers }),
     });
     const res = await searchHotels(ctx, {
       geo_id: 80,
@@ -529,7 +539,7 @@ describe("searchHotels (handler)", () => {
       check_out: "2026-06-03",
       limit: 5,
     });
-    const parsed = JSON.parse(res.content[0]!.text);
+    const parsed = JSON.parse(must(res.content[0]).text) as HotelSearchResult;
     expect(parsed.total_results).toBe(25);
     expect(parsed.returned).toBe(5);
     expect(parsed.offers).toHaveLength(5);
@@ -538,15 +548,17 @@ describe("searchHotels (handler)", () => {
   it("sets the session currency before searching", async () => {
     const calls: string[] = [];
     const ctx = handlerCtx({
-      getGeo: async () => ({
-        id: 80,
-        name: "Pattaya",
-        bounds: [1, 2, 3, 4] as [number, number, number, number],
-      }),
-      setCurrencyPreference: async (c: string) => {
+      getGeo: () =>
+        Promise.resolve({
+          id: 80,
+          name: "Pattaya",
+          bounds: [1, 2, 3, 4] as [number, number, number, number],
+        }),
+      setCurrencyPreference: (c: string) => {
         calls.push(c);
+        return Promise.resolve();
       },
-      searchLodgings: async () => ({ isComplete: true, offers: [] }),
+      searchLodgings: () => Promise.resolve({ isComplete: true, offers: [] }),
     });
     await searchHotels(ctx, {
       geo_id: 80,
@@ -560,13 +572,15 @@ describe("searchHotels (handler)", () => {
   it("does not mutate the shared session currency when no currency is passed", async () => {
     const calls: string[] = [];
     const ctx = handlerCtx({
-      getGeo: async () => ({
-        id: 80,
-        name: "Pattaya",
-        bounds: [1, 2, 3, 4] as [number, number, number, number],
-      }),
-      setCurrencyPreference: async (c: string) => {
+      getGeo: () =>
+        Promise.resolve({
+          id: 80,
+          name: "Pattaya",
+          bounds: [1, 2, 3, 4] as [number, number, number, number],
+        }),
+      setCurrencyPreference: (c: string) => {
         calls.push(c);
+        return Promise.resolve();
       },
     });
     const res = await searchHotels(ctx, {
@@ -576,7 +590,7 @@ describe("searchHotels (handler)", () => {
     });
     // No explicit currency => never touch the global session preference.
     expect(calls).toEqual([]);
-    const parsed = JSON.parse(res.content[0]!.text);
+    const parsed = JSON.parse(must(res.content[0]).text) as HotelSearchResult;
     // With no offers and no config default, the response label falls back to USD.
     expect(parsed.currency).toBe("USD");
   });
@@ -584,32 +598,35 @@ describe("searchHotels (handler)", () => {
   it("labels the response from the offers' currency when none is requested", async () => {
     const calls: string[] = [];
     const ctx = handlerCtx({
-      getGeo: async () => ({
-        id: 80,
-        name: "Pattaya",
-        bounds: [1, 2, 3, 4] as [number, number, number, number],
-      }),
-      setCurrencyPreference: async (c: string) => {
+      getGeo: () =>
+        Promise.resolve({
+          id: 80,
+          name: "Pattaya",
+          bounds: [1, 2, 3, 4] as [number, number, number, number],
+        }),
+      setCurrencyPreference: (c: string) => {
         calls.push(c);
+        return Promise.resolve();
       },
-      searchLodgings: async () => ({
-        isComplete: true,
-        offers: [
-          {
-            lodging: {
-              id: { type: "google", lodgingId: "x" },
-              name: "Hotel Pattaya",
-              location: { latitude: 0, longitude: 0 },
+      searchLodgings: () =>
+        Promise.resolve({
+          isComplete: true,
+          offers: [
+            {
+              lodging: {
+                id: { type: "google", lodgingId: "x" },
+                name: "Hotel Pattaya",
+                location: { latitude: 0, longitude: 0 },
+              },
+              priceRate: {
+                amount: 5000,
+                currencyCode: "THB",
+                site: "Google",
+                bookingUrl: "u",
+              },
             },
-            priceRate: {
-              amount: 5000,
-              currencyCode: "THB",
-              site: "Google",
-              bookingUrl: "u",
-            },
-          },
-        ],
-      }),
+          ],
+        }),
     });
     const res = await searchHotels(ctx, {
       geo_id: 80,
@@ -617,7 +634,7 @@ describe("searchHotels (handler)", () => {
       check_out: "2026-06-03",
     });
     expect(calls).toEqual([]);
-    const parsed = JSON.parse(res.content[0]!.text);
+    const parsed = JSON.parse(must(res.content[0]).text) as HotelSearchResult;
     expect(parsed.currency).toBe("THB");
   });
 
@@ -644,12 +661,13 @@ describe("searchHotels (handler)", () => {
       },
     };
     const ctx = handlerCtx({
-      getGeo: async () => ({
-        id: 80,
-        name: "Pattaya",
-        bounds: [1, 2, 3, 4] as [number, number, number, number],
-      }),
-      searchLodgings: async () => ({ isComplete: true, offers: [offer] }),
+      getGeo: () =>
+        Promise.resolve({
+          id: 80,
+          name: "Pattaya",
+          bounds: [1, 2, 3, 4] as [number, number, number, number],
+        }),
+      searchLodgings: () => Promise.resolve({ isComplete: true, offers: [offer] }),
     });
 
     const detailed = await searchHotels(ctx, {
@@ -658,26 +676,26 @@ describe("searchHotels (handler)", () => {
       check_out: "2026-06-03",
       response_format: "detailed",
     });
-    const detailedJson = JSON.parse(detailed.content[0]!.text);
-    expect(detailedJson.offers[0].amenities).toEqual(["pool", "wifi"]);
-    expect(detailedJson.offers[0].hotel_class).toBe(5);
-    expect(detailedJson.offers[0].lodging_type).toBe("hotel");
-    expect(detailedJson.offers[0].accommodation_type).toBe("entire_place");
-    expect(detailedJson.offers[0].thumbnail).toBe("thumb");
+    const detailedJson = JSON.parse(must(detailed.content[0]).text) as HotelSearchResult;
+    expect(must(detailedJson.offers[0]).amenities).toEqual(["pool", "wifi"]);
+    expect(must(detailedJson.offers[0]).hotel_class).toBe(5);
+    expect(must(detailedJson.offers[0]).lodging_type).toBe("hotel");
+    expect(must(detailedJson.offers[0]).accommodation_type).toBe("entire_place");
+    expect(must(detailedJson.offers[0]).thumbnail).toBe("thumb");
 
     const concise = await searchHotels(ctx, {
       geo_id: 80,
       check_in: "2026-06-01",
       check_out: "2026-06-03",
     });
-    const conciseJson = JSON.parse(concise.content[0]!.text);
-    expect(conciseJson.offers[0].amenities).toBeUndefined();
-    expect(conciseJson.offers[0].hotel_class).toBeUndefined();
-    expect(conciseJson.offers[0].lodging_type).toBeUndefined();
-    expect(conciseJson.offers[0].accommodation_type).toBeUndefined();
-    expect(conciseJson.offers[0].thumbnail).toBeUndefined();
+    const conciseJson = JSON.parse(must(concise.content[0]).text) as HotelSearchResult;
+    expect(must(conciseJson.offers[0]).amenities).toBeUndefined();
+    expect(must(conciseJson.offers[0]).hotel_class).toBeUndefined();
+    expect(must(conciseJson.offers[0]).lodging_type).toBeUndefined();
+    expect(must(conciseJson.offers[0]).accommodation_type).toBeUndefined();
+    expect(must(conciseJson.offers[0]).thumbnail).toBeUndefined();
     // Essentials still present:
-    expect(conciseJson.offers[0].name).toBe("Hotel Pattaya");
-    expect(conciseJson.offers[0].deals).toHaveLength(1);
+    expect(must(conciseJson.offers[0]).name).toBe("Hotel Pattaya");
+    expect(must(conciseJson.offers[0]).deals).toHaveLength(1);
   });
 });

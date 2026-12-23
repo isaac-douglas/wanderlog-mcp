@@ -8,12 +8,23 @@ import {
   searchGuides,
 } from "../../src/tools/search-guides.ts";
 import type { GeoWithGoodGuides, GuidesForGeoResponse, WanderlogGuide } from "../../src/types.ts";
+import { must } from "../support/must.ts";
+import type { GuideGeoRef, GuideSummary } from "../../src/types.ts";
+
+/** The JSON replies, with only the fields asserted here. */
+interface GuidesReply {
+  kind: string;
+  geo: GuideGeoRef;
+  resolved_geo: GuideGeoRef;
+  alternative_geos_with_guides: { name: string }[];
+  guides: GuideSummary[];
+}
 
 function fakeCtx(overrides: Partial<AppContext["rest"]> = {}): AppContext {
   return {
     rest: {
-      geoAutocomplete: async () => [],
-      listGoodGuides: async () => [],
+      geoAutocomplete: () => Promise.resolve([]),
+      listGoodGuides: () => Promise.resolve([]),
       ...overrides,
     },
   } as unknown as AppContext;
@@ -22,18 +33,19 @@ function fakeCtx(overrides: Partial<AppContext["rest"]> = {}): AppContext {
 describe("search-guides resolveGeo", () => {
   it("auto-picks highest-popularity candidate and returns top 2 as alternatives", async () => {
     const ctx = fakeCtx({
-      geoAutocomplete: async () => [
-        { id: 1, name: "Vietnam", countryName: null, popularity: 5, latitude: 0, longitude: 0 },
-        { id: 2, name: "Vietnam", countryName: null, popularity: 95, latitude: 0, longitude: 0 },
-        {
-          id: 3,
-          name: "Vietnam-ish",
-          countryName: null,
-          popularity: 50,
-          latitude: 0,
-          longitude: 0,
-        },
-      ],
+      geoAutocomplete: () =>
+        Promise.resolve([
+          { id: 1, name: "Vietnam", countryName: null, popularity: 5, latitude: 0, longitude: 0 },
+          { id: 2, name: "Vietnam", countryName: null, popularity: 95, latitude: 0, longitude: 0 },
+          {
+            id: 3,
+            name: "Vietnam-ish",
+            countryName: null,
+            popularity: 50,
+            latitude: 0,
+            longitude: 0,
+          },
+        ]),
     });
     const result = await resolveGeo(ctx, { destination: "Vietnam" });
     expect(result.geo.geo_id).toBe(2);
@@ -41,7 +53,7 @@ describe("search-guides resolveGeo", () => {
   });
 
   it("throws destination_not_found when geoAutocomplete returns []", async () => {
-    const ctx = fakeCtx({ geoAutocomplete: async () => [] });
+    const ctx = fakeCtx({ geoAutocomplete: () => Promise.resolve([]) });
     await expect(resolveGeo(ctx, { destination: "Nowhere" })).rejects.toMatchObject({
       code: "destination_not_found",
     });
@@ -65,9 +77,9 @@ describe("loadGoodGuides cache", () => {
     ];
     const ctx = {
       rest: {
-        listGoodGuides: async () => {
+        listGoodGuides: () => {
           calls++;
-          return sample;
+          return Promise.resolve(sample);
         },
       },
     } as unknown as AppContext;
@@ -83,10 +95,10 @@ describe("loadGoodGuides cache", () => {
     let calls = 0;
     const ctx = {
       rest: {
-        listGoodGuides: async () => {
+        listGoodGuides: () => {
           calls++;
-          if (calls === 1) throw new Error("network down");
-          return [];
+          if (calls === 1) return Promise.reject(new Error("network down"));
+          return Promise.resolve([]);
         },
       },
     } as unknown as AppContext;
@@ -170,12 +182,13 @@ describe("projectGuide", () => {
 function handlerCtx(overrides: Partial<AppContext["rest"]> = {}): AppContext {
   return {
     rest: {
-      geoAutocomplete: async () => [],
-      listGoodGuides: async () => [] as GeoWithGoodGuides[],
-      getGuidesForGeo: async (): Promise<GuidesForGeoResponse> => ({
-        geo: { id: 0, name: "" } as GeoWithGoodGuides,
-        guides: [],
-      }),
+      geoAutocomplete: () => Promise.resolve([]),
+      listGoodGuides: () => Promise.resolve([] as GeoWithGoodGuides[]),
+      getGuidesForGeo: (): Promise<GuidesForGeoResponse> =>
+        Promise.resolve({
+          geo: { id: 0, name: "" },
+          guides: [],
+        }),
       ...overrides,
     },
   } as unknown as AppContext;
@@ -214,27 +227,28 @@ describe("searchGuides (handler)", () => {
       viewCount: 1234,
     };
     const ctx = handlerCtx({
-      geoAutocomplete: async () => [
-        {
-          id: 86655,
-          name: "Vietnam",
-          countryName: null,
-          popularity: 100,
-          latitude: 0,
-          longitude: 0,
-        },
-      ],
-      listGoodGuides: async () => goodGuides,
-      getGuidesForGeo: async () => ({ geo: goodGuides[0]!, guides: [guide] }),
+      geoAutocomplete: () =>
+        Promise.resolve([
+          {
+            id: 86655,
+            name: "Vietnam",
+            countryName: null,
+            popularity: 100,
+            latitude: 0,
+            longitude: 0,
+          },
+        ]),
+      listGoodGuides: () => Promise.resolve(goodGuides),
+      getGuidesForGeo: () => Promise.resolve({ geo: must(goodGuides[0]), guides: [guide] }),
     });
     const res = await searchGuides(ctx, { destination: "Vietnam" });
     expect(res.isError).toBeUndefined();
-    const body = JSON.parse(res.content[0]!.text);
+    const body = JSON.parse(must(res.content[0]).text) as GuidesReply;
     expect(body.kind).toBe("guides");
     expect(body.geo.geo_id).toBe(86655);
     expect(body.guides).toHaveLength(1);
-    expect(body.guides[0].guide_key).toBe("abc");
-    expect(body.guides[0].title).toBe("Vietnam Loop");
+    expect(must(body.guides[0]).guide_key).toBe("abc");
+    expect(must(body.guides[0]).title).toBe("Vietnam Loop");
   });
 
   it("returns kind=no_guides with up-to-5 alternatives when getGuidesForGeo returns no guides", async () => {
@@ -266,17 +280,18 @@ describe("searchGuides (handler)", () => {
       { id: 88419, name: "Iceland", subcategory: "country", popularity: 0 },
     ];
     const ctx = handlerCtx({
-      geoAutocomplete: async () => [
-        {
-          id: 9999,
-          name: "Smalltown",
-          countryName: "X",
-          popularity: 10,
-          latitude: 0,
-          longitude: 0,
-        },
-      ],
-      listGoodGuides: async () => goodGuides,
+      geoAutocomplete: () =>
+        Promise.resolve([
+          {
+            id: 9999,
+            name: "Smalltown",
+            countryName: "X",
+            popularity: 10,
+            latitude: 0,
+            longitude: 0,
+          },
+        ]),
+      listGoodGuides: () => Promise.resolve(goodGuides),
       // Simulate Wanderlog returning no guides for this geo: 404 → throw.
       getGuidesForGeo: async () => {
         throw new (await import("../../src/errors.ts")).WanderlogNotFoundError("Guides", "9999");
@@ -284,12 +299,12 @@ describe("searchGuides (handler)", () => {
     });
     const res = await searchGuides(ctx, { destination: "Smalltown" });
     expect(res.isError).toBeUndefined();
-    const body = JSON.parse(res.content[0]!.text);
+    const body = JSON.parse(must(res.content[0]).text) as GuidesReply;
     expect(body.kind).toBe("no_guides");
     expect(body.resolved_geo.geo_id).toBe(9999);
     expect(body.alternative_geos_with_guides).toHaveLength(5);
     // Highest popularity first:
-    expect(body.alternative_geos_with_guides[0].name).toBe("New York City");
+    expect(must(body.alternative_geos_with_guides[0]).name).toBe("New York City");
   });
 
   it("returns kind=guides for a destination that is NOT in the curated list but DOES have user guides (Bangkok case)", async () => {
@@ -315,28 +330,29 @@ describe("searchGuides (handler)", () => {
       viewCount: 20320,
     };
     const ctx = handlerCtx({
-      geoAutocomplete: async () => [
-        {
-          id: 4,
-          name: "Bangkok",
-          countryName: "Thailand",
-          popularity: 347007,
-          latitude: 0,
-          longitude: 0,
-        },
-      ],
-      listGoodGuides: async () => goodGuides,
-      getGuidesForGeo: async () => ({ geo: bangkokGeo, guides: [guide] }),
+      geoAutocomplete: () =>
+        Promise.resolve([
+          {
+            id: 4,
+            name: "Bangkok",
+            countryName: "Thailand",
+            popularity: 347007,
+            latitude: 0,
+            longitude: 0,
+          },
+        ]),
+      listGoodGuides: () => Promise.resolve(goodGuides),
+      getGuidesForGeo: () => Promise.resolve({ geo: bangkokGeo, guides: [guide] }),
     });
     const res = await searchGuides(ctx, { destination: "Bangkok" });
     expect(res.isError).toBeUndefined();
-    const body = JSON.parse(res.content[0]!.text);
+    const body = JSON.parse(must(res.content[0]).text) as GuidesReply;
     expect(body.kind).toBe("guides");
     expect(body.geo.geo_id).toBe(4);
     expect(body.geo.name).toBe("Bangkok");
     expect(body.geo.country).toBe("Thailand");
     expect(body.geo.subcategory).toBe("city");
-    expect(body.guides[0].guide_key).toBe("vyxcbmqruh");
+    expect(must(body.guides[0]).guide_key).toBe("vyxcbmqruh");
   });
 
   it("concise format includes blurb/like_count/url but omits detailed-only fields", async () => {
@@ -356,19 +372,19 @@ describe("searchGuides (handler)", () => {
       distinction: "promotable",
     };
     const ctx = handlerCtx({
-      listGoodGuides: async () => goodGuides,
-      getGuidesForGeo: async () => ({ geo: goodGuides[0]!, guides: [guide] }),
+      listGoodGuides: () => Promise.resolve(goodGuides),
+      getGuidesForGeo: () => Promise.resolve({ geo: must(goodGuides[0]), guides: [guide] }),
     });
     const res = await searchGuides(ctx, { geo_id: 86655, response_format: "concise" });
-    const body = JSON.parse(res.content[0]!.text);
+    const body = JSON.parse(must(res.content[0]).text) as GuidesReply;
     // Always-present in concise:
-    expect(body.guides[0].blurb).toBe("loved it");
-    expect(body.guides[0].like_count).toBe(9);
-    expect(body.guides[0].url).toBe("https://wanderlog.com/view/abc");
+    expect(must(body.guides[0]).blurb).toBe("loved it");
+    expect(must(body.guides[0]).like_count).toBe(9);
+    expect(must(body.guides[0]).url).toBe("https://wanderlog.com/view/abc");
     // edited_at is now in concise; without a wire value it's null:
-    expect(body.guides[0].edited_at).toBeNull();
+    expect(must(body.guides[0]).edited_at).toBeNull();
     // Detailed-only fields remain undefined:
-    expect(body.guides[0].author_name).toBeUndefined();
-    expect(body.guides[0].distinction).toBeUndefined();
+    expect(must(body.guides[0]).author_name).toBeUndefined();
+    expect(must(body.guides[0]).distinction).toBeUndefined();
   });
 });

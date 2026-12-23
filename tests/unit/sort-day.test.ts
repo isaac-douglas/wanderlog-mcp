@@ -3,21 +3,26 @@ import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { computeMoveOps, computeSortedOrder, sortDay } from "../../src/tools/sort-day.ts";
 import type { Block, TripPlan } from "../../src/types.ts";
+import { must } from "../support/must.ts";
 
 function place(id: number, startTime?: string, endTime?: string): Block {
   const block: Record<string, unknown> = {
     id,
     type: "place",
-    place: { name: `Place ${id}`, place_id: `p${id}` },
-    text: { ops: [{ insert: `note for ${id}\n` }] },
+    place: { name: `Place ${String(id)}`, place_id: `p${String(id)}` },
+    text: { ops: [{ insert: `note for ${String(id)}\n` }] },
   };
-  if (startTime) block.startTime = startTime;
-  if (endTime) block.endTime = endTime;
+  if (startTime) block["startTime"] = startTime;
+  if (endTime) block["endTime"] = endTime;
   return block as unknown as Block;
 }
 
 function note(id: number): Block {
-  return { id, type: "note", text: { ops: [{ insert: `note ${id}\n` }] } } as unknown as Block;
+  return {
+    id,
+    type: "note",
+    text: { ops: [{ insert: `note ${String(id)}\n` }] },
+  } as unknown as Block;
 }
 
 function tripWithDay(blocks: Block[]): TripPlan {
@@ -48,7 +53,7 @@ function tripWithDay(blocks: Block[]): TripPlan {
         { id: 12, type: "normal", mode: "dayPlan", heading: "", date: "2026-06-02", blocks: [] },
       ],
     },
-  } as unknown as TripPlan;
+  };
 }
 
 function makeFakeContext(trip: TripPlan): {
@@ -61,27 +66,28 @@ function makeFakeContext(trip: TripPlan): {
   const client = {
     isSubscribed: true,
     version: 1,
-    async submit(ops: Json0Op[]) {
+    submit(ops: Json0Op[]) {
       submittedOps.push(ops);
       this.version += 1;
+      return Promise.resolve();
     },
   };
   const ctx = {
     pool: { get: () => client },
     tripCache: {
-      getEntry: async () => entry,
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
       },
-      invalidate: () => {},
+      invalidate: () => undefined,
     },
   } as unknown as AppContext;
   return { ctx, snapshot: () => entry.snapshot, submittedOps };
 }
 
 function dayIds(trip: TripPlan): number[] {
-  return trip.itinerary.sections[1]!.blocks.map((block) => block.id);
+  return must(trip.itinerary.sections[1]).blocks.map((block) => block.id);
 }
 
 describe("computeSortedOrder", () => {
@@ -135,7 +141,7 @@ describe("sortDay", () => {
     );
     const result = await sortDay(ctx, { trip_key: "k", day: "day 1" });
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("already in chronological order");
+    expect(must(result.content[0]).text).toContain("already in chronological order");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -153,10 +159,10 @@ describe("sortDay", () => {
     const result = await sortDay(ctx, { trip_key: "k", day: "2026-06-01" });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("Sorted day 2026-06-01");
+    expect(must(result.content[0]).text).toContain("Sorted day 2026-06-01");
     expect(submittedOps).toHaveLength(1);
     expect(dayIds(snapshot())).toEqual([9, 5, 1, 3, 4]);
-    expect(snapshot().itinerary.sections[1]!.blocks[1]).toEqual(breakfast);
+    expect(must(snapshot().itinerary.sections[1]).blocks[1]).toEqual(breakfast);
   });
 
   it("returns an error for a day outside the trip without submitting", async () => {
