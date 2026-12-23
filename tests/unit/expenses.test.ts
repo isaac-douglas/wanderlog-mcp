@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
-import type { TripPlan } from "../../src/types.ts";
-import { findExpenseMatches, formatExpense, getExpenses } from "../../src/tools/expenses-shared.ts";
+import type { Expense, TripPlan } from "../../src/types.ts";
+import {
+  findExpenseMatches,
+  formatCandidateList,
+  formatExpense,
+  getExpenses,
+} from "../../src/tools/expenses-shared.ts";
 import { listExpenses } from "../../src/tools/list-expenses.ts";
 import { removeExpense } from "../../src/tools/remove-expense.ts";
 import { editExpense } from "../../src/tools/edit-expense.ts";
 import { budgetTrip } from "../fixtures/budget-trip.ts";
 import { must } from "../support/must.ts";
+import { failed, said, toolContext, type ContextOptions } from "../support/tool-context.ts";
+import { KEY, lisbonTrip } from "../support/trips.ts";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);
@@ -419,5 +426,311 @@ describe("expense ops apply via applyOp", () => {
     expect(edited["blockId"]).toBe(50001);
     expect(edited["paidByUserId"]).toBe(3656632);
     expect(edited.associatedDate).toBe("2026-06-01");
+  });
+});
+
+const DINNER = must(must(lisbonTrip().itinerary.budget).expenses?.[0]);
+const EXPENSE = ["itinerary", "budget", "expenses", 0];
+
+function withExpenses(...expenses: Expense[]): TripPlan {
+  const trip = lisbonTrip();
+  must(trip.itinerary.budget).expenses = expenses;
+  return trip;
+}
+
+describe("formatExpense with parts missing", () => {
+  it.each<[Partial<Expense>, string]>([
+    [{}, "? ? — (no description)"],
+    [{ description: "   " }, "? ? — (no description)"],
+    [{ description: " Tram ", category: "other" }, "? ? — Tram (other)"],
+    [{ amount: { amount: 0 }, date: "2026-05-03" }, "? 0 — (no description) (2026-05-03)"],
+    [{ amount: { currencyCode: "EUR" } }, "EUR ? — (no description)"],
+  ])("labels %j", (expense, label) => {
+    expect(formatExpense({ id: 1, ...expense })).toBe(label);
+  });
+});
+
+describe("formatCandidateList", () => {
+  const matches = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      index,
+      expense: { id: index, description: `e${String(index + 1)}` },
+    }));
+  const lines = (count: number) =>
+    Array.from({ length: count }, (_, i) => `  ${String(i + 1)}. ? ? — e${String(i + 1)}`);
+
+  it("lists ten and no more, counting the rest", () => {
+    expect(formatCandidateList(matches(10))).toBe(lines(10).join("\n"));
+    expect(formatCandidateList(matches(12))).toBe([...lines(10), "  (2 more…)"].join("\n"));
+  });
+});
+
+describe("findExpenseMatches with parts missing", () => {
+  const bare = withExpenses({ id: 1 });
+
+  it.each([{ description: "a" }, { currency: "EUR" }, { amount: 1 }, { date: "2026-05-03" }])(
+    "does not match a bare expense against %j",
+    (filters) => {
+      expect(findExpenseMatches(bare, filters)).toEqual([]);
+    },
+  );
+
+  it("matches a bare expense against no filter", () => {
+    expect(findExpenseMatches(bare, {})).toEqual([{ index: 0, expense: { id: 1 } }]);
+  });
+});
+
+describe("list_expenses reply", () => {
+  const list = (filters: object, trip = lisbonTrip()) =>
+    listExpenses(toolContext(trip).ctx, { trip_key: KEY, ...filters });
+  const taxi = { id: 2, description: "Taxi" };
+
+  it("counts one and several", async () => {
+    expect(await list({})).toEqual(
+      said('1 expense in "Lisbon Getaway":\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)'),
+    );
+    expect(await list({}, withExpenses(DINNER, taxi))).toEqual(
+      said(
+        '2 expenses in "Lisbon Getaway":\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)\n  2. ? ? — Taxi',
+      ),
+    );
+  });
+
+  it.each([{ description: "bus" }, { date: "2026-05-04" }, { currency: "USD" }, { amount: 31 }])(
+    "says nothing matches %j",
+    async (filters) => {
+      expect(await list(filters)).toEqual(
+        said('No expenses match those filters in "Lisbon Getaway".'),
+      );
+    },
+  );
+
+  it("points at add_expense for an empty budget", async () => {
+    expect(await list({}, withExpenses())).toEqual(
+      said('No expenses logged in "Lisbon Getaway" yet. Add one with wanderlog_add_expense.'),
+    );
+  });
+});
+
+describe("remove_expense reply", () => {
+  const remove = (args: object, trip = lisbonTrip(), options: ContextOptions = {}) => {
+    const made = toolContext(trip, options);
+    const result = removeExpense(made.ctx, { trip_key: KEY, description: "seafood", ...args });
+    return { result, sent: made.sent };
+  };
+
+  it("names what it removed", async () => {
+    const { result, sent } = remove({});
+
+    expect(await result).toEqual(
+      said('Removed expense EUR 30 — Seafood dinner (food, 2026-05-03) from "Lisbon Getaway".'),
+    );
+    expect(sent).toStrictEqual([[{ p: EXPENSE, ld: DINNER }]]);
+  });
+
+  it("lists the candidates and how to choose", async () => {
+    const { result, sent } = remove({}, withExpenses(DINNER, { id: 2, description: "Seafood" }));
+
+    expect(await result).toEqual(
+      failed(
+        '"seafood" matches 2 expenses:\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)\n  2. ? ? — Seafood\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.',
+      ),
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it.each([{ date: "2026-05-04" }, { amount: 31 }, { currency: "usd" }])(
+    "honours the filter %j",
+    async (filter) => {
+      const { result, sent } = remove(filter);
+
+      expect(await result).toEqual(failed("Expense 'seafood' not found"));
+      expect(sent).toEqual([]);
+    },
+  );
+
+  it("does not claim success while the expense is still there", async () => {
+    const { result } = remove({}, lisbonTrip(), { afterSubmit: (trip) => trip });
+
+    expect(await result).toEqual(failed("Removed expense is still present"));
+  });
+
+  it.each<[string, (trip: TripPlan) => void]>([
+    ["budget", (trip) => delete trip.itinerary.budget],
+    ["list of expenses", (trip) => delete must(trip.itinerary.budget).expenses],
+  ])("succeeds when the %s is gone afterwards", async (_name, change) => {
+    const { result } = remove({}, lisbonTrip(), {
+      afterSubmit: (trip) => {
+        const next = structuredClone(trip);
+        change(next);
+        return next;
+      },
+    });
+
+    expect((await result).isError).toBeUndefined();
+  });
+});
+
+describe("edit_expense: what is sent and said", () => {
+  type Edit = Partial<Parameters<typeof editExpense>[1]>;
+  const edit = async (args: Edit, trip = lisbonTrip(), options: ContextOptions = {}) => {
+    const made = toolContext(trip, options);
+    const result = await editExpense(made.ctx, { trip_key: KEY, description: "seafood", ...args });
+    return { result, sent: made.sent };
+  };
+  const updated = (changes: string) =>
+    said(
+      `Updated expense EUR 30 — Seafood dinner (food, 2026-05-03) in "Lisbon Getaway": ${changes}.`,
+    );
+
+  it.each<[Edit, object[], string]>([
+    [
+      { new_description: "Fish" },
+      [{ p: [...EXPENSE, "description"], od: "Seafood dinner", oi: "Fish" }],
+      'description → "Fish"',
+    ],
+    [
+      { new_category: "drinks" },
+      [{ p: [...EXPENSE, "category"], od: "food", oi: "drinks" }],
+      "category → drinks",
+    ],
+    [{ new_amount: 45 }, [{ p: [...EXPENSE, "amount", "amount"], od: 30, oi: 45 }], "amount → 45"],
+    [
+      { new_currency: "usd" },
+      [{ p: [...EXPENSE, "amount", "currencyCode"], od: "EUR", oi: "USD" }],
+      "currency → USD",
+    ],
+    [
+      { new_date: "2026-05-04" },
+      [
+        { p: [...EXPENSE, "date"], od: "2026-05-03", oi: "2026-05-04" },
+        { p: [...EXPENSE, "associatedDate"], od: "2026-05-03", oi: "2026-05-04" },
+      ],
+      "date → 2026-05-04",
+    ],
+    [
+      { new_description: "Fish", new_amount: 45 },
+      [
+        { p: [...EXPENSE, "description"], od: "Seafood dinner", oi: "Fish" },
+        { p: [...EXPENSE, "amount", "amount"], od: 30, oi: 45 },
+      ],
+      'description → "Fish", amount → 45',
+    ],
+  ])("sends only what %j changes", async (args, ops, changes) => {
+    const { result, sent } = await edit(args);
+
+    expect(result).toEqual(updated(changes));
+    expect(sent).toStrictEqual([ops]);
+  });
+
+  it.each<Edit>([
+    { new_description: "Seafood dinner" },
+    { new_category: "food" },
+    { new_amount: 30 },
+    { new_currency: "eur" },
+    { new_date: "2026-05-03" },
+  ])("sends nothing when %j is already so", async (args) => {
+    const { result, sent } = await edit(args);
+
+    expect(result).toEqual(
+      said("No changes — EUR 30 — Seafood dinner (food, 2026-05-03) already has those values."),
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it.each<[string, Partial<Expense>, object]>([
+    [
+      "only the day it is shown under",
+      { date: "2026-05-04" },
+      { p: [...EXPENSE, "associatedDate"], od: "2026-05-03", oi: "2026-05-04" },
+    ],
+    [
+      "only its own date",
+      { associatedDate: "2026-05-04" },
+      { p: [...EXPENSE, "date"], od: "2026-05-03", oi: "2026-05-04" },
+    ],
+  ])("moves %s when the other already matches", async (_name, stored, op) => {
+    const { result, sent } = await edit(
+      { new_date: "2026-05-04" },
+      withExpenses({ ...DINNER, ...stored }),
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(sent).toStrictEqual([[op]]);
+  });
+
+  it("inserts the fields an expense lacks", async () => {
+    const trip = withExpenses({ id: 9, description: "Seafood", amount: {} });
+
+    const { sent } = await edit(
+      { new_category: "food", new_amount: 5, new_currency: "usd", new_date: "2026-05-04" },
+      trip,
+    );
+
+    expect(sent).toStrictEqual([
+      [
+        { p: [...EXPENSE, "category"], oi: "food" },
+        { p: [...EXPENSE, "amount", "amount"], oi: 5 },
+        { p: [...EXPENSE, "amount", "currencyCode"], oi: "USD" },
+        { p: [...EXPENSE, "date"], oi: "2026-05-04" },
+        { p: [...EXPENSE, "associatedDate"], oi: "2026-05-04" },
+      ],
+    ]);
+  });
+
+  it("renames an expense that has no amount", async () => {
+    const { result } = await edit(
+      { new_description: "Fish" },
+      withExpenses({ id: 9, description: "Seafood" }),
+    );
+
+    expect(result).toEqual(
+      said('Updated expense ? ? — Seafood in "Lisbon Getaway": description → "Fish".'),
+    );
+  });
+
+  // BUG: the op reaches into an `amount` object that is not there, so it cannot apply.
+  // Hypothetical data; see docs/findings.md.
+  it.fails.each<Edit>([{ new_amount: 5 }, { new_currency: "usd" }])(
+    "gives an amount-less expense %j",
+    async (args) => {
+      const { result } = await edit(args, withExpenses({ id: 9, description: "Seafood" }));
+
+      expect(result.isError).toBeUndefined();
+    },
+  );
+
+  it.each<Edit>([{ date: "2026-05-04" }, { amount: 31 }, { currency: "usd" }])(
+    "honours the filter %j",
+    async (filter) => {
+      const { result, sent } = await edit({ ...filter, new_amount: 1 });
+
+      expect(result).toEqual(failed("Expense 'seafood' not found"));
+      expect(sent).toEqual([]);
+    },
+  );
+
+  it("lists the candidates and how to choose", async () => {
+    const { result, sent } = await edit(
+      { new_amount: 1 },
+      withExpenses(DINNER, { id: 2, description: "Seafood" }),
+    );
+
+    expect(result).toEqual(
+      failed(
+        '"seafood" matches 2 expenses:\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)\n  2. ? ? — Seafood\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.',
+      ),
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it("asks for something to change", async () => {
+    const { result } = await edit({});
+
+    expect(result).toEqual(
+      failed(
+        "Nothing to edit — supply at least one of new_description, new_amount, new_currency, new_category, or new_date.",
+      ),
+    );
   });
 });
