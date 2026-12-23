@@ -756,6 +756,18 @@ describe("a re-read that fails after an accepted write", () => {
     await w.expectInSync(KEY);
   });
 
+  it("gives up after the second try, saying why", async () => {
+    const w = await world();
+    await readTrip(w);
+    const refresh = vi.spyOn(w.ctx.tripCache, "refresh").mockRejectedValue(new Error("socket"));
+    w.fake.editBeforeNextAck(insertNote(S.food, "Theirs"));
+
+    const write = submitOp(w.ctx, KEY, (_entry, submit) => submit(insertNote(S.day2, "Ours")));
+
+    await expect(write).rejects.toMatchObject({ code: "reread_failed" });
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps the caller's entry current through later writes of the same call", async () => {
     const w = await world();
     await readTrip(w);
