@@ -212,7 +212,7 @@ describe("sort_day replies", () => {
   const BLOCKS = ["itinerary", "sections", 1, "blocks"];
 
   it.each([
-    [[place(2, "10:00"), place(1, "09:59")], "1 move", [{ p: [...BLOCKS, 1], lm: 0 }]],
+    [[place(2, "09:30"), place(1, "09:10")], "1 move", [{ p: [...BLOCKS, 1], lm: 0 }]],
     [
       [place(3, "12:00"), place(2, "02:00"), place(1, "01:30")],
       "2 moves",
@@ -238,7 +238,7 @@ describe("sort_day replies", () => {
     );
   });
 
-  it.each([["9:00"], ["x09:00"], ["09:00x"], [["07:00"]]])(
+  it.each([["7:00"], ["x07:00"], ["07:00x"], [["07:00"]]])(
     "leaves a stop whose start time is %j where it is",
     (startTime) => {
       const odd = { ...place(2), startTime } as unknown as Block;
