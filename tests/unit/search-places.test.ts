@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { searchPlaces } from "../../src/tools/search-places.ts";
 import type { PlaceSuggestion, TripPlan } from "../../src/types.ts";
-import { failure, reply, success, toolContext } from "../support/tool-context.ts";
+import { failure, placeSearch, reply, success, toolContext } from "../support/tool-context.ts";
 import { LISBON, lisbonTrip } from "../support/trips.ts";
 
 const suggestion = (i: number): PlaceSuggestion => ({
@@ -53,6 +53,16 @@ describe("search_places", () => {
     };
     expect(world.asked).toEqual([request, request]);
     expect(world.asked[0]?.["sessionToken"]).not.toBe(world.asked[1]?.["sessionToken"]);
+  });
+
+  it("makes the one search request and looks no place up", async () => {
+    const { rest, requests } = placeSearch({ found: [{ name: "Cafe", place_id: "c1" }] });
+    const { ctx } = toolContext(lisbonTrip(), { geos: [LISBON], rest });
+
+    const result = await searchPlaces(ctx, { trip_key: "T", query: "coffee" });
+
+    expect(reply(result).isError).toBe(false);
+    expect(requests.map(([kind]) => kind)).toEqual(["search"]);
   });
 
   it("falls back to the trip's destination", async () => {
