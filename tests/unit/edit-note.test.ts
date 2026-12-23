@@ -11,7 +11,7 @@ import {
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
-import type { TripPlan } from "../../src/types.ts";
+import type { Block, TripPlan } from "../../src/types.ts";
 import { editNote, findEditTargets } from "../../src/tools/edit-note.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
@@ -602,16 +602,27 @@ describe("editNote through the server", () => {
     ]);
   });
 
-  // BUG: matchInDelta stops at the first match in a note, so the second is neither edited nor
-  // reported, though the tool promises to act only on a single match
-  it.fails("does not pick one of two matches in the same note", async () => {
+  it.each<[string, Block, string, string]>([
+    ["in a note", noteBlock(900, "zz then ZZ\n"), "note", 'Note: "zz then ZZ"'],
+    ["that overlap", noteBlock(900, "zzz\n"), "note", 'Note: "zzz"'],
+    [
+      "in a checklist title",
+      checklist(900, "zz or zz", []),
+      "checklist title",
+      'Checklist title: "zz or zz"',
+    ],
+  ])("does not pick one of two matches %s", async (_what, block, label, preview) => {
     const trip = lisbonTrip();
-    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, "zz then zz\n"));
+    must(trip.itinerary.sections[S.day2]).blocks.push(block);
     const w = await toolWorld(trip);
 
     const result = await edit(w, "zz", "x");
 
-    expect(result.isError).toBe(true);
+    expect(result).toEqual(
+      failed(
+        `"zz" occurs 2 times in one ${label}, and nothing was changed:\n  ${preview}\n\nCall again with a longer substring, including some of the text around the one you mean.`,
+      ),
+    );
     expect(sentOps(w)).toEqual([]);
   });
 

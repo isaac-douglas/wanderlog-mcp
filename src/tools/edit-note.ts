@@ -60,6 +60,8 @@ interface RichTextTarget {
   stored: RichText | undefined;
   offset: number;
   matchedLen: number;
+  /** How often the query occurs in this one field; only a single one may be edited. */
+  occurrences: number;
   crossesBoundary: boolean;
 }
 
@@ -73,6 +75,8 @@ interface PlainTarget {
   oldValue: string;
   offset: number;
   matchedLen: number;
+  /** How often the query occurs in this one field; only a single one may be edited. */
+  occurrences: number;
 }
 
 export type EditTarget = RichTextTarget | PlainTarget;
@@ -104,24 +108,29 @@ function foldCase(text: string): { folded: string; offsets: Map<number, number> 
  * Where `query` occurs in `text`, ignoring case, in offsets into `text`: "İ"
  * lower-cases to two units, so offsets in a lower-cased copy are not those.
  */
-function findMatch(text: string, query: string): { offset: number; matchedLen: number } | null {
+function findMatch(
+  text: string,
+  query: string,
+): { offset: number; matchedLen: number; occurrences: number } | null {
   const { folded, offsets } = foldCase(text);
   const needle = foldCase(query).folded;
+  const matches: { offset: number; matchedLen: number }[] = [];
   for (let at = folded.indexOf(needle); at !== -1; at = folded.indexOf(needle, at + 1)) {
     const start = offsets.get(at);
     const end = offsets.get(at + needle.length);
     // Both ends must fall between characters, not inside what one folded to
     if (start !== undefined && end !== undefined) {
-      return { offset: start, matchedLen: end - start };
+      matches.push({ offset: start, matchedLen: end - start });
     }
   }
-  return null;
+  const [first] = matches;
+  return first ? { ...first, occurrences: matches.length } : null;
 }
 
 function matchInDelta(
   delta: RichText | undefined,
   query: string,
-): { offset: number; matchedLen: number; crossesBoundary: boolean } | null {
+): { offset: number; matchedLen: number; occurrences: number; crossesBoundary: boolean } | null {
   const boundaries: number[] = [];
   let plainText = "";
   for (const op of deltaOps(delta)) {
@@ -169,6 +178,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
             stored: delta,
             offset: m.offset,
             matchedLen: m.matchedLen,
+            occurrences: m.occurrences,
             crossesBoundary: m.crossesBoundary,
           });
         }
@@ -187,6 +197,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
               stored: delta,
               offset: m.offset,
               matchedLen: m.matchedLen,
+              occurrences: m.occurrences,
               crossesBoundary: m.crossesBoundary,
             });
           }
@@ -222,6 +233,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
               stored: item.text,
               offset: m.offset,
               matchedLen: m.matchedLen,
+              occurrences: m.occurrences,
               crossesBoundary: m.crossesBoundary,
             });
           }
@@ -254,6 +266,13 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
         };
       }
       const target = defined(targets[0]);
+      if (target.occurrences > 1) {
+        return {
+          response: errorResult(
+            `"${args.old_text}" occurs ${String(target.occurrences)} times in one ${target.label}, and nothing was changed:\n  ${target.preview}\n\nCall again with a longer substring, including some of the text around the one you mean.`,
+          ),
+        };
+      }
       if (target.kind === "rich-text" && target.crossesBoundary) {
         return {
           response: errorResult(
