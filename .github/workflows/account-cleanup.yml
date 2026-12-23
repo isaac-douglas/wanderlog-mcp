@@ -3,6 +3,7 @@ name: Test account cleanup
 # One-off: removes the live-test account from a trip it does not own. Run it without `apply`
 # first. Logs are public, so the script prints only counts and statuses. A failed run with
 # `apply` is not proof that nothing changed: the script's header explains its exit codes.
+# Success only means the account's lists lack the trip: check the trip from outside.
 # It sends the request that would trash the trip if the account owned it: keep its checks.
 on:
   workflow_dispatch:
