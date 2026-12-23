@@ -4,7 +4,7 @@ import { formatBlockLine } from "../../src/formatters/trip-summary.ts";
 import { buildNoteBlock, buildChecklistBlock, findTargetSection } from "../../src/tools/shared.ts";
 import type { ChecklistBlock, NoteBlock, TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);

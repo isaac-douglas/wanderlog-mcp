@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { FakeWanderlog, SESSION_SECRET } from "../support/fake-wanderlog.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 // src/http.ts starts on import, so each test imports it afresh. The server it
 // asks for on 0.0.0.0 is bound to an ephemeral 127.0.0.1 port instead.

@@ -5,7 +5,7 @@ import type { Json0Op } from "../../src/ot/apply.ts";
 import { addChecklist, addChecklistInputSchema } from "../../src/tools/add-checklist.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function makeFakeContext(trip: TripPlan): {
   ctx: AppContext;

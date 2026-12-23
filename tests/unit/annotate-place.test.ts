@@ -5,7 +5,7 @@ import { annotatePlace } from "../../src/tools/annotate-place.ts";
 import { extractDeltaText } from "../../src/tools/remove-note.ts";
 import { buildNoteReplaceDelta, quillLength } from "../../src/tools/shared.ts";
 import type { QuillDelta, TripPlan } from "../../src/types.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 /** A one-day trip holding a single place whose note starts as `note`. */
 function makeCtx(note: string) {

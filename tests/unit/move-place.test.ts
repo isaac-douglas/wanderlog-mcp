@@ -4,7 +4,7 @@ import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { movePlace } from "../../src/tools/move-place.ts";
 import { isPlaceBlock, type TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function makeTrip(): TripPlan {
   const trip = structuredClone(checklistTrip);
@@ -47,7 +47,7 @@ function makeFakeContext(
     version: 1,
     submit(ops: Json0Op[]) {
       submittedOps.push(ops);
-      if (submitError) throw submitError;
+      if (submitError) return Promise.reject(submitError);
       this.version += 1;
       return Promise.resolve();
     },

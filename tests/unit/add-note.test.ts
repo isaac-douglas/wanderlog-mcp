@@ -5,7 +5,7 @@ import { WanderlogError } from "../../src/errors.ts";
 import { addNote, addNoteInputSchema } from "../../src/tools/add-note.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function makeFakeContext(trip: TripPlan): {
   ctx: AppContext;

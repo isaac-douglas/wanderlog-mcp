@@ -7,7 +7,7 @@ import { deleteSection } from "../../src/tools/delete-section.ts";
 import { updateSection } from "../../src/tools/update-section.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);

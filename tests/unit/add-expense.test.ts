@@ -4,7 +4,7 @@ import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import type { Expense, TripPlan } from "../../src/types.ts";
 import { addExpense } from "../../src/tools/add-expense.ts";
 import { budgetTrip } from "../fixtures/budget-trip.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function makeFakeContext(trip: TripPlan): { ctx: AppContext; submittedOps: Json0Op[][] } {
   const submittedOps: Json0Op[][] = [];

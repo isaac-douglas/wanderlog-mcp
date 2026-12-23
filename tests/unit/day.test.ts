@@ -3,7 +3,7 @@ import { WanderlogValidationError } from "../../src/errors.ts";
 import { getDaySections, resolveDay } from "../../src/resolvers/day.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 const days = (...dates: string[]): TripPlan => ({
   ...queenstownTrip,
