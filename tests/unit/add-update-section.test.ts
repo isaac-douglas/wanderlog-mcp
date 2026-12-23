@@ -455,8 +455,7 @@ describe("add_section", () => {
   });
 
   it("refuses before the login has been checked", async () => {
-    const world = toolContext(lisbonTrip());
-    Object.assign(world.ctx, { userId: undefined });
+    const world = toolContext(lisbonTrip(), { signedIn: false });
 
     const result = await addSection(world.ctx, { trip_key: "T", heading: "Bars" });
 
