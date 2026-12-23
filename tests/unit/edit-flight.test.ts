@@ -163,7 +163,16 @@ describe("editFlight: endpoints that are missing", () => {
     expect(sent).toStrictEqual([[{ p: at("confirmationNumber"), oi: "Z" }]]);
   });
 
-  it("replaces a text arrival, naming what was there", async () => {
+  // BUG: the same spread, when the endpoint itself is edited: the text becomes {"0": "T", ...}
+  it.fails("replaces a text arrival without spelling it out", async () => {
+    const trip = withFlight((f) => (f["arrive"] = "TBD"));
+
+    const { sent } = await edit({ arrive_time: "21:00" }, trip);
+
+    expect(sent).toStrictEqual([[{ p: at("arrive"), od: "TBD", oi: { time: "21:00" } }]]);
+  });
+
+  it("replaces a numeric arrival, naming what was there", async () => {
     const trip = withFlight((f) => (f["arrive"] = 7));
 
     const { sent } = await edit({ arrive_time: "21:00" }, trip);
@@ -198,6 +207,19 @@ describe("editFlight: confirmation number and notes", () => {
     expect(sent).toStrictEqual([
       [{ p: at("text"), t: "rich-text", o: [{ delete: 6 }, { insert: "Gate C" }] }],
     ]);
+  });
+
+  it("clears the notes with an empty string", async () => {
+    const trip = withFlight((f) => (f["text"] = { ops: [{ insert: "Seat 1\n" }] }));
+    const world = toolContext(trip);
+
+    const result = await editFlight(world.ctx, { trip_key: KEY, flight: "TP202", notes: "" });
+
+    expect(result).toEqual(updated("TP 202 EWR → LIS 2026-05-03 08:00 → 2026-05-03 20:00"));
+    expect(world.sent).toStrictEqual([[{ p: at("text"), t: "rich-text", o: [{ delete: 6 }] }]]);
+    expect(blocksOf(world.trip(), S.flights)[0]).toMatchObject({
+      text: { ops: [{ insert: "\n" }] },
+    });
   });
 
   it.each<[string, unknown, object]>([
