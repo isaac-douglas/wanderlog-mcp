@@ -1007,8 +1007,9 @@ describe("price buckets", () => {
   });
 
   it("passes amounts that arrive as null through to the bounds", () => {
-    const wire = JSON.parse('{"amount":null,"currencyCode":"USD","site":"G","bookingUrl":"u"}') as
-      | ReturnType<typeof rate>;
+    const wire = JSON.parse(
+      '{"amount":null,"currencyCode":"USD","site":"G","bookingUrl":"u"}',
+    ) as ReturnType<typeof rate>;
 
     const f = aggregateFacets([bare("x", { priceRate: wire })]);
 

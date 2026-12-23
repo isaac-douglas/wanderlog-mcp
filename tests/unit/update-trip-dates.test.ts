@@ -405,7 +405,11 @@ describe("update_trip_dates handler", () => {
   });
 
   it.each([
-    ["2026-02-30", "2026-05-05", 'Invalid start_date: "2026-02-30". Must be a valid calendar date.'],
+    [
+      "2026-02-30",
+      "2026-05-05",
+      'Invalid start_date: "2026-02-30". Must be a valid calendar date.',
+    ],
     ["2026-05-03", "2026-13-01", 'Invalid end_date: "2026-13-01". Must be a valid calendar date.'],
     [
       "2026-05-05",

@@ -28,9 +28,7 @@ describe("rename_day", () => {
   it("changes nothing when the heading is already that", async () => {
     const { result, submitted } = await rename("Sintra", "day 2", "Sintra");
 
-    expect(result).toEqual(
-      success('Day 2026-05-04 heading is already "Sintra" — no change made.'),
-    );
+    expect(result).toEqual(success('Day 2026-05-04 heading is already "Sintra" — no change made.'));
     expect(submitted).toEqual([]);
   });
 

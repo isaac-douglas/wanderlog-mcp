@@ -376,10 +376,7 @@ function headed(places: string, sights = "Sights"): TripPlan {
 }
 
 describe("add_section", () => {
-  const add = async (
-    args: { heading?: string; after_section?: string },
-    trip = lisbonTrip(),
-  ) => {
+  const add = async (args: { heading?: string; after_section?: string }, trip = lisbonTrip()) => {
     const world = toolContext(trip);
     const result = await addSection(world.ctx, { trip_key: "T", ...args });
     return { ...world, result: reply(result) };
@@ -410,9 +407,19 @@ describe("add_section", () => {
 
   it.each<[string, { heading?: string; after_section?: string }, TripPlan, string]>([
     ["a taken heading", { heading: "  fOOD " }, lisbonTrip(), taken("  fOOD ")],
-    ["a padded stored heading", { heading: "Sights" }, headed("Places to visit", " SIGHTS "), taken("Sights")],
+    [
+      "a padded stored heading",
+      { heading: "Sights" },
+      headed("Places to visit", " SIGHTS "),
+      taken("Sights"),
+    ],
     ["the reserved word places", { heading: " Places" }, headed(""), taken(" Places")],
-    ["the reserved default name", { heading: "places to VISIT" }, headed(""), taken("places to VISIT")],
+    [
+      "the reserved default name",
+      { heading: "places to VISIT" },
+      headed(""),
+      taken("places to VISIT"),
+    ],
     ["a second untitled list", {}, headed(""), taken("(untitled)")],
     [
       "an unknown anchor",
@@ -465,7 +472,9 @@ describe("update_section", () => {
   it("can name an untitled list", async () => {
     const { result } = await rename(" ", "Museums", untitledSights());
 
-    expect(result).toEqual(success('Renamed section "(untitled)" → "Museums" in "Lisbon Getaway".'));
+    expect(result).toEqual(
+      success('Renamed section "(untitled)" → "Museums" in "Lisbon Getaway".'),
+    );
   });
 
   it.each([
@@ -511,7 +520,13 @@ describe("update_section", () => {
       'The "Flights" section is a system section and cannot be renamed. Use wanderlog_get_trip to see your custom sections.',
     ],
     ["another list's heading", "Food", " sights ", lisbonTrip(), taken(" sights ")],
-    ["a padded stored heading", "Food", "Sights", headed("Places to visit", " SIGHTS "), taken("Sights")],
+    [
+      "a padded stored heading",
+      "Food",
+      "Sights",
+      headed("Places to visit", " SIGHTS "),
+      taken("Sights"),
+    ],
     ["the reserved word places", "Food", "Places ", headed(""), taken("Places ")],
     ["the reserved default name", "Food", "Places To Visit", headed(""), taken("Places To Visit")],
     ["a second untitled list", "Food", "", headed(""), taken("(untitled)")],

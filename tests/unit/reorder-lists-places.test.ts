@@ -6,6 +6,8 @@ import { reorderSections } from "../../src/tools/reorder-sections.ts";
 import { isPlaceBlock, type TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
 import { must } from "../support/must.ts";
+import { failure, reply, success, toolContext } from "../support/tool-context.ts";
+import { lisbonTrip, S } from "../support/trips.ts";
 
 function makeTrip(): TripPlan {
   const trip = structuredClone(checklistTrip);
@@ -193,5 +195,191 @@ describe("reorderSections", () => {
     expect(result.isError).toBe(true);
     expect(must(result.content[0]).text).toContain("ambiguous");
     expect(duplicate.submittedOps).toHaveLength(0);
+  });
+});
+
+const SECTIONS = ["itinerary", "sections"];
+
+describe("reorder_places replies", () => {
+  const reorder = async (args: {
+    place_ref: string;
+    position: number;
+    section?: string;
+    day?: string;
+  }) => {
+    const world = toolContext(lisbonTrip());
+    const result = await reorderPlaces(world.ctx, { trip_key: "T", ...args });
+    return { ...world, result: reply(result) };
+  };
+
+  it.each([
+    [{ section: "places", place_ref: "Castle", position: 2 }, "Castle", S.places, 0, 1],
+    [{ day: "day 1", place_ref: "Jeronimos", position: 1 }, "Jeronimos Monastery", S.day1, 2, 0],
+    [{ day: "day 1", place_ref: "Belem", position: 2 }, "Belem Tower", S.day1, 0, 3],
+  ])("moves %o with one list move", async (args, name, sectionIndex, from, to) => {
+    const { result, submitted } = await reorder(args);
+    const label = sectionIndex === S.places ? 'section "Places to visit"' : "day 2026-05-03";
+
+    expect(result).toEqual(
+      success(
+        `Placed ${name} at position ${String(args.position)} in ${label} of "Lisbon Getaway".`,
+      ),
+    );
+    expect(submitted).toEqual([[{ p: [...SECTIONS, sectionIndex, "blocks", from], lm: to }]]);
+  });
+
+  it("sends nothing for a place already there", async () => {
+    const { result, submitted } = await reorder({
+      day: "day 1",
+      place_ref: "Jeronimos",
+      position: 2,
+    });
+
+    expect(result).toEqual(
+      success('Placed Jeronimos Monastery at position 2 in day 2026-05-03 of "Lisbon Getaway".'),
+    );
+    expect(submitted).toEqual([]);
+  });
+
+  it("counts only places when checking the position", async () => {
+    const { result } = await reorder({ day: "day 1", place_ref: "Belem", position: 3 });
+
+    expect(result).toEqual(failure("Place position must be an integer from 1 to 2; received 3."));
+  });
+
+  it("reports a place that did not end up there", async () => {
+    const world = toolContext(lisbonTrip(), { apply: (snapshot) => snapshot });
+
+    const result = await reorderPlaces(world.ctx, {
+      trip_key: "T",
+      section: "places",
+      place_ref: "Castle",
+      position: 2,
+    });
+
+    expect(reply(result)).toEqual(failure("Reordered place is not at the requested position"));
+  });
+
+  it("reports a section that vanished while reordering", async () => {
+    const world = toolContext(lisbonTrip(), {
+      apply: (snapshot) => ({ ...snapshot, itinerary: { sections: [] } }),
+    });
+
+    const result = await reorderPlaces(world.ctx, {
+      trip_key: "T",
+      section: "places",
+      place_ref: "Castle",
+      position: 2,
+    });
+
+    expect(reply(result)).toEqual(failure("Reordered place is not at the requested position"));
+  });
+});
+
+describe("reorder_sections replies", () => {
+  // Lisbon's custom lists are Notes (section 0), Food (4) and Sights (5)
+  const move = async (section: string, position: number, trip = lisbonTrip()) => {
+    const world = toolContext(trip);
+    const result = await reorderSections(world.ctx, { trip_key: "T", section, position });
+    return { ...world, result: reply(result) };
+  };
+  const placed = (heading: string, position: number) =>
+    success(
+      `Placed custom section "${heading}" at position ${String(position)} in "Lisbon Getaway".`,
+    );
+
+  it.each([
+    ["Notes", 2, 0, 4],
+    ["Notes", 3, 0, 5],
+    ["Food", 1, 4, 0],
+    ["Food", 3, 4, 5],
+    ["Sights", 1, 5, 0],
+    ["Sights", 2, 5, 4],
+  ])("moves %s to %i", async (heading, position, from, to) => {
+    const { result, submitted, snapshot } = await move(heading, position);
+
+    expect(result).toEqual(placed(heading, position));
+    expect(submitted).toEqual([[{ p: [...SECTIONS, from], lm: to }]]);
+    const lists = snapshot()
+      .itinerary.sections.map((s) => s.heading)
+      .filter((h) => ["Notes", "Food", "Sights"].includes(h));
+    expect(lists[position - 1]).toBe(heading);
+  });
+
+  it.each([
+    ["Notes", 1],
+    ["Food", 2],
+    ["Sights", 3],
+  ])("sends nothing when %s is already at %i", async (heading, position) => {
+    const { result, submitted } = await move(heading, position);
+
+    expect(result).toEqual(placed(heading, position));
+    expect(submitted).toEqual([]);
+  });
+
+  it("can place an untitled list", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.sights]).heading = "";
+    for (const day of [S.day1, S.day2, S.day3]) {
+      must(trip.itinerary.sections[day]).heading = `Day ${String(day)}`;
+    }
+
+    expect((await move(" ", 3, trip)).result).toEqual(placed("(untitled)", 3));
+  });
+
+  const twoFoods = () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.sights]).heading = "Food";
+    return trip;
+  };
+
+  it.each([
+    [
+      "an unknown section",
+      "Bars",
+      1,
+      lisbonTrip(),
+      'Section "Bars" not found in trip "Lisbon Getaway".',
+    ],
+    [
+      "an ambiguous section",
+      "Food",
+      1,
+      twoFoods(),
+      'Section reference "Food" is ambiguous: 2 sections have that heading. Rename the duplicates before reordering.',
+    ],
+    [
+      "a system section",
+      "Flights",
+      1,
+      lisbonTrip(),
+      'Section "Flights" is not a custom list and cannot be reordered with this tool.',
+    ],
+    [
+      "a position past the custom lists",
+      "Food",
+      4,
+      lisbonTrip(),
+      "Custom-list position must be an integer from 1 to 3; received 4.",
+    ],
+  ])("refuses %s", async (_case, heading, position, trip, message) => {
+    const { result, submitted } = await move(heading, position, trip);
+
+    expect(result).toEqual(failure(message));
+    expect(submitted).toEqual([]);
+  });
+
+  it("reports a list that did not end up there", async () => {
+    const world = toolContext(lisbonTrip(), { apply: (snapshot) => snapshot });
+
+    const result = await reorderSections(world.ctx, {
+      trip_key: "T",
+      section: "Food",
+      position: 1,
+    });
+
+    expect(reply(result)).toEqual(
+      failure("Reordered custom list is not at the requested position"),
+    );
   });
 });

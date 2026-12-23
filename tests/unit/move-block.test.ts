@@ -481,7 +481,12 @@ describe("moveBlock replies", () => {
   it.each<[string, string, Partial<Block> & Record<string, unknown>, string]>([
     ["hotels", "the hotel", { type: "note" }, "note block"],
     ["flights", "the flight", { type: "flight", flightInfo: { number: 12 } }, "12 flight"],
-    ["flights", "the flight", { type: "flight", flightInfo: { airline: { iata: "UA" } } }, "UA flight"],
+    [
+      "flights",
+      "the flight",
+      { type: "flight", flightInfo: { airline: { iata: "UA" } } },
+      "UA flight",
+    ],
     ["flights", "the flight", { type: "flight", flightInfo: {} }, "flight"],
   ])("names a block in the %s section: %s %o", async (type, ref, block, name) => {
     const trip = lisbonTrip();
@@ -498,7 +503,11 @@ describe("moveBlock replies", () => {
   });
 
   it.each([
-    ["a day section with no date", { mode: "dayPlan", date: null, heading: "Someday" }, '"Someday"'],
+    [
+      "a day section with no date",
+      { mode: "dayPlan", date: null, heading: "Someday" },
+      '"Someday"',
+    ],
     ["a list that carries a date", { mode: "placeList", date: "2026-05-03" }, '"Places to visit"'],
     ["a section with no heading", { heading: "" }, '"normal"'],
   ])("names %s", async (_case, change, label) => {
