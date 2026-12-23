@@ -51,6 +51,8 @@ export interface ShareDBClientEvents {
 const socketError = (err: unknown) =>
   new WanderlogError(`WebSocket connection failed${codeSuffix(err)}`, "ws_error");
 
+const VERSION_AHEAD = "ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT";
+
 /**
  * ShareDB JSONv0 client bound to a single trip key.
  * Exposes subscribe() for the initial snapshot, submit() for outgoing ops
@@ -288,9 +290,10 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         const pending = attributed;
         this.pendingOps.delete(frame.seq);
         clearTimeout(pending.timer);
-        pending.reject(
-          new WanderlogError(`Wanderlog rejected the edit${suffix}`, "ws_op_rejected"),
-        );
+        // ShareDB refuses this one before applying anything, so it gets its own code
+        const ahead = (frame.error as { code?: unknown }).code === VERSION_AHEAD;
+        const code = ahead ? "version_ahead" : "ws_op_rejected";
+        pending.reject(new WanderlogError(`Wanderlog rejected the edit${suffix}`, code));
         return;
       }
 

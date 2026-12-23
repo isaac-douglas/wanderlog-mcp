@@ -54,11 +54,11 @@ async function expectReadable(w: W) {
 }
 
 /** Collapses the client's backoff sleeps and records the delays it asked for. */
-function skipBackoff(): number[] {
+function skipBackoff(backoffs = [2_000, 4_000, 8_000]): number[] {
   const delays: number[] = [];
   const real = globalThis.setTimeout;
   vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
-    const backoff = [2_000, 4_000, 8_000].includes(must(ms));
+    const backoff = backoffs.includes(must(ms));
     if (backoff) delays.push(must(ms));
     return real(fn, backoff ? 0 : ms);
   });
@@ -787,5 +787,38 @@ describe("a re-read that fails after an accepted write", () => {
     expect(w.fake.subscribeCount).toBe(2);
     // The geos from the first load are reused
     expect(w.fake.requestsTo(`/api/tripPlans/${KEY}`)).toHaveLength(1);
+  });
+});
+
+describe("a server that has not caught up with its own ack", () => {
+  it("is asked once more, after a moment, at the same version", async () => {
+    const w = await world();
+    await readTrip(w);
+    const delays = skipBackoff([750]);
+    w.fake.refuseNextOpsAsAhead();
+
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+
+    expect(delays).toEqual([750]);
+    expect(w.fake.ops.map((op) => op.sentVersion)).toEqual([1, 1]);
+    w.expectTrip(untouched, day2Notes("Ours"));
+    await w.expectInSync(KEY);
+  });
+
+  it("is not asked a third time, and the trip is read again", async () => {
+    const w = await world();
+    await readTrip(w);
+    skipBackoff([750]);
+    w.fake.refuseNextOpsAsAhead(2);
+
+    const result = await addNote(w, "Ours");
+
+    expect(result).toEqual({
+      isError: true,
+      text: "Wanderlog rejected the edit (ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT)",
+    });
+    expect(w.fake.ops).toHaveLength(2);
+    expect(w.ctx.pool.has(KEY)).toBe(false);
+    w.expectTrip(untouched);
   });
 });

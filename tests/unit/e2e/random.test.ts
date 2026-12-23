@@ -17,6 +17,7 @@ const RUNS = Number(process.env["RANDOM_RUNS"] ?? 30);
 /** Ways a write can fail under these faults; anything else is a bug. */
 const EXPECTED = new Set([
   "not_subscribed",
+  "version_ahead",
   "rate_limited",
   "reread_failed",
   "ws_closed",
@@ -89,7 +90,7 @@ async function run(w: World, seed: number): Promise<number> {
   ];
 
   const inject = () => {
-    switch (below(10)) {
+    switch (below(11)) {
       case 0:
         w.fake.beforeNextOp(otherEdits);
         break;
@@ -107,6 +108,9 @@ async function run(w: World, seed: number): Promise<number> {
         break;
       case 5:
         w.fake.dropOnNextOp({ applied: chance(0.5) });
+        break;
+      case 6:
+        w.fake.refuseNextOpsAsAhead(1 + below(2));
         break;
     }
   };
@@ -169,7 +173,7 @@ it("keeps the cached trip the server's through random writes and faults", async 
   w.expectAnyProblem();
   const real = globalThis.setTimeout;
   vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) =>
-    real(fn, [2_000, 4_000, 8_000].includes(must(ms)) ? 0 : ms),
+    real(fn, [750, 2_000, 4_000, 8_000].includes(must(ms)) ? 0 : ms),
   );
   let acked = 0;
   for (let seed = FIRST; seed < FIRST + RUNS; seed++) {

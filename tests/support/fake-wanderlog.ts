@@ -76,6 +76,7 @@ export interface ReceivedRequest {
 type OpFault =
   | { kind: "before"; run: () => void | Promise<void> }
   | { kind: "reject"; message: string }
+  | { kind: "ahead" }
   | { kind: "rate_limit" }
   | { kind: "drop"; applied: boolean }
   | { kind: "conflict"; applied: boolean; winner?: Component[] }
@@ -231,6 +232,14 @@ export class FakeWanderlog {
 
   rejectNextOp(message = "Op rejected by server"): void {
     this.opFaults.push({ kind: "reject", message });
+  }
+
+  /**
+   * Refuses ops as coming from the future, unapplied, as a server reading a copy of the document
+   * that is behind its own acks would (seen live once, on a version it had given us).
+   */
+  refuseNextOpsAsAhead(count = 1): void {
+    for (let i = 0; i < count; i++) this.opFaults.push({ kind: "ahead" });
   }
 
   rateLimitNextOps(count = 1): void {
@@ -436,6 +445,10 @@ export class FakeWanderlog {
       return;
     }
     if (fault?.kind === "silent" && !fault.applied) return;
+    if (fault?.kind === "ahead") {
+      refuse("ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT", unknownWording());
+      return;
+    }
     if (fault?.kind === "reject") {
       refuse("ERR_OT_OP_NOT_APPLIED", fault.message);
       return;

@@ -114,6 +114,7 @@ function isNeverProcessed(err: unknown): boolean {
 }
 
 const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
+const VERSION_AHEAD_RETRY_MS = 750;
 
 // A rate-limited op (code 4001) is rejected before the server processes it —
 // it never acks and never applies — so resubmitting the same ops at the same
@@ -126,17 +127,24 @@ async function submitWithRateLimitRetry(
   // Edits that arrive during a backoff move the client on, but not the paths in these ops
   const writtenFor = client.version;
   let attempt = 0;
+  let caughtUp = false;
   for (;;) {
     try {
       await client.submit(ops, writtenFor);
       return;
     } catch (err) {
-      const isRateLimit = err instanceof WanderlogError && err.code === "rate_limited";
-      if (!isRateLimit || attempt >= RATE_LIMIT_RETRY_DELAYS_MS.length) {
+      const code = err instanceof WanderlogError ? err.code : undefined;
+      // The server gave us this version, so whatever it checked against was behind: nothing
+      // was applied, and a moment later it may not be
+      if (code === "version_ahead" && !caughtUp) {
+        caughtUp = true;
+        await new Promise((r) => setTimeout(r, VERSION_AHEAD_RETRY_MS));
+      } else if (code === "rate_limited" && attempt < RATE_LIMIT_RETRY_DELAYS_MS.length) {
+        await new Promise((r) => setTimeout(r, RATE_LIMIT_RETRY_DELAYS_MS[attempt]));
+        attempt += 1;
+      } else {
         throw err;
       }
-      await new Promise((r) => setTimeout(r, RATE_LIMIT_RETRY_DELAYS_MS[attempt]));
-      attempt += 1;
     }
   }
 }
