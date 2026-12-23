@@ -29,7 +29,7 @@ No Wanderlog account is needed for unit tests. For live tests and `npm run dev`,
 | `npm run test:integration`               | Live tests against wanderlog.com (uses `.env`)                                                       |
 | `npm run test:integration:offline`       | The same tests against the local fake server                                                         |
 
-CI and the weekly run split mutation testing into the jobs listed under `shard` in `ci.yml` and `mutation.yml`; keep the two lists the same. `scripts/mutation.mjs` shares out every file in `src`, so new files need no change. `npm run test:mutation -- --shard 1/10` repeats one job. Each CI job's `mutation.json`, which names every mutant and its status (`Timeout` included), is kept for 7 days as the artifact `mutation-report-<shard>-attempt-<n>` on the run's summary page.
+CI and the weekly run split mutation testing into the jobs listed under `shard` in `ci.yml` and `mutation.yml`; keep the two lists the same. `scripts/mutation.mjs` shares out every file in `src`, so new files need no change. `npm run test:mutation -- --shard 1/10` repeats one job. Each CI job's `mutation.json`, which names every mutant and its status (`Timeout` included), is kept for 7 days as the artifact `mutation-report-<shard>-attempt-<n>` (`mutation-report-tag-<shard>-…` for a release's tag checks) on the run's summary page.
 
 Read the live-test rules in [AGENTS.md](AGENTS.md#testing) before running anything live.
 
