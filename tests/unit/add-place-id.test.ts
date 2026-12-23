@@ -1,3 +1,7 @@
+import { vi } from "vitest";
+import { startWorld } from "../support/harness.ts";
+import { KEY, lisbonTrip, newPlaceBlock, S } from "../support/trips.ts";
+import { blockPath, failed, ok, sentOps, toolWorld } from "../support/tool-world.ts";
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
@@ -120,5 +124,215 @@ describe("addPlace with place_id", () => {
       .flatMap((s) => s.blocks)
       .find((b) => isPlaceBlock(b) && b.place.place_id === "ChIJexplicit");
     expect(found).toBeDefined();
+  });
+});
+
+const market = (w: Awaited<ReturnType<typeof toolWorld>>, args: Record<string, unknown> = {}) =>
+  w.call("wanderlog_add_place", { trip_key: KEY, place: "market", day: "day 2", ...args });
+
+const imageKeys = (section: number, index: number) => ({
+  p: blockPath(section, index, "imageKeys"),
+  oi: ["photo-pid-time-out-market"],
+});
+const inserted = (section: number, index: number) => ({
+  p: blockPath(section, index),
+  li: { ...newPlaceBlock("Time Out Market"), imageKeys: undefined },
+});
+
+describe("addPlace through the server", () => {
+  it("writes the place, note and times to the day and to the list, and says so", async () => {
+    const w = await toolWorld();
+
+    const result = await market(w, {
+      section: "Food",
+      note: "Go **hungry**",
+      start_time: "10:00",
+      end_time: "11:30",
+    });
+
+    expect(result).toEqual(
+      ok(
+        'Added Time Out Market to day 2026-05-04 and section "Food" in "Lisbon Getaway". Scheduled: 10:00–11:30. Note: "Go **hungry**"',
+      ),
+    );
+    const note = [{ insert: "Go " }, { insert: "hungry", attributes: { bold: true } }];
+    const writes = (section: number) => [
+      [inserted(section, 0), imageKeys(section, 0)],
+      [
+        {
+          p: blockPath(section, 0, "text"),
+          t: "rich-text",
+          o: [...note, { insert: "\n" }],
+        },
+      ],
+      [
+        { p: blockPath(section, 0, "startTime"), oi: "10:00" },
+        { p: blockPath(section, 0, "endTime"), oi: "11:30" },
+      ],
+    ];
+    expect(sentOps(w)).toEqual([...writes(S.day2), ...writes(S.food)]);
+  });
+
+  it("searches around the trip for the name as typed", async () => {
+    const w = await toolWorld();
+
+    await market(w);
+
+    const [search] = w.fake.requestsTo("/api/placesAPI/autocomplete");
+    expect(JSON.parse(must(must(search).query.get("request")))).toEqual({
+      input: "market",
+      sessiontoken: expect.stringMatching(/^[0-9a-f-]{36}$/) as string,
+      location: { latitude: 38.7, longitude: -9.1 },
+      radius: 15000,
+      language: "en",
+    });
+  });
+
+  it.each<[string, Record<string, unknown>, string, object]>([
+    [
+      "a start time alone",
+      { start_time: "09:00" },
+      " Scheduled: 09:00.",
+      { p: blockPath(S.day2, 0, "startTime"), oi: "09:00" },
+    ],
+    [
+      "an end time alone, which the reply does not mention",
+      { end_time: "09:00" },
+      "",
+      { p: blockPath(S.day2, 0, "endTime"), oi: "09:00" },
+    ],
+  ])("takes %s", async (_what, args, suffix, op) => {
+    const w = await toolWorld();
+
+    const result = await market(w, args);
+
+    expect(result).toEqual(
+      ok(`Added Time Out Market to day 2026-05-04 in "Lisbon Getaway".${suffix}`),
+    );
+    expect(sentOps(w).slice(1)).toEqual([[op]]);
+  });
+
+  it.each([
+    ["x".repeat(60), "x".repeat(60)],
+    ["y".repeat(61), `${"y".repeat(57)}…`],
+  ])("previews a note of %j", async (note, preview) => {
+    const w = await toolWorld();
+    expect(await market(w, { note })).toEqual(
+      ok(`Added Time Out Market to day 2026-05-04 in "Lisbon Getaway". Note: "${preview}"`),
+    );
+  });
+
+  it("sends no image op for a place without photos", async () => {
+    const w = await toolWorld();
+    vi.spyOn(w.ctx.rest, "getPlacePhotos").mockResolvedValue([]);
+
+    await market(w);
+
+    expect(sentOps(w)).toEqual([[inserted(S.day2, 0)]]);
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    [
+      "an unknown section",
+      { section: "Nightlife" },
+      'Section "Nightlife" not found in trip "Lisbon Getaway". Use wanderlog_get_trip to see available sections.',
+    ],
+    [
+      "a day outside the trip",
+      { day: "day 9" },
+      'Day reference out of range: you asked for day 9\n\nTrip "Lisbon Getaway" runs 2026-05-03 to 2026-05-05 (3 days).\n\nNext steps:\n• Call wanderlog_get_trip with trip_key "lisbontripkey" (no day filter) to see the available dates, then retry with a valid day.',
+    ],
+    [
+      "a name nothing matches",
+      { place: "xyzzy" },
+      'No place found matching "xyzzy" near Lisbon Getaway\n\nTry a more specific name, or widen the search with wanderlog_search_places first.\n\nNext steps:\n• Call wanderlog_search_places with trip_key "lisbontripkey" and a broader query to see nearby candidates.\n• Retry wanderlog_add_place with a more specific place name (include the city or neighborhood).',
+    ],
+    [
+      "a time out of range",
+      { end_time: "24:00" },
+      'Invalid end_time: "24:00". Hours must be between 00 and 23, and minutes between 00 and 59.',
+    ],
+  ])("refuses %s without writing", async (_what, args, message) => {
+    const w = await toolWorld();
+    expect(await market(w, args)).toEqual(failed(message));
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it.each(["start_time", "end_time"])("asks for %s as HH:mm", async (field) => {
+    const w = await toolWorld();
+    for (const value of ["9:00", "x09:00", "09:000"]) {
+      const result = await market(w, { [field]: value });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("must be HH:mm");
+    }
+    expect(w.fake.requestsTo("/api/placesAPI")).toEqual([]);
+  });
+
+  it.each(["trip_key", "place", "place_id"])("refuses an empty %s", async (field) => {
+    const w = await toolWorld();
+    const result = await market(w, { [field]: "" });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain(`Input validation error`);
+    expect(result.text).toContain(field);
+  });
+
+  it("needs somewhere to search around", async () => {
+    const trip = lisbonTrip();
+    for (const section of trip.itinerary.sections) section.blocks = [];
+    const w = await startWorld(trip);
+
+    expect(await w.call("wanderlog_add_place", { trip_key: KEY, place: "market" })).toEqual(
+      failed(
+        'Cannot add places to "Lisbon Getaway" because no location anchor is available\n\nThis trip has no associated geo and no existing places. Add a place via the Wanderlog UI first.',
+      ),
+    );
+    expect(w.fake.requestsTo("/api/placesAPI")).toEqual([]);
+  });
+
+  it("says when there is no default list to add to", async () => {
+    const trip = lisbonTrip();
+    trip.itinerary.sections.splice(S.places, 1);
+    const w = await toolWorld(trip);
+
+    expect(await w.call("wanderlog_add_place", { trip_key: KEY, place: "market" })).toEqual(
+      failed(
+        "Trip has no 'Places to visit' list\n\nThis is unexpected — Wanderlog usually creates one automatically. Try adding to a specific day instead.",
+      ),
+    );
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it("stops when the second target has gone by the time it is written", async () => {
+    const w = await toolWorld();
+    const { snapshot } = await w.ctx.tripCache.getEntry(KEY);
+    // Stands in for another editor deleting the list between our two writes
+    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementation(() => {
+      snapshot.itinerary.sections.splice(S.food, 1);
+    });
+
+    expect(await market(w, { section: "Food" })).toEqual(
+      failed("Target section moved or was removed"),
+    );
+    expect(sentOps(w)).toHaveLength(1);
+  });
+
+  it.each([{ note: "Hi" }, { start_time: "09:00" }])(
+    "stops before writing %j if the new block is not in the snapshot",
+    async (args) => {
+      const w = await toolWorld();
+      vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementation(() => undefined);
+
+      expect(await market(w, args)).toEqual(failed("Inserted place could not be found"));
+      expect(sentOps(w)).toHaveLength(1);
+    },
+  );
+
+  it("lets a place_id win over a name", async () => {
+    const w = await toolWorld();
+
+    const result = await market(w, { place_id: "pid-hotel-avenida" });
+
+    expect(result).toEqual(ok('Added Hotel Avenida to day 2026-05-04 in "Lisbon Getaway".'));
+    expect(w.fake.requestsTo("/api/placesAPI/autocomplete")).toEqual([]);
   });
 });

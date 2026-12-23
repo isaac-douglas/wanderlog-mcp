@@ -1,3 +1,13 @@
+import { KEY, lisbonTrip, S } from "../support/trips.ts";
+import {
+  blockPath,
+  checklist,
+  failed,
+  ok,
+  sentOps,
+  toolWorld,
+  type ToolWorld,
+} from "../support/tool-world.ts";
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
@@ -233,5 +243,144 @@ describe("setChecklistItem", () => {
     const res = await setChecklistItem(ctx, { trip_key: "k", item: "offline map" });
     expect(res.isError).toBe(true);
     expect(invalidations()).toBe(1);
+  });
+});
+
+describe("setChecklistItem through the server", () => {
+  const set = (w: ToolWorld, item: string, args: Record<string, unknown> = {}) =>
+    w.call("wanderlog_set_checklist_item", { trip_key: KEY, item, ...args });
+  const more =
+    "Call again with a more specific substring, or narrow with 'checklist', 'day' or 'section'.";
+
+  it.each<[boolean, string, number, string]>([
+    [true, "transit card", 0, 'Marked "Buy transit card" as ticked'],
+    [false, "charge", 1, 'Marked "Charge camera" as unticked'],
+  ])("sets checked to %s", async (checked, item, index, said) => {
+    const w = await toolWorld();
+
+    expect(await set(w, item, { checked })).toEqual(
+      ok(`${said} in day 2026-05-03 of "Lisbon Getaway".`),
+    );
+    expect(sentOps(w)).toEqual([
+      [{ p: blockPath(S.day1, 3, "items", index, "checked"), od: !checked, oi: checked }],
+    ]);
+  });
+
+  it.each<[boolean, string, string]>([
+    [true, "charge", '"Charge camera" is already ticked'],
+    [false, "transit card", '"Buy transit card" is already unticked'],
+  ])("writes nothing when checked is already %s", async (checked, item, said) => {
+    const w = await toolWorld();
+
+    expect(await set(w, item, { checked })).toEqual(
+      ok(`${said} in day 2026-05-03 of "Lisbon Getaway". No change made.`),
+    );
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  /** A long multi-line item and an untitled list, in the Food section. */
+  function crowded(count: number) {
+    const trip = lisbonTrip();
+    const food = must(trip.itinerary.sections[S.food]);
+    food.blocks.push(
+      checklist(900, `T  ${"t".repeat(70)}`, [`zz  \n ${"i".repeat(60)}`]),
+      checklist(
+        901,
+        undefined,
+        Array.from({ length: count - 1 }, (_, i) => `zz ${String(i)}`),
+      ),
+    );
+    must(trip.itinerary.sections[S.day1]).heading = "";
+    return trip;
+  }
+
+  it.each([
+    [5, ""],
+    [6, "\n  (1 more…)"],
+  ])("previews at most five of %i matches", async (count, suffix) => {
+    const trip = crowded(count);
+    const food = must(trip.itinerary.sections[S.food]);
+    const done = must(food.blocks[1] as { items: { checked: boolean }[] }).items[0];
+    must(done).checked = true;
+    const w = await toolWorld(trip);
+
+    const rest = [1, 2, 3]
+      .map((i) => `  ${String(i + 2)}. [ ] "zz ${String(i)}" — checklist in section "Food"`)
+      .join("\n");
+    expect(await set(w, "ZZ")).toEqual(
+      failed(
+        `"ZZ" matches ${String(count)} checklist items:\n  1. [ ] "zz ${"i".repeat(54)}…" — "T ${"t".repeat(55)}…" checklist in section "Food"\n  2. [x] "zz 0" — checklist in section "Food"\n${rest}${suffix}\n\n${more}`,
+      ),
+    );
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it("collapses runs of space in the reply, and cuts only past sixty", async () => {
+    const trip = lisbonTrip();
+    const exact = "e".repeat(60);
+    must(trip.itinerary.sections[S.food]).blocks.push(
+      checklist(900, "List", [`  ${exact}  `, "two   words"]),
+    );
+    const w = await toolWorld(trip);
+
+    expect(await set(w, "eee")).toEqual(
+      ok(`Marked "${exact}" as ticked in section "Food" of "Lisbon Getaway".`),
+    );
+    expect(await set(w, "words")).toEqual(
+      ok('Marked "two words" as ticked in section "Food" of "Lisbon Getaway".'),
+    );
+  });
+
+  it("filters by checklist title, ignoring case, skipping untitled lists", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.food]).blocks.push(
+      checklist(900, undefined, ["zz untitled"]),
+      checklist(901, "Packing", ["zz packed"]),
+    );
+    const w = await toolWorld(trip);
+
+    expect(await set(w, "zz", { checklist: "PACK" })).toEqual(
+      ok('Marked "zz packed" as ticked in section "Food" of "Lisbon Getaway".'),
+    );
+  });
+
+  it("lets a section win over a day", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.food]).blocks.push(checklist(900, "List", ["Buy snacks"]));
+    const w = await toolWorld(trip);
+
+    expect(await set(w, "buy", { section: "Food", day: "day 1" })).toEqual(
+      ok('Marked "Buy snacks" as ticked in section "Food" of "Lisbon Getaway".'),
+    );
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ["an unknown section", { section: "Nope" }, "Section 'Nope' not found"],
+    [
+      "a heading two sections share",
+      { section: "food" },
+      "Section \"food\" matches 2 sections. Rename one of them or filter by 'day' or 'checklist' instead.",
+    ],
+    ["a day without the item", { day: "day 2" }, "Checklist item 'transit' not found"],
+  ])("refuses %s", async (_what, args, message) => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.sights]).heading = "Food";
+    const w = await toolWorld(trip);
+
+    expect(await set(w, "transit", args)).toEqual(failed(message));
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it.each<Record<string, unknown>>([
+    { trip_key: "" },
+    { item: "" },
+    { checklist: "" },
+    { section: "" },
+  ])("refuses %j", async (args) => {
+    const w = await toolWorld();
+    const result = await set(w, "transit", args);
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Input validation error");
+    expect(sentOps(w)).toEqual([]);
   });
 });

@@ -1,3 +1,13 @@
+import { KEY, lisbonTrip, noteBlock, placeBlock, S, text } from "../support/trips.ts";
+import {
+  blockPath,
+  checklist,
+  failed,
+  ok,
+  sentOps,
+  toolWorld,
+  type ToolWorld,
+} from "../support/tool-world.ts";
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
@@ -420,4 +430,178 @@ describe("place-ref punctuation normalization", () => {
     const result = resolvePlaceRef(trip, "Roppongi Hills - Tokyo City View");
     expect(result.kind).toBe("unique");
   });
+});
+
+describe("editNote through the server", () => {
+  const edit = (w: ToolWorld, old_text: string, new_text: string, day?: string) =>
+    w.call("wanderlog_edit_note", { trip_key: KEY, old_text, new_text, ...(day ? { day } : {}) });
+  const updated = (what: string, from: string, to: string) =>
+    ok(`Updated ${what} in "Lisbon Getaway". Changed "${from}" → "${to}".`);
+  const delta = (section: number, block: number, o: object[]) => ({
+    p: blockPath(section, block, "text"),
+    t: "rich-text",
+    o,
+  });
+
+  it.each<[string, string, string, object, string]>([
+    [
+      "the middle of a note",
+      "TRAM 15",
+      "bus",
+      delta(S.day1, 1, [{ retain: 5 }, { delete: 7 }, { insert: "bus" }]),
+      "note",
+    ],
+    [
+      "the start of a place annotation, without a retain",
+      "Buy tickets",
+      "_Book_",
+      delta(S.day1, 0, [{ delete: 11 }, { insert: "Book", attributes: { italic: true } }]),
+      '"Belem Tower" annotation',
+    ],
+    [
+      "text away entirely",
+      " online",
+      "",
+      delta(S.day1, 0, [{ retain: 11 }, { delete: 7 }]),
+      '"Belem Tower" annotation',
+    ],
+    [
+      "a checklist item",
+      "transit",
+      "- metro",
+      {
+        p: blockPath(S.day1, 3, "items", 0, "text"),
+        t: "rich-text",
+        o: [{ retain: 4 }, { delete: 7 }, { insert: "- metro" }],
+      },
+      "checklist item",
+    ],
+    [
+      "part of a checklist title",
+      "ONE",
+      "1",
+      { p: blockPath(S.day1, 3, "title"), od: "Day one", oi: "Day 1" },
+      "checklist title",
+    ],
+    [
+      "the middle of a checklist title",
+      "y o",
+      "Y O",
+      { p: blockPath(S.day1, 3, "title"), od: "Day one", oi: "DaY One" },
+      "checklist title",
+    ],
+  ])("edits %s", async (_what, from, to, op, label) => {
+    const w = await toolWorld();
+
+    expect(await edit(w, from, to)).toEqual(updated(label, from.trim(), to || "(empty)"));
+    expect(sentOps(w)).toEqual([[op]]);
+  });
+
+  it("shortens long and multi-line text in the reply", async () => {
+    const trip = lisbonTrip();
+    const long = `${"a".repeat(30)}\n${"b".repeat(40)}`;
+    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, `${long}\n`));
+    const w = await toolWorld(trip);
+
+    expect(await edit(w, long, "c".repeat(60))).toEqual(
+      updated("note", `${"a".repeat(30)} ${"b".repeat(26)}…`, "c".repeat(60)),
+    );
+  });
+
+  it("previews each match, flattened and cut at sixty characters", async () => {
+    const trip = lisbonTrip();
+    const day = must(trip.itinerary.sections[S.day2]);
+    day.blocks.push(
+      noteBlock(900, `zz ${"n".repeat(57)}\n`),
+      noteBlock(901, `zz ${"n".repeat(58)}\n`),
+      placeBlock(902, "Kiosk", { text: text("zz one\nzz two\n") }),
+      checklist(903, "zz title", ["zz item"]),
+      checklist(904, undefined, ["zz last"]),
+    );
+    const w = await toolWorld(trip);
+
+    const result = await edit(w, "zz", "x");
+
+    expect(result).toEqual(
+      failed(
+        `"zz" matches 6 notes:\n  1. Note: "zz ${"n".repeat(57)}"\n  2. Note: "zz ${"n".repeat(54)}…"\n  3. "Kiosk" annotation: "zz one zz two"\n  4. Checklist title: "zz title"\n  5. Checklist item: "zz item"\n  (1 more…)\n\nCall again with a more specific substring to identify the one you want.`,
+      ),
+    );
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it("lists exactly five matches without a remainder line", async () => {
+    const trip = lisbonTrip();
+    const day = must(trip.itinerary.sections[S.day2]);
+    for (let i = 0; i < 5; i++) day.blocks.push(noteBlock(900 + i, `zz ${String(i)}\n`));
+    const w = await toolWorld(trip);
+
+    const lines = [0, 1, 2, 3, 4]
+      .map((i) => `  ${String(i + 1)}. Note: "zz ${String(i)}"`)
+      .join("\n");
+    expect(await edit(w, "zz", "x")).toEqual(
+      failed(
+        `"zz" matches 5 notes:\n${lines}\n\nCall again with a more specific substring to identify the one you want.`,
+      ),
+    );
+  });
+
+  it("searches only the day asked for", async () => {
+    const w = await toolWorld();
+    expect(await edit(w, "tram", "bus", "day 2")).toEqual(failed("Note 'tram' not found"));
+    expect(await edit(w, "tram 15", "bus 15", "day 1")).toEqual(
+      updated("note", "tram 15", "bus 15"),
+    );
+  });
+
+  it.each<[string, object[], string, boolean]>([
+    ["ends where bold begins", [{ insert: "see " }, { insert: "map\n" }], "see ", false],
+    ["starts where bold begins", [{ insert: "see " }, { insert: "map\n" }], "map", false],
+    ["spans the start of bold", [{ insert: "see " }, { insert: "map\n" }], "e map", true],
+    ["follows an embed", [{ insert: { image: "k" } }, { insert: "see map\n" }], "see map", false],
+  ])("knows whether a match that %s crosses a run", (_what, ops, query, crosses) => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push({ id: 900, type: "note", text: { ops } });
+    expect(findEditTargets(trip, query, "day 2")).toMatchObject([{ crossesBoundary: crosses }]);
+  });
+
+  it("tolerates text that is missing", () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push(
+      { id: 900, type: "note" },
+      { id: 901, type: "note", text: {} },
+      { id: 902, type: "checklist", items: [{ id: 1 }] },
+      { id: 903, type: "divider" },
+    );
+    expect(findEditTargets(trip, "Stryker", "day 2")).toEqual([]);
+  });
+
+  // BUG: matchInDelta finds the offset in a lower-cased copy, and "İ" lower-cases to two units,
+  // so every offset after one is shifted and the wrong characters are replaced
+  it.fails("replaces the right characters after a dotted capital I", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, "İstanbul tour\n"));
+    const w = await toolWorld(trip);
+
+    await edit(w, "tour", "walk");
+
+    expect(sentOps(w)).toEqual([
+      [delta(S.day2, 0, [{ retain: 9 }, { delete: 4 }, { insert: "walk" }])],
+    ]);
+  });
+
+  it.each<Record<string, unknown>>([{ trip_key: "" }, { old_text: "" }])(
+    "refuses %j",
+    async (args) => {
+      const w = await toolWorld();
+      const result = await w.call("wanderlog_edit_note", {
+        trip_key: KEY,
+        old_text: "tram",
+        new_text: "bus",
+        ...args,
+      });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("Input validation error");
+    },
+  );
 });

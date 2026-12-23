@@ -1,3 +1,5 @@
+import { KEY } from "../support/trips.ts";
+import { failed, ok, toolWorld } from "../support/tool-world.ts";
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { deleteTrip } from "../../src/tools/delete-trip.ts";
@@ -65,5 +67,42 @@ describe("deleteTrip", () => {
     const result = await deleteTrip(ctx, { trip_key: "abc", confirm_title: "Iceland 2027" });
     expect(result.isError).toBe(true);
     expect(calls).toEqual({});
+  });
+});
+
+describe("deleteTrip through the server", () => {
+  const remove = (w: Awaited<ReturnType<typeof toolWorld>>, args: Record<string, unknown> = {}) =>
+    w.call("wanderlog_delete_trip", {
+      trip_key: KEY,
+      confirm_title: "Lisbon Getaway",
+      ...args,
+    });
+
+  it("deletes the trip and drops its live connection", async () => {
+    const w = await toolWorld();
+
+    expect(await remove(w)).toEqual(
+      ok('Deleted trip "Lisbon Getaway" (key lisbontripkey). This cannot be undone.'),
+    );
+    expect(w.fake.deletedTrips).toEqual([KEY]);
+    expect(w.ctx.pool.has(KEY)).toBe(false);
+  });
+
+  it("tells the model the exact title to confirm with", async () => {
+    const w = await toolWorld();
+
+    expect(await remove(w, { confirm_title: "lisbon getaway" })).toEqual(
+      failed(
+        'confirm_title does not match the trip\'s current title.\n\nThe trip is titled "Lisbon Getaway". Pass that exact string as confirm_title to proceed.',
+      ),
+    );
+    expect(w.fake.deletedTrips).toEqual([]);
+  });
+
+  it.each(["trip_key", "confirm_title"])("refuses an empty %s", async (field) => {
+    const w = await toolWorld();
+    const result = await remove(w, { [field]: "" });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Input validation error");
   });
 });
