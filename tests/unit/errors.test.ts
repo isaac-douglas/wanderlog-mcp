@@ -252,7 +252,8 @@ describe("codeSuffix", () => {
     ["no code", new Error("text"), ""],
     ["nothing thrown", undefined, ""],
     ["a null cause", { cause: null }, ""],
-    ["a numeric code", { code: 4001 }, ""],
+    ["a numeric ShareDB code", { code: 4001 }, " (4001)"],
+    ["a number that is no code", { code: 1.5 }, ""],
     // Anything but a constant's name could be data, a cookie included
     ["a code that only starts like one", { code: "ERR s%3Asecret" }, ""],
     ["a code that only ends like one", { code: "s%3AERR" }, ""],

@@ -83,7 +83,6 @@ describe("RestClient requests", () => {
 
   it.each([
     [401, "auth_expired", WanderlogAuthError],
-    [403, "auth_expired", WanderlogAuthError],
     [404, "not_found", WanderlogNotFoundError],
     [500, "upstream_error", WanderlogError],
     [503, "upstream_error", WanderlogError],
@@ -146,7 +145,7 @@ describe("RestClient.listTrips", () => {
   it("does not report a refused delete as done", async () => {
     respondWith({ success: false, error: "made-up wording" });
     respondWith({ success: true, user: { id: 1 } });
-    await expect(client.deleteTrip("k")).rejects.toBeInstanceOf(WanderlogNotFoundError);
+    await expect(client.deleteTrip("k")).rejects.toMatchObject({ code: "refused" });
   });
 
   it("returns an empty list when the account has no trips", async () => {

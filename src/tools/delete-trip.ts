@@ -21,7 +21,7 @@ deleted trip recoverable for a limited time, so tell the user to look there afte
 but do not count on it.
 
 A trip someone else owns is refused: there, Wanderlog's delete request would remove the user from
-the trip instead.
+the trip instead. So is a trip whose owner cannot be confirmed.
 
 Confirmation guard: pass the trip's exact current title in 'confirm_title'. Look it up with
 wanderlog_list_trips or wanderlog_get_trip first. If the title doesn't match exactly, the call
@@ -38,7 +38,14 @@ export async function deleteTrip(ctx: AppContext, args: Args): Promise<ToolResul
     const trip = await ctx.tripCache.get(args.trip_key);
     // Unchecked data from Wanderlog, so it may be missing whatever the type says
     const ownerId: unknown = trip.userId;
-    if (typeof ownerId === "number" && ownerId !== requireUserId(ctx)) {
+    if (typeof ownerId !== "number") {
+      throw new WanderlogError(
+        `Nothing was deleted: could not confirm that you own "${trip.title}".`,
+        "not_owner",
+        "If it is yours, delete it on wanderlog.com.",
+      );
+    }
+    if (ownerId !== requireUserId(ctx)) {
       throw new WanderlogError(
         `Nothing was deleted: you do not own "${trip.title}". For anyone but the owner, Wanderlog's delete request removes them from the trip instead of deleting it, so it was not sent.`,
         "not_owner",

@@ -67,12 +67,7 @@ const calls: Call[] = [
   ["getPlaceDetails", () => client.getPlaceDetails("p"), "not_found", "Place 'p' not found"],
   ["getGeo", () => client.getGeo(9), "not_found", "Geo '9' not found"],
   ["getGuidesForGeo", () => client.getGuidesForGeo(9), "not_found", "Guides '9' not found"],
-  [
-    "deleteTrip",
-    () => client.deleteTrip("k"),
-    "not_found",
-    "Trip 'k' not found, or Wanderlog refused to delete it; nothing was deleted",
-  ],
+  ["deleteTrip", () => client.deleteTrip("k"), "refused", "Wanderlog refused to delete trip 'k'"],
   [
     "searchPlacesAutocomplete",
     () => client.searchPlacesAutocomplete(autocomplete),
@@ -158,13 +153,22 @@ describe("a refused call", () => {
     expect(error.followUps).toEqual(["Retry the same tool call in a moment."]);
   });
 
-  it("points at the trip list for a refusal with no better explanation", async () => {
-    const error = await thrown(() => client.listTrips());
+  it.each([
+    ["the trip list", () => client.listTrips()],
+    ["a search", () => client.geoAutocomplete("q")],
+    ["creating a trip", () => client.createTrip(newTrip)],
+  ])("gives no advice about trip keys when refusing %s", async (_case, call) => {
+    const error = await thrown(call);
 
-    expect(error.hint).toBe("Check the trip key and the other arguments, then try again.");
-    expect(error.followUps).toEqual([
-      "Call wanderlog_list_trips to see the trips this account can use.",
-    ]);
+    expect(error.hint).toBe("Try again in a moment; if it keeps failing, check the arguments.");
+    expect(error.toUserMessage()).not.toMatch(/trip key|list_trips/);
+  });
+
+  it("suggests checking the trip list after a refused delete", async () => {
+    const error = await thrown(() => client.deleteTrip("k"));
+
+    expect(error.hint).toBe("Check the trip list to see whether the trip is still there.");
+    expect(error.followUps).toEqual(["Call wanderlog_list_trips and look for the trip."]);
   });
 
   it("is checked once when several calls are refused together", async () => {
@@ -200,6 +204,24 @@ describe("a refused call", () => {
   });
 });
 
+describe("a DELETE answered with an error and no success field", () => {
+  it("is not reported as done", async () => {
+    refuses = () => ({ error: "made-up wording" });
+
+    await expect(client.deleteTrip("k")).rejects.toMatchObject({ code: "refused" });
+    expect(checks()).toBe(1);
+  });
+
+  it.each([
+    ["success is true", { success: true, error: "made-up wording" }],
+    ["the error is null", { error: null }],
+  ])("is accepted when %s", async (_case, reply) => {
+    refuses = () => reply;
+
+    await expect(client.deleteTrip("k")).resolves.toBeUndefined();
+  });
+});
+
 describe("an accepted call", () => {
   it.each([
     ["says so", { success: true }],
@@ -211,6 +233,24 @@ describe("an accepted call", () => {
     await expect(client.listTrips()).resolves.toEqual([]);
     await expect(client.deleteTrip("k")).resolves.toBeUndefined();
     expect(checks()).toBe(0);
+  });
+});
+
+describe("a connection cut in the middle of a reply", () => {
+  it("is a network error, not unreadable JSON", async () => {
+    const cause = Object.assign(new Error("made-up detail"), { code: "UND_ERR_SOCKET" });
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"success":'));
+        controller.error(new TypeError("terminated", { cause }));
+      },
+    });
+    fetchSpy.mockImplementation(() => Promise.resolve(new Response(body)));
+
+    await expect(client.listTrips()).rejects.toMatchObject({
+      name: "WanderlogNetworkError",
+      message: "Request to GET /api/tripPlans/home failed (UND_ERR_SOCKET)",
+    });
   });
 });
 
@@ -245,8 +285,33 @@ describe("the sign-in check itself", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  it.each([401, 403])("keeps a %i an auth error, with no second request", async (status) => {
-    fetchSpy.mockImplementation(() => json({ success: false }, status));
+  it.each(calls)("%s checks the sign-in on a 403 and stays signed in", async (...row) => {
+    const [, call, code, message] = row;
+    fetchSpy.mockImplementation((url) =>
+      (url as string).endsWith("/api/user") ? signedIn() : json({}, 403),
+    );
+
+    await expect(call()).rejects.toMatchObject({ code, message });
+    expect(checks()).toBe(1);
+  });
+
+  it("asks for a new cookie on a 403 once the login has expired", async () => {
+    fetchSpy.mockImplementation((url) =>
+      (url as string).endsWith("/api/user") ? signedOut() : json({}, 403),
+    );
+
+    await expect(client.listTrips()).rejects.toBeInstanceOf(WanderlogAuthError);
+  });
+
+  it.each([401, 403])("reads a %i from the sign-in check itself as signed out", async (status) => {
+    fetchSpy.mockImplementation(() => json({}, status));
+
+    await expect(client.getUser()).rejects.toBeInstanceOf(WanderlogAuthError);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a 401 an auth error, with no second request", async () => {
+    fetchSpy.mockImplementation(() => json({ success: false }, 401));
 
     await expect(client.listTrips()).rejects.toBeInstanceOf(WanderlogAuthError);
     expect(fetchSpy).toHaveBeenCalledTimes(1);

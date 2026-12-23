@@ -98,6 +98,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 - CONFIRMED LIVE: a transformed rich-text op reaches the other client as {ops:[...]}, which src/ot/apply.ts silently ignores. TOP-PRIORITY FIX: concurrent edits to one note leave our copy stale.
 - Live differs from the fake: bad cookie -> 200 (not 401); unknown trip -> 200 (not 404); new trip has TWO default lists (second heading ""); placeCount changes after add_place (server-side).
+- Suspected: the second default list is treated as a deletable custom list.
 
 ## Second live run, 2026-12-22 (run 51193804494): 69 passed, 2 failed.
 

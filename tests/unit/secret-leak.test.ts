@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
@@ -209,6 +210,58 @@ describe("secret-leak canary — probe.mjs", () => {
     expect(run.stderr).toBe(
       "[probe] WANDERLOG_COOKIE contains a line break or other unprintable character\n",
     );
+  });
+});
+
+describe("secret-leak canary — probe.mjs against a local server", () => {
+  /** Runs probe.mjs against a server answering the upgrade with `reply`. */
+  async function probe(reply: string) {
+    const server = createServer();
+    server.on("upgrade", (_request, socket) => {
+      socket.end(reply);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const script = fileURLToPath(new URL("../../probe.mjs", import.meta.url));
+    try {
+      return await new Promise<{ status: unknown; stderr: string }>((resolve) => {
+        const child = execFile(
+          process.execPath,
+          [script, "trip"],
+          {
+            env: {
+              WANDERLOG_COOKIE: `connect.sid=${SENTINEL}`,
+              WANDERLOG_WS_BASE_URL: `ws://127.0.0.1:${String(port)}`,
+            },
+            timeout: 10_000,
+          },
+          (_err, _stdout, stderr) => {
+            resolve({ status: child.exitCode, stderr });
+          },
+        );
+      });
+    } finally {
+      server.close();
+    }
+  }
+
+  it("prints the status of a refused upgrade", async () => {
+    await expect(probe("HTTP/1.1 403 Forbidden\r\n\r\n")).resolves.toEqual({
+      status: 1,
+      stderr: "[probe] upgrade refused: HTTP 403\n",
+    });
+  });
+
+  it.each([
+    // ws's message for this is "Invalid Sec-WebSocket-Accept header", with no code
+    [
+      "no code",
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: x\r\n\r\n",
+      "[probe] connection failed\n",
+    ],
+    ["a code", "not http at all\r\n\r\n", "[probe] connection failed (HPE_INVALID_CONSTANT)\n"],
+  ])("never prints the message of a socket error with %s", async (_case, reply, stderr) => {
+    await expect(probe(reply)).resolves.toEqual({ status: 1, stderr });
   });
 });
 

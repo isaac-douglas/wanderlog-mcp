@@ -81,7 +81,9 @@ async function deleteIfPresent(rest: Pick<RestClient, "deleteTrip">, key: string
   try {
     await withBackoff(() => rest.deleteTrip(key));
   } catch (err) {
-    if (!(err instanceof WanderlogNotFoundError)) throw err;
+    // Live refuses to delete a trip that is already gone; the callers check the list afterwards
+    const refused = err instanceof WanderlogError && err.code === "refused";
+    if (!(err instanceof WanderlogNotFoundError) && !refused) throw err;
   }
 }
 

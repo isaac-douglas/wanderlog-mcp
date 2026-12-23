@@ -58,7 +58,7 @@ describe("a refused delete", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(result.text).toContain("nothing was deleted");
+    expect(result.text).toContain("Wanderlog refused to delete trip");
     expect(world.fake.deletedTrips).toEqual([]);
   });
 });

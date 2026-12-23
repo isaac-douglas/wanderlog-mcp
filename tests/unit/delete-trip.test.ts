@@ -14,18 +14,18 @@ interface Calls {
 
 function makeFakeContext(
   title: string,
-  opts: { deleteThrows?: Error; ownerId?: unknown; userId?: number } = {},
+  opts: { deleteThrows?: Error; ownerId?: unknown; userId?: number | undefined } = {},
 ): { ctx: AppContext; calls: Calls } {
   const calls: Calls = {};
   const trip = {
     id: 1,
     key: "abc",
     title,
-    userId: opts.ownerId,
+    userId: "ownerId" in opts ? opts.ownerId : 42,
     itinerary: { sections: [] },
   } as unknown as TripPlan;
   const ctx = {
-    userId: opts.userId,
+    userId: "userId" in opts ? opts.userId : 42,
     rest: {
       deleteTrip(tripKey: string) {
         if (opts.deleteThrows) return Promise.reject(opts.deleteThrows);
@@ -87,18 +87,21 @@ describe("deleteTrip", () => {
   });
 
   it.each([
-    ["the signed-in user owns it", 42],
     ["the trip names no owner", undefined],
     ["the owner is null", null],
-  ])("deletes when %s", async (_case, ownerId) => {
-    const { ctx, calls } = makeFakeContext("Iceland 2027", { ownerId, userId: 42 });
+    ["the owner's id is not a number", "42"],
+  ])("sends nothing when %s", async (_case, ownerId) => {
+    const { ctx, calls } = makeFakeContext("Iceland 2027", { ownerId });
     const result = await deleteTrip(ctx, { trip_key: "abc", confirm_title: "Iceland 2027" });
-    expect(result.isError).toBeUndefined();
-    expect(calls.deletedKey).toBe("abc");
+    expect(result.isError).toBe(true);
+    expect(must(result.content[0]).text).toBe(
+      'Nothing was deleted: could not confirm that you own "Iceland 2027".\n\nIf it is yours, delete it on wanderlog.com.',
+    );
+    expect(calls).toEqual({});
   });
 
   it("sends nothing when it cannot tell who is signed in", async () => {
-    const { ctx, calls } = makeFakeContext("Iceland 2027", { ownerId: 7 });
+    const { ctx, calls } = makeFakeContext("Iceland 2027", { userId: undefined });
     const result = await deleteTrip(ctx, { trip_key: "abc", confirm_title: "Iceland 2027" });
     expect(result.isError).toBe(true);
     expect(calls).toEqual({});

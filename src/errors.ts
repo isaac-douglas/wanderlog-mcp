@@ -52,7 +52,7 @@ export class WanderlogAuthError extends WanderlogError {
 }
 
 export class WanderlogNotFoundError extends WanderlogError {
-  constructor(resource: string, identifier?: string, message?: string) {
+  constructor(resource: string, identifier?: string) {
     const id = identifier ? ` '${identifier}'` : "";
     const res = resource.toLowerCase();
     const options: ErrorOptions =
@@ -84,7 +84,7 @@ export class WanderlogNotFoundError extends WanderlogError {
                   followUps: ["Retry this tool with a destination name."],
                 }
               : {};
-    super(message ?? `${resource}${id} not found`, "not_found", options);
+    super(`${resource}${id} not found`, "not_found", options);
     this.name = "WanderlogNotFoundError";
   }
 }
@@ -128,7 +128,9 @@ const SAFE_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 export function codeSuffix(err: unknown): string {
   const { code, cause } = (err ?? {}) as { code?: unknown; cause?: { code?: unknown } | null };
   const safe = [code, cause?.code].find(
-    (value): value is string => typeof value === "string" && SAFE_CODE.test(value),
+    // A whole number is a ShareDB or close code; no cookie is one
+    (value): value is string | number =>
+      Number.isSafeInteger(value) || (typeof value === "string" && SAFE_CODE.test(value)),
   );
-  return safe === undefined ? "" : ` (${safe})`;
+  return safe === undefined ? "" : ` (${String(safe)})`;
 }

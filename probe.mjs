@@ -26,7 +26,8 @@ if (/[^ -~]/.test(cookie)) {
   process.exit(1);
 }
 
-const url = `wss://wanderlog.com/api/tripPlans/wsOverall/${tripKey}?clientSchemaVersion=2`;
+const base = process.env["WANDERLOG_WS_BASE_URL"] ?? "wss://wanderlog.com";
+const url = `${base}/api/tripPlans/wsOverall/${tripKey}?clientSchemaVersion=2`;
 
 console.log(`[probe] connecting to ${url}`);
 
@@ -104,9 +105,15 @@ ws.on("close", (code) => {
   process.exit(0);
 });
 
+ws.on("unexpected-response", (_request, response) => {
+  console.error(`[probe] upgrade refused: HTTP ${String(response.statusCode)}`);
+  process.exit(1);
+});
+
 ws.on("error", (err) => {
   // Only the code: the message can quote a request header
-  console.error(`[probe] error: ${String(/** @type {{ code?: unknown }} */ (err).code)}`);
+  const { code } = /** @type {{ code?: unknown }} */ (err);
+  console.error(`[probe] connection failed${typeof code === "string" ? ` (${code})` : ""}`);
   process.exit(1);
 });
 

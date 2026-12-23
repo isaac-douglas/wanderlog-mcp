@@ -18,7 +18,7 @@ import type {
   User,
 } from "../types.js";
 
-type Envelope<T> = { success?: boolean } & T;
+type Envelope<T> = { success?: boolean; error?: unknown } & T;
 
 interface RequestOptions {
   body?: unknown;
@@ -53,8 +53,15 @@ export class RestClient {
     opts: RequestOptions = {},
   ): Promise<Envelope<T>> {
     const reply = await this.send<T>(method, path, opts);
-    // Wanderlog refuses with HTTP 200, for a lapsed login and an unknown trip alike
-    if (reply.success === false) throw await this.refusal(method, path, opts.missing);
+    // Wanderlog refuses with HTTP 200, for a lapsed login and an unknown trip alike.
+    // A delete cannot be taken back, so there an error without `success` refuses it too
+    const refused =
+      reply.success === false ||
+      (method === "DELETE" &&
+        reply.success !== true &&
+        reply.error !== undefined &&
+        reply.error !== null);
+    if (refused) throw await this.refusal(method, path, opts.missing);
     return reply;
   }
 
@@ -82,8 +89,7 @@ export class RestClient {
     return (
       missing?.() ??
       new WanderlogError(refused, "refused", {
-        hint: "Check the trip key and the other arguments, then try again.",
-        followUps: ["Call wanderlog_list_trips to see the trips this account can use."],
+        hint: "Try again in a moment; if it keeps failing, check the arguments.",
       })
     );
   }
@@ -116,9 +122,11 @@ export class RestClient {
       throw new WanderlogNetworkError(`Request to ${method} ${path} failed${codeSuffix(err)}`);
     }
 
-    if (response.status === 401 || response.status === 403) {
+    if (response.status === 401 || (response.status === 403 && path === "/api/user")) {
       throw new WanderlogAuthError();
     }
+    // One thing may be forbidden to a valid login, so check it before blaming the cookie
+    if (response.status === 403) return { success: false } as Envelope<T>;
     if (response.status === 404) {
       throw opts.missing?.() ?? new WanderlogNotFoundError("Resource", path);
     }
@@ -136,8 +144,18 @@ export class RestClient {
       );
     }
 
-    // JSON.parse quotes the body, which might echo our headers, so its error is dropped
-    const reply: unknown = await response.json().catch(() => undefined);
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (err) {
+      throw new WanderlogNetworkError(`Request to ${method} ${path} failed${codeSuffix(err)}`);
+    }
+    let reply: unknown;
+    try {
+      reply = JSON.parse(text);
+    } catch {
+      // JSON.parse quotes the body, which might echo our headers, so its error is dropped
+    }
     if (typeof reply !== "object" || reply === null) {
       throw new WanderlogError(`Failed to parse JSON from ${path}`, "parse_error");
     }
@@ -437,11 +455,10 @@ export class RestClient {
   async deleteTrip(tripKey: string): Promise<void> {
     await this.request("DELETE", `/api/tripPlans/${encodeURIComponent(tripKey)}`, {
       missing: () =>
-        new WanderlogNotFoundError(
-          "Trip",
-          tripKey,
-          `Trip '${tripKey}' not found, or Wanderlog refused to delete it; nothing was deleted`,
-        ),
+        new WanderlogError(`Wanderlog refused to delete trip '${tripKey}'`, "refused", {
+          hint: "Check the trip list to see whether the trip is still there.",
+          followUps: ["Call wanderlog_list_trips and look for the trip."],
+        }),
     });
   }
 }

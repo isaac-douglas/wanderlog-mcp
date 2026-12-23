@@ -113,18 +113,25 @@ export async function resolveGeo(
 
 const IMAGE_BASE = "https://wanderlog.com/image/upload";
 
-let cachedGoodGuides: Promise<GeoWithGoodGuides[]> | null = null;
+// The list is the same for everyone, but a failure is one login's: only a success is shared
+let cachedGoodGuides: GeoWithGoodGuides[] | undefined;
+const pendingGoodGuides = new WeakMap<AppContext["rest"], Promise<GeoWithGoodGuides[]>>();
 
 export function __resetCacheForTests(): void {
-  cachedGoodGuides = null;
+  cachedGoodGuides = undefined;
 }
 
 export function loadGoodGuides(ctx: AppContext): Promise<GeoWithGoodGuides[]> {
-  cachedGoodGuides ??= ctx.rest.listGoodGuides().catch((err: unknown) => {
-    cachedGoodGuides = null;
-    throw err;
-  });
-  return cachedGoodGuides;
+  if (cachedGoodGuides) return Promise.resolve(cachedGoodGuides);
+  let pending = pendingGoodGuides.get(ctx.rest);
+  if (!pending) {
+    pending = ctx.rest
+      .listGoodGuides()
+      .then((guides) => (cachedGoodGuides = guides))
+      .finally(() => pendingGoodGuides.delete(ctx.rest));
+    pendingGoodGuides.set(ctx.rest, pending);
+  }
+  return pending;
 }
 
 function imageUrl(key: string | null | undefined): string | null {
