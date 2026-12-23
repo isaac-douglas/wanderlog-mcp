@@ -1,3 +1,4 @@
+import { isRichText, richTextEdit, toDelta } from "../rich-text.js";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
@@ -250,8 +251,9 @@ function notesOps(
 ): Json0Op[] {
   if (notes === undefined) return [];
   const path = [...blockPath, "text"];
-  if (block.text && Array.isArray(block.text.ops)) {
-    return [{ p: path, t: "rich-text", o: buildNoteReplaceDelta(block.text, notes) }];
+  if (isRichText(block.text)) {
+    const change = buildNoteReplaceDelta(toDelta(block.text), notes);
+    return [richTextEdit(path, block.text, change)];
   }
   const op: Json0Op = { p: path, oi: buildNoteDelta(notes) };
   if ("text" in block) op.od = block.text ?? null;

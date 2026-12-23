@@ -5,8 +5,8 @@ import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import type { TripPlan } from "../types.js";
 import { isChecklistBlock } from "../types.js";
-import { extractDeltaText } from "./remove-note.js";
 import { describeSection, findDaySectionByDate, resolveSectionRef, submitOp } from "./shared.js";
+import { extractDeltaText } from "./remove-note.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
