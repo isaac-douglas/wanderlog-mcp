@@ -757,3 +757,22 @@ describe("applyOp – matches the reference OT types", () => {
     ]);
   });
 });
+
+describe("applyOp – null path element from the wire", () => {
+  it.each<[string, Json0Op, string]>([
+    [
+      "final element",
+      { p: ["title", null as unknown as string], oi: "x" },
+      'JSON0 op path ["title", null] is invalid: final path element is null',
+    ],
+    [
+      "string key",
+      { p: [null as unknown as string, 0], si: "x" },
+      "JSON0 op path [null, 0] is invalid: string key path element is null",
+    ],
+  ])("rejects a null %s with the invalid-path error", (_name, op, message) => {
+    expect(() => applyOp(fresh(queenstownTrip), [op])).toThrow(
+      expect.objectContaining({ code: "ot_path_invalid", message }),
+    );
+  });
+});

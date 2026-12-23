@@ -12,9 +12,10 @@
 // STRICTER than live, on purpose, to catch client bugs: a wrong od/ld, `oi` over an existing key
 // without `od`, and a delta past the end of a text are rejected (live accepts a wrong od silently);
 // a frame sent before `init` is ignored and reported (live answered an early `hs` in one run and
-// not in another, so it is undefined).
-// Unknown: the wording of any refusal (random here, so nothing can match on it), what a subscribe returns on a socket with a bad cookie or for an unknown trip (answered
-// here with an error), how a delete answers a refused session or unknown trip (given the same 200
+// not in another, so it is undefined); a subscribe with a bad cookie is refused (live returned the
+// whole trip in one run).
+// Unknown: the wording of any refusal (random here, so nothing can match on it), what a subscribe
+// returns for an unknown trip (answered here with an error), how a delete answers a refused session or unknown trip (given the same 200
 // here), whether a placeCount change is pushed to subscribers (here it is not), and the first
 // default heading.
 // Still assumed: rate limiting as a bare {code:4001}, and new trips having empty budget and journal.
@@ -307,7 +308,12 @@ export class FakeWanderlog {
     ws.on("error", () => undefined);
     ws.on("close", () => this.sockets.delete(ws));
     ws.on("message", (raw) => {
-      const frame = JSON.parse(rawText(raw)) as Frame;
+      const frame = parseFrame(rawText(raw));
+      if (frame === null) {
+        this.problems.push(`malformed frame ${rawText(raw)}`);
+        ws.close();
+        return;
+      }
       if (!greeted) return void this.problems.push(`frame before init ${rawText(raw)}`);
       queue = queue.then(async () => {
         if (frame.a === "hs") {
@@ -349,9 +355,15 @@ export class FakeWanderlog {
     frame: Frame,
     send: (frame: object) => void,
   ): Promise<void> {
-    const { d: tripKey, v: sentVersion, op: sentOps } = frame;
-    if (tripKey === undefined || sentVersion === undefined || sentOps === undefined) {
-      const missing = (["d", "v", "op"] as const).filter((field) => frame[field] === undefined);
+    const { d: tripKey, v: sentVersion, seq, op: sentOps } = frame;
+    if (
+      tripKey === undefined ||
+      sentVersion === undefined ||
+      seq === undefined ||
+      sentOps === undefined
+    ) {
+      const fields = ["d", "v", "seq", "op"] as const;
+      const missing = fields.filter((field) => frame[field] === undefined);
       const message = `op frame without ${missing.join(", ")}`;
       this.problems.push(`rejected op: ${message}`);
       send({ ...frame, c: "TripPlans", error: { code: "ERR_OT_OP_NOT_APPLIED", message } });
@@ -403,7 +415,7 @@ export class FakeWanderlog {
         refuse("ERR_UNKNOWN_ERROR", "Conflict from simultaneous commit");
         return;
       }
-      const commit = { ops: fault?.kind === "lose" ? [] : ops, src: session, seq: must(frame.seq) };
+      const commit = { ops: fault?.kind === "lose" ? [] : ops, src: session, seq };
       const version = this.commit(tripKey, commit);
       if (fault?.kind === "store_twice") trip.doc = applyStrict(trip.doc, ops);
       record.accepted = true;
@@ -632,6 +644,15 @@ interface CreateTripBody {
   title: string | null;
   privacy: string;
 }
+
+/** Null for text that is not JSON, and for a bare `null`: neither is a frame. */
+const parseFrame = (text: string): Frame | null => {
+  try {
+    return JSON.parse(text) as Frame | null;
+  } catch {
+    return null;
+  }
+};
 
 // The real error texts are unknown (logs mask them), so no client may match on the fake's
 const unknownWording = () => `made-up error ${randomUUID()}`;
