@@ -7,7 +7,7 @@ import { listExpenses } from "../../src/tools/list-expenses.ts";
 import { removeExpense } from "../../src/tools/remove-expense.ts";
 import { editExpense } from "../../src/tools/edit-expense.ts";
 import { budgetTrip } from "../fixtures/budget-trip.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);

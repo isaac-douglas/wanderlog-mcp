@@ -5,7 +5,7 @@ import type { TripPlan } from "../../src/types.ts";
 import { editNote, findEditTargets } from "../../src/tools/edit-note.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);

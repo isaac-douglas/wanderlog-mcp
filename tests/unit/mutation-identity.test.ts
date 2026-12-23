@@ -5,7 +5,7 @@ import { addPlace } from "../../src/tools/add-place.ts";
 import { annotatePlace } from "../../src/tools/annotate-place.ts";
 import { removePlace } from "../../src/tools/remove-place.ts";
 import type { PlaceBlock, TripPlan } from "../../src/types.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function deferred() {
   let resolve!: () => void;

@@ -3,7 +3,7 @@ import type { AppContext } from "../../src/context.ts";
 import { WanderlogNotFoundError } from "../../src/errors.ts";
 import { getGuide } from "../../src/tools/get-guide.ts";
 import type { TripPlan } from "../../src/types.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function tripFixture(): TripPlan {
   return {

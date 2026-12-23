@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { FakeWanderlog, SESSION_SECRET } from "../support/fake-wanderlog.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 // src/index.ts starts on import, so each test imports it afresh with the process
 // boundary (stdio, signals, exit, stderr) replaced.

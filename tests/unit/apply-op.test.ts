@@ -6,7 +6,7 @@ import { WanderlogError } from "../../src/errors.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
 import type { PlaceBlock, Section, TripPlan } from "../../src/types.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);

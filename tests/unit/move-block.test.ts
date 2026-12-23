@@ -4,7 +4,7 @@ import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { moveBlock, moveBlockInputSchema } from "../../src/tools/move-block.ts";
 import type { PlaceBlock, TripPlan } from "../../src/types.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function place(id: number, name: string): PlaceBlock {
   return {

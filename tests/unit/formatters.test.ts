@@ -3,7 +3,7 @@ import { formatBlockLine, formatTrip, formatTripList } from "../../src/formatter
 import type { Block, Section, TripPlan, TripPlanSummary } from "../../src/types.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { resolveDay } from "../../src/resolvers/day.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 describe("formatTripList", () => {
   const trips: TripPlanSummary[] = [

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { deleteTrip } from "../../src/tools/delete-trip.ts";
 import type { TripPlan } from "../../src/types.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 interface Calls {
   deletedKey?: string;
@@ -19,7 +19,7 @@ function makeFakeContext(
   const ctx = {
     rest: {
       deleteTrip(tripKey: string) {
-        if (opts.deleteThrows) throw opts.deleteThrows;
+        if (opts.deleteThrows) return Promise.reject(opts.deleteThrows);
         calls.deletedKey = tripKey;
         return Promise.resolve();
       },

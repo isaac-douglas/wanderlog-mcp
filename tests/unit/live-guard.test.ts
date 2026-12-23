@@ -19,7 +19,7 @@ import {
 } from "../support/live.ts";
 import { startSeededFake } from "../support/seeded-fake.ts";
 import { shapeOf } from "../support/shape.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 const ME = 4242;
 const USER = { id: ME, username: "traveller" };

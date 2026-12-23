@@ -9,7 +9,7 @@ import { addJournal } from "../../src/tools/add-journal.ts";
 import { editJournal } from "../../src/tools/edit-journal.ts";
 import { removeJournal } from "../../src/tools/remove-journal.ts";
 import { journalTrip } from "../fixtures/journal-trip.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);

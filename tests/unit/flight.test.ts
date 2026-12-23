@@ -12,7 +12,7 @@ import { addFlight } from "../../src/tools/add-flight.ts";
 import { editFlight } from "../../src/tools/edit-flight.ts";
 import type { FlightBlock, TripPlan } from "../../src/types.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
-import { must } from "../support/lint-a.js";
+import { must } from "../support/must.ts";
 
 function makeFakeContext(trip: TripPlan) {
   const entry: Pick<CacheEntry, "snapshot" | "version" | "geos"> = {
