@@ -46,7 +46,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - If it can't be confirmed, say so plainly in the tool result; never report success.
 - Never auto-revert or "repair" content we didn't write (could be another editor's change).
 - Measure added latency before deciding whether to check every write or only after signs of concurrency.
-- move_place checks only our local copy after a move, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here.
+- move_place, sort_day, reorder_places, reorder_sections, delete_section, update_trip_dates, add_place, annotate_place, remove_place, remove_note, remove_expense, remove_journal and edit_flight check only our local copy after a write, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here. Suggested fix: `submitOp` invalidates whenever the callback throws after a successful submit.
 - Test with the fake server's opt-in lost-ack / applied-but-rejected / stored-twice controls, then live.
 
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
@@ -72,7 +72,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - ot/apply.ts:28 errors expose internal ShareDB paths.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
 - Cosmetic: "1 items", "1 days".
-- Raw IDs/paths reach the LLM: `block #<id>` (annotate-place.ts:89,103; add-expense.ts:88), ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
+- Raw IDs/paths reach the LLM: `block #<id>` (annotate-place.ts:89,103), ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
 - RestClient never checks `success`: a 200 with success:false passes for delete and currency calls.
 - Bare `{code}` frames fail all pending ops without checking seq (invariant 10).
 - probe.mjs sends WANDERLOG_COOKIE unnormalized (no connect.sid= prefix for the .env.example form).
@@ -113,8 +113,45 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 - "remove_journal deletes the stop" failed: the stop was still there when read back. It passed in the first two runs. Cause unknown; a lost write by the service or a stale read are candidates. Investigate with the write-verification work.
 
+## Trip membership and leaving, 2026-12-23
+
+- Observed live: `ownTripPlans` in `GET /api/tripPlans/home` includes trips the account only edits, so being listed there does not mean owning the trip. Compare the entry's `user.id`, or the trip's `userId`, with the signed-in user.
+- Observed live: "Leave trip" sends the same `DELETE /api/tripPlans/{key}` as deleting a trip (from the site's code). Sent by a member who does not own the trip, it only removes them (seen twice): the trip and its other members stay intact. The one-off script that did this is in git history (`scripts/account-cleanup.mjs`).
+- Strongly suggested by two runs: a signed-in `GET /api/tripPlans/{editKey}` by a non-member adds them back as an editor, as if they had opened an edit link, and its response still shows them absent. An account was gone right after leaving, then a member again seconds after one such read; leaving again without that read worked. We found no explicit join request in the site's code. So never read a trip to check that someone left it: check the account's trip lists.
+- Likely consequence for this server: `wanderlog_get_trip` (and any tool that loads a trip) on someone else's edit key would join the user to their trip. Whether the ShareDB subscribe does the same as the REST read is untested.
+- Observed live: a trip can be read with its key alone, without signing in, and each such read raises `viewCount`.
+- BUG: `wanderlog_delete_trip` (src/tools/delete-trip.ts) never checks who owns the trip. On a trip the user only edits it would presumably leave the trip, yet report it as deleted. Fix with the `success: false` work.
+
 ## Found while applying the strictest lint set (behaviour left as it was)
 
 - `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
 - tools/create-trip.ts: a geo with a state but no country is labelled "Town, State, null" (or "undefined").
 - formatters/trip-summary.ts: a hotel with no check-out prints "null" (the "out null" bug above).
+
+## Bugs found while covering shared code, places and notes tools (marked `it.fails`)
+
+- tools/edit-note.ts:84 `matchInDelta` takes offsets from a lower-cased copy; "İ" lower-cases to two units, so edit_note after one replaces the wrong characters
+- tools/remove-place.ts:67 an ambiguous reply counts the candidates `resolvePlaceRef` kept (10 at most), not the matches
+- tools/remove-place.ts:106 a place removed from the untitled list is reported as from "normal" (the section type), a name no tool accepts
+- tools/shared.ts `findBlockTargetSection` and tools/add-place.ts: a section heading two lists share is reported as "not found" (add_note, add_place; add_checklist shares the code)
+- tools/annotate-place.ts given only end_time or only start_time checks it against nothing, so it can save a backwards time range and report success
+- tools/edit-note.ts `matchInDelta` stops at the first match in a note: with two matches in one note it changes the first and reports success, though the description promises to act only on a single match
+- Already listed under invariant 2, now with a test: annotate_place names a block that is not a place "block #<id>"
+- Open question, no test: add_place and annotate_place save an end_time given alone but leave it out of the reply, and add_place's schema says end_time is "Only used with start_time"
+- Test follow-up: move the hand-made `AppContext`s in tests/unit onto tests/support/tool-context.ts, add-checklist.test.ts first (its `applyLocalOp` does nothing)
+
+## Bugs found while covering bookings, budget and journal tools (marked `it.fails`)
+
+- tools/journal-shared.ts `findTripPlaces` matches by substring only: with "Castle" and "Castle Cafe" in a trip, `add_journal` can never pick "Castle" (it has no other filter)
+- tools/edit-expense.ts `new_amount` / `new_currency` on an expense with no `amount` object fails: the op reaches into the missing object (hypothetical data, `types.ts` says it is optional)
+- tools/edit-flight.ts a stored `depart` / `arrive` that is a string is spread into `{"0": …}` and written back, both by an edit that leaves it alone and by one that changes that endpoint (hypothetical data)
+- tools/add-journal.ts, edit-journal.ts, add-expense.ts, edit-expense.ts accept impossible dates (2026-02-30), and the journal tools impossible times (99:99, 25:61); each reports success
+
+## Bugs found while covering search, section and ordering tools (marked `it.fails`)
+
+- tools/search-guides.ts `response_format` says `detailed` adds blurb, like_count and edited_at; concise replies already carry them (and url).
+- Already listed above, now with a test: create_trip's "Town, State, null", and update_section calling an unheaded default list a "system section".
+- tools/create-trip.ts: a create that returns no key is reported as success, "(0 days). Key: ".
+- tools/search-hotels.ts `aggregateFacets`: an offer whose amount arrives as null is counted in all four price buckets, each with null bounds.
+- A list with no heading is named by its type, "normal" (move_block replies, delete_section and update_section refusals), not "(untitled)".
+- Already listed above, now with a test: "Notes" counts as a custom list in reorder_sections.
