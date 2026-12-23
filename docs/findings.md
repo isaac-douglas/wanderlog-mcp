@@ -5,10 +5,10 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 ## Order of work
 
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
-2. `src/tools` to 100% coverage, lowering the mutation baseline.
+2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes, in this order: cookie leak; `{ops}` rich text ignored; `success: false` and expired logins; duplicate and conflicting ops; write verification; the rest.
 4. Remaining gaps (#2-#5, #8, #9, #11-#15).
-5. MCP: annotations on every tool, failed auth probe not cached, exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
+5. MCP: failed auth probe not cached, exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
 
@@ -118,7 +118,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - Observed live: `ownTripPlans` in `GET /api/tripPlans/home` includes trips the account only edits, so being listed there does not mean owning the trip. Compare the entry's `user.id`, or the trip's `userId`, with the signed-in user.
 - Observed live: "Leave trip" sends the same `DELETE /api/tripPlans/{key}` as deleting a trip (from the site's code). Sent by a member who does not own the trip, it only removes them (seen twice): the trip and its other members stay intact. The one-off script that did this is in git history (`scripts/account-cleanup.mjs`).
 - Strongly suggested by two runs: a signed-in `GET /api/tripPlans/{editKey}` by a non-member adds them back as an editor, as if they had opened an edit link, and its response still shows them absent. An account was gone right after leaving, then a member again seconds after one such read; leaving again without that read worked. We found no explicit join request in the site's code. So never read a trip to check that someone left it: check the account's trip lists.
-- Likely consequence for this server: `wanderlog_get_trip` (and any tool that loads a trip) on someone else's edit key would join the user to their trip. Whether the ShareDB subscribe does the same as the REST read is untested.
+- Likely consequence for this server: `wanderlog_get_trip` (and any tool that loads a trip) on someone else's edit key would join the user to their trip. Whether the ShareDB subscribe does the same as the REST read is untested. `get_trip` and the other tools that only load a trip still declare `readOnlyHint`, as they edit nothing.
 - Observed live: a trip can be read with its key alone, without signing in, and each such read raises `viewCount`.
 - BUG: `wanderlog_delete_trip` (src/tools/delete-trip.ts) never checks who owns the trip. On a trip the user only edits it would presumably leave the trip, yet report it as deleted. Fix with the `success: false` work.
 
