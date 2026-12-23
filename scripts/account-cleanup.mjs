@@ -6,23 +6,28 @@
 // and the server tells them apart by who is signed in. So the checks that the account does not own
 // the trip are what keeps it from being trashed: never weaken them.
 //
+// After that request nothing may read the trip by its key. A signed-in read of an edit key appears
+// to add a reader who is not a member back to the trip, and to answer from before doing so, so a
+// check that reads the trip undoes the removal and reports it done. Only the account's own lists
+// can be checked from here: look at the trip and its members from outside.
+//
 // Exit codes:
-//   0  dry run passed, or removal verified: not listed, not a member, owner and members unchanged
-//   1  aborted before the removal request, or the reads show it failed, changed other members, or
-//      left the trip marked deleted
-//   2  the account lost access, so whether the trip and its other members are intact is unknown
-//      (a deleted trip looks the same): ask the owner
-//   3  inconclusive after the removal request: check by hand before running again
+//   0  dry run passed, or after the removal request both reads of the account's lists lack the trip
+//   1  aborted before the removal request
+//   3  inconclusive after the removal request (trip still listed, or a read failed): check by hand
+
+import { setTimeout as sleep } from "node:timers/promises";
 
 const BASE_URL = "https://wanderlog.com";
 const TEST_USERNAME = "mcptest20261222";
 const LISTS = ["ownTripPlans", "friendsPrivateSharedTripPlans", "friendsTripPlans"];
-// At most 8 + MAX_TRIP_READS requests, so 180 s: well inside the workflow's job timeout, which
+// At most 8 + MAX_TRIP_READS requests and one wait, so 185 s: well inside the workflow's job timeout, which
 // must never end a run between the removal and its check
 const MAX_TRIP_READS = 10;
 const TIMEOUT_MS = 10_000;
-const NOT_VERIFIED = 1;
-const ACCESS_LOST = 2;
+// Between the two reads of the lists after the removal, in case the first one lags
+const WAIT_MS = 5_000;
+const NOT_SENT = 1;
 const INCONCLUSIVE = 3;
 const USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
@@ -32,7 +37,7 @@ let removalAttempted = false;
 // Everything read from a response stays unknown until the code has checked it
 /** @typedef {{ id?: unknown, key?: unknown, keyType?: unknown, user?: { id?: unknown } | null }} Entry */
 /** @typedef {Entry & { id: number, key: string }} Listed */
-/** @typedef {{ id?: unknown, userId?: unknown, editors?: unknown, contributors?: unknown, deletedAt?: unknown }} Trip */
+/** @typedef {{ id?: unknown, userId?: unknown, editors?: unknown, contributors?: unknown }} Trip */
 /**
  * @typedef {{ success?: unknown, tripPlan?: Trip | null,
  *   user?: { id?: unknown, username?: unknown } | null, [list: string]: unknown }} Body
@@ -97,7 +102,13 @@ export function client({ cookie, baseUrl = BASE_URL, timeoutMs = TIMEOUT_MS }) {
   }
 
   return {
-    get: (/** @type {string} */ path) => send("GET", path),
+    get(/** @type {string} */ path) {
+      // See the header: reading the trip after the removal request would undo it
+      if (removalAttempted && path !== "/api/user" && path !== "/api/tripPlans/home") {
+        throw new Abort("refusing to read a trip after the removal request");
+      }
+      return send("GET", path);
+    },
     /**
      * The only write. For the owner this same request trashes the trip.
      * @param {{ userId: number, ownerId: number, key: string }} facts
@@ -175,17 +186,12 @@ function membership(value, userId) {
   const trip = /** @type {Trip} */ (value);
   const editors = memberIds(trip.editors);
   const contributors = memberIds(trip.contributors);
-  const others = (/** @type {number[]} */ ids) =>
-    [...new Set(ids.filter((id) => id !== userId))].sort();
   return {
     ownerId: /** @type {number} */ (trip.userId),
     member: editors.includes(userId) || contributors.includes(userId),
     editor: editors.includes(userId),
     ownerIsEditor: editors.includes(/** @type {number} */ (trip.userId)),
-    hasEditors: trip.editors !== undefined,
-    hasContributors: trip.contributors !== undefined,
-    otherIds: others([...editors, ...contributors]),
-    others: JSON.stringify([others(editors), others(contributors)]),
+    otherIds: [...new Set([...editors, ...contributors].filter((id) => id !== userId))],
   };
 }
 
@@ -256,59 +262,38 @@ async function confirmNotOwner(api, firstUserId, match, log) {
 }
 
 /**
- * Only fresh reads say what happened: the response to the DELETE is not proof either way.
+ * The response to the DELETE is not proof either way. Never reads the trip itself: see the header.
  * @param {Api} api
  * @param {Awaited<ReturnType<typeof confirmNotOwner>>} before
+ * @param {number} waitMs
  * @param {Log} log
  */
-async function verify(api, before, log) {
-  const { userId } = before;
-  const listed = (await readLists(api)).some((t) => t.id === before.id || t.key === before.key);
-  const response = await readTrip(api, before.key);
-  // A session that died would show empty lists and refuse the trip, which looks like success
+async function verify(api, before, waitMs, log) {
+  const isListed = async () =>
+    (await readLists(api)).some((t) => t.id === before.id || t.key === before.key);
+  const first = await isListed();
+  await sleep(waitMs);
+  const second = await isListed();
+  // A session that died could be shown empty lists, which looks like success
   await readUser(api);
-  log(`trip still listed: ${String(listed)}`);
-  const unknown = (/** @type {number} */ code) => {
-    log("trip and other members intact: unknown");
-    return code;
-  };
-
-  if (succeeded(response)) {
-    const { tripPlan } = /** @type {Body} */ (response.body);
-    const after = membership(tripPlan, userId);
-    if (tripPlan?.id !== before.id) throw new Abort("a trip does not have its listed id");
-    log("trip still readable: true");
-    const trashed = Boolean(tripPlan.deletedAt);
-    log(`trip marked deleted: ${String(trashed)}`);
-    if (trashed) return NOT_VERIFIED;
-    log(`account still a member: ${String(after.member)}`);
-    if (after.member) return NOT_VERIFIED;
-    const missing =
-      (before.hasEditors && !after.hasEditors) ||
-      (before.hasContributors && !after.hasContributors);
-    log(`member lists missing: ${String(missing)}`);
-    if (missing) return unknown(INCONCLUSIVE);
-    const unchanged = after.ownerId === before.ownerId && after.others === before.others;
-    log(`owner and other members unchanged: ${String(unchanged)}`);
-    if (!unchanged) return NOT_VERIFIED;
-    return listed ? INCONCLUSIVE : 0;
-  }
-
-  const { status, body } = response;
-  const refused = status === 403 || status === 404 || (status === 200 && body?.success === false);
-  if (!refused) throw new Abort(`reading the trip afterwards failed (HTTP ${String(status)})`);
-  log("trip still readable: false");
-  if (listed) return unknown(INCONCLUSIVE);
-  log("account lost access: true");
-  return unknown(ACCESS_LOST);
+  log(`trip still listed, first read: ${String(first)}`);
+  log(`trip still listed, second read: ${String(second)}`);
+  return !first && !second;
 }
 
 /**
  * Returns the exit code.
  * @param {{ cookie: string | undefined, apply?: boolean, baseUrl?: string | undefined,
- *   timeoutMs?: number | undefined, log?: Log }} options
+ *   timeoutMs?: number | undefined, waitMs?: number, log?: Log }} options
  */
-export async function run({ cookie, apply = false, baseUrl, timeoutMs, log = console.log }) {
+export async function run({
+  cookie,
+  apply = false,
+  baseUrl,
+  timeoutMs,
+  waitMs = WAIT_MS,
+  log = console.log,
+}) {
   let sent = false;
   try {
     const api = client({ cookie, baseUrl, timeoutMs });
@@ -327,13 +312,14 @@ export async function run({ cookie, apply = false, baseUrl, timeoutMs, log = con
     const response = await pending;
     log(`removal request: HTTP ${String(response.status)}, success ${String(succeeded(response))}`);
 
-    const code = await verify(api, verified, log);
-    log(`removal verified: ${String(code === 0)}`);
-    return code;
+    const gone = await verify(api, verified, waitMs, log);
+    log(`account no longer lists the trip: ${String(gone)}`);
+    log("check the trip and its members from outside");
+    return gone ? 0 : INCONCLUSIVE;
   } catch (err) {
     log(`aborted: ${err instanceof Abort ? err.message : "unexpected error"}`);
     log(`removal request sent: ${String(sent)}`);
-    return sent ? INCONCLUSIVE : NOT_VERIFIED;
+    return sent ? INCONCLUSIVE : NOT_SENT;
   }
 }
 
