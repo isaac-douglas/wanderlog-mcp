@@ -117,3 +117,9 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
 - tools/create-trip.ts: a geo with a state but no country is labelled "Town, State, null" (or "undefined").
 - formatters/trip-summary.ts: a hotel with no check-out prints "null" (the "out null" bug above).
+
+## Bugs found while covering shared code, places and notes tools (marked `it.fails`)
+
+- tools/edit-note.ts:84 `matchInDelta` takes offsets from a lower-cased copy; "İ" lower-cases to two units, so edit_note after one replaces the wrong characters
+- tools/remove-place.ts:67 an ambiguous reply counts the candidates `resolvePlaceRef` kept (10 at most), not the matches
+- tools/remove-place.ts:106 a place removed from the untitled list is reported as from "normal" (the section type), a name no tool accepts
