@@ -216,7 +216,7 @@ function resolveUniqueBlock(trip: TripPlan, ref: string, label: string): PlaceRe
   return result.match;
 }
 
-function blockName(block: Block): string {
+export function blockName(block: Block): string {
   if (isPlaceBlock(block)) return block.place.name;
   if (block.type === "flight") {
     const flightInfo = "flightInfo" in block ? block.flightInfo : undefined;

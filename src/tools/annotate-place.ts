@@ -10,7 +10,7 @@ import {
   richTextEdit,
   toDelta,
 } from "../rich-text.js";
-import { isPlaceBlock, type PlaceBlock, type RichText } from "../types.js";
+import type { PlaceBlock, RichText } from "../types.js";
 import {
   assertBlockAtPath,
   buildNoteReplaceDelta,
@@ -20,8 +20,9 @@ import {
   submitOp,
   validateTimeInputs,
 } from "./shared.js";
+import { blockName } from "./move-block.js";
 import { extractDeltaText } from "./remove-note.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const annotatePlaceInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the place."),
@@ -119,21 +120,19 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       }
       if (resolved.kind === "ambiguous") {
         const lines = resolved.candidates.map((c, i) => {
-          const name = isPlaceBlock(c.block) ? c.block.place.name : `block #${String(c.block.id)}`;
+          const name = blockName(c.block);
           const loc = c.section.date ? `day ${c.section.date}` : c.section.heading || "untitled";
           return `  ${String(i + 1)}. ${name} (${loc})`;
         });
         return {
-          response: textResult(
+          response: errorResult(
             `Multiple places match "${args.place}":\n${lines.join("\n")}\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st ${args.place}").`,
           ),
         };
       }
 
       const blockId = resolved.match.block.id;
-      const placeName = isPlaceBlock(resolved.match.block)
-        ? resolved.match.block.place.name
-        : `block #${String(blockId)}`;
+      const placeName = blockName(resolved.match.block);
       const times = newTimes(args, resolved.match.block as Partial<PlaceBlock>, placeName);
 
       if (args.note) {

@@ -71,7 +71,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 4. tools/add-place.ts:199-241 failure between ops leaves a half-written place
 5. tools/add-place.ts:206 extra newline in note
 6. add-expense.ts:140, add-journal.ts:168, edit-journal.ts:90,175 fail if budget/journal absent (may not occur live)
-7. add-expense.ts:99, annotate-place.ts:100 ambiguous reply lacks isError
    Still unknown live: the rate-limit frame.
 
 ## Where the code breaks its own invariants (found while writing AGENTS.md)
@@ -80,7 +79,7 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 - ot/apply.ts:28 errors expose internal ShareDB paths.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
 - Cosmetic: "1 items", "1 days".
-- Raw IDs/paths reach the LLM: `block #<id>` (annotate-place.ts:89,103), ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
+- Raw IDs/paths reach the LLM: ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
 - Bare `{code}` frames fail all pending ops without checking seq (invariant 10).
 - probe.mjs sends WANDERLOG_COOKIE unnormalized (no connect.sid= prefix for the .env.example form).
 
@@ -140,7 +139,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 
 ## Bugs found while covering shared code, places and notes tools (marked `it.fails`)
 
-- Already listed under invariant 2, now with a test: annotate_place names a block that is not a place "block #<id>"
 - Test follow-up: move the hand-made `AppContext`s in tests/unit onto tests/support/tool-context.ts, add-checklist.test.ts first (its `applyLocalOp` does nothing)
 
 ## Bugs found while covering bookings, budget and journal tools (marked `it.fails`)

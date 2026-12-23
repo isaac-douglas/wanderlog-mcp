@@ -558,8 +558,7 @@ describe("ambiguous references", () => {
     expect(w.fake.ops).toEqual([]);
   });
 
-  // BUG (minor): annotate-place.ts and add-expense.ts omit isError on this response.
-  it.fails.each([
+  it.each([
     ["wanderlog_annotate_place", { place: "Castle", note: "x" }],
     ["wanderlog_add_expense", { amount: 1, description: "x", place: "Castle" }],
   ])("%s flags an ambiguous reference as an error", async (tool, args) => {

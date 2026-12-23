@@ -172,11 +172,10 @@ describe("addExpense: what is sent and said", () => {
 
     const { result, sent } = await add({ place: "Museum" }, trip);
 
-    // Whether it is flagged as an error is left open: it should be (a listed bug)
-    expect(reply(result).text).toBe(
-      success(
+    expect(reply(result)).toEqual(
+      failure(
         'Multiple places match "Museum":\n  1. Museum One (Places to visit)\n  2. Museum Two (untitled)\n  3. Museum Three (day 2026-05-04)\n\nRetry with a more specific reference.',
-      ).text,
+      ),
     );
     expect(sent).toEqual([]);
   });

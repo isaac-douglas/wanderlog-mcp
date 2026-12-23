@@ -300,11 +300,10 @@ describe("annotatePlace through the server", () => {
     ]);
   });
 
-  // BUG: a block without a place name is reported by its raw id, "block #111"
-  it.fails("does not show a block id in the reply", async () => {
+  it("does not show a block id in the reply", async () => {
     const w = await toolWorld();
     const result = await call(w, { place: "the flight", note: "Seat 3A" });
-    expect(result.text).not.toContain("block #");
+    expect(result.text).toContain("Updated TP202 flight in");
   });
 
   it.each<[string, Record<string, unknown>, string]>([
@@ -380,7 +379,7 @@ describe("annotatePlace through the server", () => {
 
     const result = await call(w, { place: "Castle", note: "x" });
 
-    // isError is left open: the lack of it is e2e bug 10
+    expect(result.isError).toBe(true);
     expect(result.text).toBe(
       'Multiple places match "Castle":\n  1. Castle (Places to visit)\n  2. Castle (Food)\n  3. Castle (untitled)\n  4. Castle (day 2026-05-04)\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st Castle").',
     );

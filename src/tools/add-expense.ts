@@ -3,9 +3,9 @@ import type { AppContext } from "../context.js";
 import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
-import { isPlaceBlock } from "../types.js";
+import { blockName } from "./move-block.js";
 import { generateBlockId, requireUserId, submitOp, requireDate } from "./shared.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addExpenseInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the expense to."),
@@ -84,14 +84,12 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
         const resolved = resolvePlaceRef(trip, args.place);
         if (resolved.kind === "ambiguous") {
           const lines = resolved.candidates.map((c, i) => {
-            const name = isPlaceBlock(c.block)
-              ? c.block.place.name
-              : `block #${String(c.block.id)}`;
+            const name = blockName(c.block);
             const loc = c.section.date ? `day ${c.section.date}` : c.section.heading || "untitled";
             return `  ${String(i + 1)}. ${name} (${loc})`;
           });
           return {
-            response: textResult(
+            response: errorResult(
               `Multiple places match "${args.place}":\n${lines.join("\n")}\n\nRetry with a more specific reference.`,
             ),
           };
