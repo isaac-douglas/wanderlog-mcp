@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   aggregateFacets,
   buildSearchBody,
@@ -9,6 +9,7 @@ import {
 import type { HotelSearchResult, LodgingOffer } from "../../src/types.ts";
 import type { AppContext } from "../../src/context.ts";
 import { must } from "../support/must.ts";
+import { failure, reply } from "../support/tool-context.ts";
 
 const GEO = {
   geo_id: 80,
@@ -697,5 +698,364 @@ describe("searchHotels (handler)", () => {
     // Essentials still present:
     expect(must(conciseJson.offers[0]).name).toBe("Hotel Pattaya");
     expect(must(conciseJson.offers[0]).deals).toHaveLength(1);
+  });
+});
+
+const STAY = { check_in: "2026-06-01", check_out: "2026-06-03" };
+const BOUNDS: [number, number, number, number] = [1, 2, 3, 4];
+
+/** The request for a search with no options. */
+const PLAIN_BODY = {
+  geoId: 80,
+  bounds: BOUNDS,
+  startDate: "2026-06-01",
+  endDate: "2026-06-03",
+  adultCount: 2,
+  roomCount: 1,
+  childrenAges: [],
+  sortBy: "ratings",
+  sources: undefined,
+  filters: {
+    priceRange: null,
+    hotelClasses: null,
+    minGuestRating: null,
+    propertyTypes: { lodgingTypes: null, accommodationTypes: null },
+    hotelOrVacationRental: "both",
+    amenities: null,
+    minBedsInRoom: null,
+    propertyName: "",
+    vacationRentalFilters: { amenities: [] },
+  },
+};
+
+const bare = (name: string, extra: Partial<LodgingOffer> = {}): LodgingOffer => ({
+  lodging: {
+    id: { type: "google", lodgingId: name },
+    name,
+    location: { latitude: 1, longitude: 2 },
+  },
+  ...extra,
+});
+
+/** A handler context that records what the hotel search was asked. */
+function searching(pages: { isComplete: boolean; offers: LodgingOffer[] }[] = []) {
+  const bodies: unknown[] = [];
+  const ctx = handlerCtx({
+    searchLodgings: (body) => {
+      bodies.push(body);
+      return Promise.resolve(
+        pages[Math.min(bodies.length, pages.length) - 1] ?? { isComplete: true, offers: [] },
+      );
+    },
+  });
+  return { ctx, bodies };
+}
+
+describe("search_hotels request and reply", () => {
+  it("fills in every default in the request", () => {
+    expect(
+      buildSearchBody(
+        { ...STAY, geo_id: 80 },
+        { geo_id: 80, name: "Pattaya", country: null, bounds: BOUNDS },
+      ),
+    ).toEqual(PLAIN_BODY);
+  });
+
+  it("sends the defaults and reports an empty result in full", async () => {
+    const { ctx, bodies } = searching();
+
+    const result = await searchHotels(ctx, { geo_id: 80, ...STAY });
+
+    expect(bodies).toEqual([PLAIN_BODY]);
+    expect(JSON.parse(must(result.content[0]).text)).toStrictEqual({
+      geo: { geo_id: 80, name: "Pattaya", country: null, bounds: BOUNDS },
+      alternative_geos: [],
+      currency: "USD",
+      complete: true,
+      total_results: 0,
+      returned: 0,
+      applied_filters: {},
+      available_filters: {
+        hotel_classes: {},
+        amenities: {},
+        lodging_types: {},
+        accommodation_types: {},
+        sources: {},
+        price_buckets: [],
+      },
+      offers: [],
+    });
+  });
+
+  it("returns ten offers unless told otherwise", async () => {
+    const offers = Array.from({ length: 11 }, (_, i) => makeOffer(String(i)));
+    const { ctx } = searching([{ isComplete: true, offers }]);
+
+    const result = await searchHotels(ctx, { geo_id: 80, ...STAY });
+
+    expect(JSON.parse(must(result.content[0]).text)).toMatchObject({
+      total_results: 11,
+      returned: 10,
+    });
+  });
+
+  it("echoes every filter it was given", async () => {
+    const filters = {
+      price_range: [50, 500] as [number, number],
+      hotel_classes: [4],
+      min_guest_rating: 0,
+      lodging_types: ["hotel"],
+      accommodation_types: ["entire_place"],
+      hotel_or_vacation_rental: "rental" as const,
+      amenities: ["pool"],
+      min_beds_in_room: 2,
+      property_name: "Hyatt",
+      vacation_rental_amenities: ["kitchen"],
+      sources: ["expedia"],
+    };
+    const { ctx } = searching();
+
+    const result = await searchHotels(ctx, { geo_id: 80, ...STAY, ...filters });
+
+    expect((JSON.parse(must(result.content[0]).text) as HotelSearchResult).applied_filters).toEqual(
+      filters,
+    );
+  });
+
+  it("leaves an empty property name out of the applied filters", async () => {
+    const { ctx } = searching();
+
+    const result = await searchHotels(ctx, { geo_id: 80, ...STAY, property_name: "" });
+
+    expect((JSON.parse(must(result.content[0]).text) as HotelSearchResult).applied_filters).toEqual(
+      {},
+    );
+  });
+
+  it("labels an empty result with the configured currency", async () => {
+    const { ctx } = searching();
+    Object.assign(ctx.config, { defaultCurrency: "CHF" });
+
+    const result = await searchHotels(ctx, { geo_id: 80, ...STAY });
+
+    expect((JSON.parse(must(result.content[0]).text) as HotelSearchResult).currency).toBe("CHF");
+  });
+
+  it("asks again after 800 ms while the search is incomplete", async () => {
+    vi.useFakeTimers();
+    const { ctx, bodies } = searching([
+      { isComplete: false, offers: [] },
+      { isComplete: true, offers: [] },
+    ]);
+
+    const done = searchHotels(ctx, { geo_id: 80, ...STAY });
+    await vi.advanceTimersByTimeAsync(799);
+    expect(bodies).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+
+    expect(bodies).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
+  it.each([
+    [
+      "both destination and geo_id",
+      { destination: "Pattaya", geo_id: 80, ...STAY },
+      "Pass exactly one of destination or geo_id.",
+    ],
+    [
+      "a same-day stay",
+      { geo_id: 80, check_in: "2026-06-01", check_out: "2026-06-01" },
+      "check_out (2026-06-01) must be after check_in (2026-06-01)",
+    ],
+    [
+      "an unknown destination",
+      { destination: "Atlantis", ...STAY },
+      'No geo found matching "Atlantis"\n\nTry a more specific name (include the country) or pass an explicit geo_id from a prior search.\n\nNext steps:\n• Retry wanderlog_search_hotels with a more specific destination string (include the country or region).',
+    ],
+  ])("refuses %s", async (_case, args, message) => {
+    const { ctx, bodies } = searching();
+
+    expect(reply(await searchHotels(ctx, args))).toEqual(failure(message));
+    expect(bodies).toEqual([]);
+  });
+
+  it("refuses a geo with no map bounds", async () => {
+    const ctx = handlerCtx({
+      getGeo: () => Promise.resolve({ id: 7, name: "Nowhere", countryName: "Atlantis" }),
+    });
+
+    expect(reply(await searchHotels(ctx, { geo_id: 7, ...STAY }))).toEqual(
+      failure("Geo 7 (Nowhere) has no bounds; cannot search lodgings."),
+    );
+  });
+});
+
+describe("resolveGeo shape", () => {
+  it("keeps each candidate's country and bounds, and treats no popularity as least", async () => {
+    const { resolveGeo } = await import("../../src/tools/search-hotels.ts");
+    const at = { latitude: 0, longitude: 0 };
+    const ctx = fakeCtx({
+      geoAutocomplete: () =>
+        Promise.resolve([
+          { id: 1, name: "Obscure", ...at },
+          { id: 2, name: "Top", popularity: 9, ...at },
+          { id: 3, name: "Second", popularity: 5, countryName: "Laos", bounds: BOUNDS, ...at },
+        ]),
+    });
+
+    expect(await resolveGeo(ctx, { destination: "x" })).toEqual({
+      geo: { geo_id: 2, name: "Top", country: null, bounds: null },
+      alternative_geos: [
+        { geo_id: 3, name: "Second", country: "Laos", bounds: BOUNDS },
+        { geo_id: 1, name: "Obscure", country: null, bounds: null },
+      ],
+    });
+  });
+
+  it("reads country and bounds from an explicit geo", async () => {
+    const { resolveGeo } = await import("../../src/tools/search-hotels.ts");
+    const ctx = fakeCtx({
+      getGeo: () =>
+        Promise.resolve({ id: 80, name: "Pattaya", countryName: "Thailand", bounds: BOUNDS }),
+    });
+
+    expect((await resolveGeo(ctx, { geo_id: 80 })).geo).toEqual({
+      geo_id: 80,
+      name: "Pattaya",
+      country: "Thailand",
+      bounds: BOUNDS,
+    });
+  });
+});
+
+describe("offer projection edges", () => {
+  it("defaults the missing parts of a deal and a property", () => {
+    const priceRate = { amount: 10, currencyCode: "USD", site: "Google", bookingUrl: "u" };
+    const offer = bare("x", { priceRates: [], priceRate });
+    offer.lodging.images = [];
+
+    expect(projectOffer(offer)).toStrictEqual({
+      name: "x",
+      url: "u",
+      rating: null,
+      rating_count: null,
+      price_min: 10,
+      price_max: 10,
+      currency: "USD",
+      location: { lat: 1, lng: 2 },
+      thumbnail: null,
+      deals: [
+        { vendor: "Google", price: 10, url: "u", free_cancellation: false, member_deal: false },
+      ],
+      amenities: [],
+      hotel_class: null,
+      lodging_type: null,
+      accommodation_type: null,
+    });
+    expect(aggregateFacets([offer]).sources).toEqual({ Google: 1 });
+  });
+
+  it("links the first of two equally cheap deals", () => {
+    const offer = bare("x", { priceRates: [rate(10, "First"), rate(10, "Second")] });
+
+    expect(projectOffer(offer).url).toBe("https://example.com/first");
+  });
+
+  it.each([
+    ["no rate field", bare("h1")],
+    ["an empty rate list", bare("h1", { priceRates: [] })],
+  ])("rejects an offer with %s", (_case, offer) => {
+    expect(() => projectOffer(offer)).toThrow(
+      expect.objectContaining({
+        message: "Lodging offer h1 has no priceRate(s)",
+        code: "missing_price_rate",
+      }) as Error,
+    );
+  });
+});
+
+describe("price buckets", () => {
+  const priced = (amounts: number[]) =>
+    amounts.map((amount) => bare(String(amount), { priceRates: [rate(amount, "Google")] }));
+
+  it("splits unsorted prices at the quartiles", () => {
+    const f = aggregateFacets(priced([80, 10, 50, 30, 70, 20, 60, 40]));
+
+    expect(f.price_buckets).toEqual([
+      { min: 10, max: 30, count: 2 },
+      { min: 30, max: 50, count: 2 },
+      { min: 50, max: 70, count: 2 },
+      { min: 70, max: null, count: 2 },
+    ]);
+  });
+
+  it("buckets only the offers that have a price, taken from either rate field", () => {
+    const f = aggregateFacets([
+      bare("none"),
+      bare("single", { priceRates: [], priceRate: rate(40, "Google") }),
+    ]);
+
+    expect(f.sources).toEqual({ Google: 1 });
+    expect(f.price_buckets).toEqual([
+      { min: 40, max: 40, count: 0 },
+      { min: 40, max: 40, count: 0 },
+      { min: 40, max: 40, count: 0 },
+      { min: 40, max: null, count: 1 },
+    ]);
+  });
+
+  it("passes amounts that arrive as null through to the bounds", () => {
+    const wire = JSON.parse('{"amount":null,"currencyCode":"USD","site":"G","bookingUrl":"u"}') as
+      | ReturnType<typeof rate>;
+
+    const f = aggregateFacets([bare("x", { priceRate: wire })]);
+
+    expect(f.price_buckets).toEqual([
+      { min: null, max: null, count: 1 },
+      { min: null, max: null, count: 1 },
+      { min: null, max: null, count: 1 },
+      { min: null, max: null, count: 1 },
+    ]);
+  });
+});
+
+describe("pollSearch waits", () => {
+  const poll = async (maxRetries: number, limit = 10) => {
+    const waits: number[] = [];
+    let calls = 0;
+    const result = await pollSearch({
+      fetchPage: () => {
+        calls++;
+        return Promise.resolve({ isComplete: false, offers: [makeOffer(String(calls))] });
+      },
+      limit,
+      maxRetries,
+      sleep: (ms) => {
+        waits.push(ms);
+        return Promise.resolve();
+      },
+    });
+    return { result, waits, calls };
+  };
+
+  it("waits between attempts but not after the last, and returns the latest page", async () => {
+    const { result, waits, calls } = await poll(3);
+
+    expect(calls).toBe(4);
+    expect(waits).toEqual([800, 800, 800]);
+    expect(result).toEqual({ offers: [makeOffer("4")], complete: false });
+  });
+
+  it("stops as soon as the page reaches the limit exactly", async () => {
+    expect((await poll(3, 1)).calls).toBe(1);
+  });
+
+  it("returns nothing when no attempt is allowed", async () => {
+    const { result, calls } = await poll(-1);
+
+    expect(calls).toBe(0);
+    expect(result).toEqual({ offers: [], complete: false });
   });
 });
