@@ -3,9 +3,14 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
-import { deltaPlainText, markdownToDelta, NOTE_MARKDOWN_HINT } from "../rich-text.js";
-import { isPlaceBlock, type PlaceBlock, type QuillDelta } from "../types.js";
-import { extractDeltaText } from "./remove-note.js";
+import {
+  deltaPlainText,
+  markdownToDelta,
+  NOTE_MARKDOWN_HINT,
+  richTextEdit,
+  toDelta,
+} from "../rich-text.js";
+import { isPlaceBlock, type PlaceBlock, type RichText } from "../types.js";
 import {
   assertBlockAtPath,
   buildNoteReplaceDelta,
@@ -14,6 +19,7 @@ import {
   submitOp,
   validateTimeInputs,
 } from "./shared.js";
+import { extractDeltaText } from "./remove-note.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const annotatePlaceInputSchema = {
@@ -59,6 +65,11 @@ interface Args {
   note?: string | undefined;
   start_time?: string | undefined;
   end_time?: string | undefined;
+}
+
+/** The text `note` is stored as: its last line is a list item only when newline-terminated. */
+function writtenText(note: string): string {
+  return deltaPlainText(markdownToDelta(`${normalizeNote(note)}\n`));
 }
 
 export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolResult> {
@@ -111,20 +122,17 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
           current.blockIndex,
           blockId,
         );
-        const textOps: Json0Op[] = [
-          {
-            p: [
-              "itinerary",
-              "sections",
-              current.sectionIndex,
-              "blocks",
-              current.blockIndex,
-              "text",
-            ],
-            t: "rich-text",
-            o: buildNoteReplaceDelta((target as { text?: QuillDelta }).text, args.note),
-          },
+        const path = [
+          "itinerary",
+          "sections",
+          current.sectionIndex,
+          "blocks",
+          current.blockIndex,
+          "text",
         ];
+        const stored = (target as { text?: RichText }).text;
+        const change = buildNoteReplaceDelta(toDelta(stored), args.note);
+        const textOps: Json0Op[] = [richTextEdit(path, stored, change)];
         await submit(textOps);
       }
 
@@ -167,7 +175,7 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       // Equality, not `includes`: an appended note still contains the new text.
       const noteText = normalizeNote(extractDeltaText(record.text));
       if (
-        (args.note && noteText !== normalizeNote(deltaPlainText(markdownToDelta(args.note)))) ||
+        (args.note && noteText !== normalizeNote(writtenText(args.note))) ||
         (args.start_time && record.startTime !== args.start_time) ||
         (args.end_time && record.endTime !== args.end_time)
       ) {

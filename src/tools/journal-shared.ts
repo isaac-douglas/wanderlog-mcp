@@ -1,4 +1,5 @@
-import type { JournalStop, PlaceData, QuillDelta, TripPlan } from "../types.js";
+import { deltaPlainText } from "../rich-text.js";
+import type { JournalStop, PlaceData, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
 import { nonEmpty } from "../guards.js";
 
@@ -11,11 +12,6 @@ export interface StopMatch {
 export interface StopFilters {
   title?: string | undefined;
   date?: string | undefined;
-}
-
-/** Flattens a QuillDelta to plain text. */
-function extractStopText(text: QuillDelta | undefined): string {
-  return (text?.ops ?? []).map((op) => (typeof op.insert === "string" ? op.insert : "")).join("");
 }
 
 /** The YYYY-MM-DD part of a stop's `dateTime`, or "" if absent. */
@@ -107,7 +103,7 @@ export function formatStop(stop: JournalStop): string {
   const title = nonEmpty(stop.title?.trim()) ?? nonEmpty(stop.place?.name) ?? "(untitled stop)";
   const when =
     typeof stop.dateTime === "string" ? stop.dateTime.replace("T", " ").slice(0, 16) : "(no date)";
-  const body = extractStopText(stop.text).trim();
+  const body = deltaPlainText(stop.text).trim();
   const bodyLabel = body ? ` — "${preview(body)}"` : "";
   return `${title} — ${when}${bodyLabel}`;
 }

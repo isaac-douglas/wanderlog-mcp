@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { WanderlogError } from "../errors.js";
-import { composeDelta, type DeltaOp } from "../rich-text.js";
+import { composeDelta, deltaOps, isRichText } from "../rich-text.js";
 import type { TripPlan } from "../types.js";
 
 export interface Json0Op {
@@ -71,14 +71,11 @@ function navigateParent(doc: JsonContainer, path: (string | number)[]): JsonCont
 function applyRichTextOp(parent: JsonContainer, key: string | number, payload: unknown): void {
   const target = Array.isArray(parent) ? parent[key as number] : parent[key as string];
 
-  if (!Array.isArray(payload)) return;
-  let current: DeltaOp[] = [];
-  if (target && typeof target === "object" && "ops" in (target as Record<string, unknown>)) {
-    const ops = (target as { ops: unknown }).ops;
-    if (Array.isArray(ops)) current = ops as DeltaOp[];
-  }
-
-  const newDelta = { ops: composeDelta(current, payload as DeltaOp[]) };
+  if (!isRichText(payload)) return;
+  // `{ops}` whatever the target's shape, as the server's rich-text type leaves it
+  const newDelta = {
+    ops: composeDelta(isRichText(target) ? deltaOps(target) : [], deltaOps(payload)),
+  };
   if (Array.isArray(parent)) {
     parent[key as number] = newDelta;
   } else {

@@ -34,6 +34,9 @@ export interface QuillDelta {
   }[];
 }
 
+/** What a stored rich-text field can hold: a delta, or its ops alone. Read it with `deltaOps`. */
+export type RichText = QuillDelta | NonNullable<QuillDelta["ops"]>;
+
 export interface PlaceBlock {
   id: number;
   type: "place";

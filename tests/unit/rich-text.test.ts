@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { applyOp } from "../../src/ot/apply.ts";
 import {
+  deltaOps,
   composeDelta,
   deltaPlainText,
   deltaToMarkdown,
   markdownToDelta,
+  NOTE_MARKDOWN_HINT,
 } from "../../src/rich-text.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { must } from "../support/must.ts";
@@ -397,5 +399,81 @@ describe("round trips that lose text or formatting", () => {
     // BUG: the closing * after an escaped \* is rejected, so both markers become text.
     const ops = [t("*", "italic"), t("a")];
     expect(markdownToDelta(deltaToMarkdown({ ops }))).toEqual(ops);
+  });
+});
+
+describe("brackets at the end of a URL", () => {
+  const wiki = "https://en.wikipedia.org/wiki/Alfama_(Lisbon)";
+  const link = (url: string) => ({ insert: url, attributes: { link: url } });
+
+  it.each<[string, string, object[]]>([
+    ["a balanced parenthesis", wiki, [link(wiki)]],
+    ["one in a sentence", `${wiki}.`, [link(wiki), { insert: "." }]],
+    ["one inside parentheses", `(${wiki})`, [{ insert: "(" }, link(wiki), { insert: ")" }]],
+    ["a balanced bracket", "https://a.io/?f[0]", [link("https://a.io/?f[0]")]],
+    [
+      "one inside square brackets",
+      "see https://a.io/x] now",
+      [{ insert: "see " }, link("https://a.io/x"), { insert: "] now" }],
+    ],
+    [
+      "punctuation after the surrounding one",
+      "(https://a.io/x?).",
+      [{ insert: "(" }, link("https://a.io/x"), { insert: "?)." }],
+    ],
+    [
+      "a Markdown link to such a URL",
+      `[Alfama](${wiki})`,
+      [{ insert: "Alfama", attributes: { link: wiki } }],
+    ],
+    [
+      "a Markdown link with an unmatched opening one",
+      "[a](https://a.io/(x)",
+      [{ insert: "a", attributes: { link: "https://a.io/(x" } }],
+    ],
+  ])("keeps or leaves out %s", (_what, markdown, ops) => {
+    expect(markdownToDelta(markdown)).toEqual(ops);
+  });
+
+  it.each([`[Alfama](${wiki})`, wiki])("reads %s back as written", (markdown) => {
+    expect(deltaToMarkdown({ ops: markdownToDelta(markdown) })).toBe(markdown);
+  });
+});
+
+describe("markers inside a span of the same format, and other literals", () => {
+  const italic = (insert: string) => ({ insert, attributes: { italic: true } });
+  const bold = (insert: string) => ({ insert, attributes: { bold: true } });
+
+  it.each<[string, string, object[]]>([
+    ["underscores inside italic stars", "*a _b_ c*", [italic("a _b_ c")]],
+    ["stars inside italic underscores", "_a *b* c_", [italic("a *b* c")]],
+    ["a star left after bold", "**a***", [bold("a"), { insert: "*" }]],
+    [
+      "a URL glued to a word, later in the line",
+      "a xhttps://a.io",
+      [{ insert: "a xhttps://a.io" }],
+    ],
+    [
+      "a URL inside a link's label",
+      "[see https://a.io](https://b.io)",
+      [{ insert: "see https://a.io", attributes: { link: "https://b.io" } }],
+    ],
+  ])("keeps %s", (_what, markdown, ops) => {
+    expect(markdownToDelta(markdown)).toEqual(ops);
+  });
+
+  it.each([undefined, null, {}])("reads no ops from %j", (value) => {
+    expect(deltaOps(value)).toEqual([]);
+  });
+});
+
+describe("the Markdown hint given to agents", () => {
+  it.each(["bold", "italic", "strike", "underline"])("shows %s as it is read", (format) => {
+    const example = new RegExp(`(\\*\\*|_|~~|<u>)${format}(\\*\\*|_|~~|</u>)`).exec(
+      NOTE_MARKDOWN_HINT,
+    );
+    expect(markdownToDelta(must(example)[0])).toEqual([
+      { insert: format, attributes: { [format]: true } },
+    ]);
   });
 });
