@@ -151,6 +151,9 @@ describe("resolveFlightIdentity", () => {
     ["A!", "7", { airline: { name: "A!" }, number: 7 }],
     ["!AB", "7", { airline: { name: "!AB" }, number: 7 }],
     ["AB!", "7", { airline: { name: "AB!" }, number: 7 }],
+    // A name and a code that were both given are kept, whatever the trip knows of either
+    ["Azores Air", "TP7", { airline: { iata: "TP", name: "Azores Air" }, number: 7 }],
+    ["TAP", "XX7", { airline: { iata: "XX", name: "TAP" }, number: 7 }],
     ["TP", "15a", { airline: { iata: "TP", name: "TAP" }, number: "15a" }],
   ])("reads airline %j flight %j", (airline, number, expected) => {
     expect(resolveFlightIdentity(trip(), airline, number)).toStrictEqual(expected);
