@@ -256,7 +256,7 @@ describe("ShareDBClient connect failures against a local server", () => {
 
     await expect(client.connect()).rejects.toMatchObject({
       code: "rate_limited",
-      message: "Wanderlog rejected the request (4001): Too many requests",
+      message: "Wanderlog rejected the request (4001): too many requests",
     });
     expect(internals(client).reconnectTimer).toBeUndefined();
     client.close();
@@ -270,7 +270,7 @@ describe("ShareDBClient connect failures against a local server", () => {
 
     await expect(client.connect()).rejects.toMatchObject({
       code: "ws_error",
-      message: "Handshake rejected",
+      message: "Wanderlog reported a WebSocket error",
     });
     client.close();
   });

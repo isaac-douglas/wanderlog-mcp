@@ -83,7 +83,6 @@ describe("RestClient requests", () => {
 
   it.each([
     [401, "auth_expired", WanderlogAuthError],
-    [403, "auth_expired", WanderlogAuthError],
     [404, "not_found", WanderlogNotFoundError],
     [500, "upstream_error", WanderlogError],
     [503, "upstream_error", WanderlogError],
@@ -96,10 +95,11 @@ describe("RestClient requests", () => {
   });
 
   it("reports a network failure with the method and path", async () => {
-    fetchSpy.mockRejectedValueOnce(new Error("ECONNRESET"));
+    const cause = Object.assign(new Error("made-up detail"), { code: "ECONNRESET" });
+    fetchSpy.mockRejectedValueOnce(new TypeError("fetch failed", { cause }));
     const error = await client.listTrips().catch((err: unknown) => err);
     expect(error).toBeInstanceOf(WanderlogNetworkError);
-    expect((error as Error).message).toBe("Request to GET /api/tripPlans/home failed: ECONNRESET");
+    expect((error as Error).message).toBe("Request to GET /api/tripPlans/home failed (ECONNRESET)");
   });
 
   it("reports a body that isn't JSON as a parse error", async () => {
@@ -135,18 +135,17 @@ describe("RestClient.listTrips", () => {
     expect(trips.map((t) => t.key)).toEqual(["own", "shared", "friend"]);
   });
 
-  // BUG: rest.ts never checks `success`, and live refuses an expired session with 200
-  // {success: false, error}, so it reads as an account with no trips
-  it.fails("does not report a refused request as an account with no trips", async () => {
+  it("does not report a refused request as an account with no trips", async () => {
     respondWith({ success: false, error: "made-up wording" });
-    await expect(client.listTrips()).rejects.toBeInstanceOf(WanderlogError);
+    respondWith({ success: true, user: { id: 1 } });
+    await expect(client.listTrips()).rejects.toMatchObject({ code: "refused" });
   });
 
-  // BUG: same. Assumed, not seen live: that a refused delete is answered like other refusals,
-  // in which case delete_trip reports a trip deleted when it was not
-  it.fails("does not report a refused delete as done", async () => {
+  // Assumed, not seen live: that a refused delete is answered like other refusals
+  it("does not report a refused delete as done", async () => {
     respondWith({ success: false, error: "made-up wording" });
-    await expect(client.deleteTrip("k")).rejects.toBeInstanceOf(WanderlogError);
+    respondWith({ success: true, user: { id: 1 } });
+    await expect(client.deleteTrip("k")).rejects.toMatchObject({ code: "refused" });
   });
 
   it("returns an empty list when the account has no trips", async () => {
@@ -489,7 +488,7 @@ describe("RestClient failure details", () => {
     [
       "an unreadable body",
       () => fetchSpy.mockResolvedValueOnce(new Response("<html>")),
-      /^Failed to parse JSON from \/api\/tripPlans\/home: .*JSON/,
+      /^Failed to parse JSON from \/api\/tripPlans\/home$/,
     ],
   ])("says where %s was", async (_case, arrange, message) => {
     arrange();

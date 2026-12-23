@@ -24,11 +24,12 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 2. Never expose raw IDs (`place_id`, section indices, ShareDB paths) to the LLM by default. Use natural references.
    - Note: they reach the LLM today: `block #<id>` (`annotate-place.ts:89,103`, `add-expense.ts:88`), ShareDB paths in `pathInvalid` errors (`ot/apply.ts`), and the `place_id` in "Place '…' not found" (`rest.ts` `getPlaceDetails`).
 3. Every REST response is `{success, payload}`. Always unwrap.
-   - Note: there is no `payload` key in `src/transport/rest.ts`. Data sits beside `success` under endpoint-specific keys (`user`, `tripPlan`, `data`, ...). Unwrap in `RestClient` and return the inner value. `RestClient` never checks `success`.
+   - Note: there is no `payload` key in `src/transport/rest.ts`. Data sits beside `success` under endpoint-specific keys (`user`, `tripPlan`, `data`, ...). Unwrap in `RestClient` and return the inner value.
+   - `RestClient.request` is the one place that checks `success`. A refusal is an explicit `false`, a 403 (except on `/api/user`), or, for a `DELETE`, an `error` without `success`. It then rechecks `GET /api/user` once (shared by calls refused together) to tell an expired login from an unknown trip or a refused action. Never match on or repeat Wanderlog's error text.
 4. Startup must surface auth errors clearly. The server stays alive (for hosting platform health checks) but every tool returns an auth-required error until valid credentials are provided.
-   - Note: this covers a failed auth probe (retried once on the first tool call). A missing or malformed `WANDERLOG_COOKIE` exits `src/index.ts` with status 1. `src/http.ts` authenticates each request instead.
-5. Cookie value must never appear in tool responses, logs, or error messages.
-   - Note: `RestClient.request` copies fetch's error text, so a cookie containing a line break is printed in full to stderr (`index.ts`) and into `http.ts`'s log line and response.
+   - A failed probe is retried on every later tool call until one succeeds, and only success is cached; concurrent calls share one probe. A check that finds the login expired makes the next tool call probe again. "Could not reach Wanderlog" and "login refused" are told apart.
+   - Note: a missing or malformed `WANDERLOG_COOKIE` exits `src/index.ts` with status 1. `src/http.ts` authenticates each request instead.
+5. Cookie value must never appear in tool responses, logs, or error messages. So never pass on the text of a `fetch`, `ws` or JSON parse error, or of a server error frame: they can quote it. Use fixed wording plus `codeSuffix` (`errors.ts`), and attach no raw error as `cause`. `probe.mjs` is the exception for frames: showing what the server sends, error frames included, is its purpose.
 6. Section indices are not stable across edits. Always resolve by `date`/`heading`/`type` from a fresh snapshot.
 7. Natural language in, natural language out: the LLM shouldn't need to touch ShareDB paths or `ChIJ...` place_ids.
 8. **All mutations go through `submitOp` in `src/tools/shared.ts`.** That helper holds the per-trip mutex, wraps the submit in try/catch, and invalidates the cache on failure. Do NOT call `ShareDBClient.submit()` directly from a tool: it bypasses parallel-safety and cache-consistency guarantees.
@@ -56,7 +57,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 ### Adding a tool
 
 1. `src/tools/<name>.ts`: export the input schema (zod), description and handler. Wrap the handler body in `runTool` and return `textResult` or `errorResult` (`tool-result.ts`). Throw `WanderlogError` for failures; `runTool` turns anything thrown into an error result, so don't write your own `try`/`catch` for that.
-2. Register it in `src/server.ts` with `tool(name, { title, description, inputSchema, annotations? }, handler)`, which adds the auth check and checks the handler's args against the schema; update `SERVER_INSTRUCTIONS` if agents need to know when to use it.
+2. Register it in `src/server.ts` with `tool(name, { title, description, inputSchema, annotations }, handler)`, which adds the auth check and checks the handler's args against the schema; update `SERVER_INSTRUCTIONS` if agents need to know when to use it.
 3. Add its success and failure case to `tests/unit/e2e/tool-cases.ts`, and every other option to `param-cases.ts`.
 4. Add unit tests and a row in the README tool table.
 
@@ -73,7 +74,7 @@ Tool descriptions, parameter docs and error messages are prompts for other agent
 - Autocomplete mixes in entries with no `place_id`; `RestClient` filters them out.
 - A version from the future is refused with `ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT`.
 
-- A refused session or unknown trip gets HTTP **200** `{success: false, error}`, so `RestClient`'s status checks see neither, and it never checks `success`: a lapsed login reads as "No trips found" or "not found", and (assumed: no refused delete has been seen) a refused delete as done. `GET /api/user` with a bad cookie gets 200 `{success: true, user: null}`.
+- A refused session or unknown trip gets HTTP **200** `{success: false, error}`, so a status check sees neither: check `success`. `GET /api/user` with a bad cookie gets 200 `{success: true, user: null}`. No refused delete has been seen; it is assumed to look the same.
 - The WebSocket **accepts** a made-up cookie at upgrade, and a subscribe then returned the whole document of our own throwaway trip: for that trip the key alone was enough to read it. Treat trip keys as secrets.
 - A new trip has two default lists, the second headed `""`. The server updates `placeCount` itself; our cached trip does not follow (1 on the server, 0 cached after `add_place`).
 - A transformed rich-text op arrives as `{o: {ops: [...]}}`, not a bare array. Read rich text, stored or in a payload, through `deltaOps` (`src/rich-text.ts`), and write edits with `richTextEdit`.

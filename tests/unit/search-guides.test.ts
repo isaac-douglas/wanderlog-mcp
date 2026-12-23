@@ -91,6 +91,44 @@ describe("loadGoodGuides cache", () => {
     expect(calls).toBe(1);
   });
 
+  // In HTTP mode each user has their own client, and one login's failure is not another's
+  it("never hands one user's pending failure to another", async () => {
+    __resetCacheForTests();
+    let fail: ((err: Error) => void) | undefined;
+    const expired = fakeCtx({
+      listGoodGuides: () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    });
+    const guides: GeoWithGoodGuides[] = [
+      { id: 1, name: "Peru", popularity: 1, subcategory: "country" },
+    ];
+    const signedIn = fakeCtx({ listGoodGuides: () => Promise.resolve(guides) });
+
+    const first = expect(loadGoodGuides(expired)).rejects.toThrow("session of user A");
+    const second = loadGoodGuides(signedIn);
+    must(fail)(new Error("session of user A"));
+
+    await first;
+    await expect(second).resolves.toBe(guides);
+  });
+
+  it("shares one request between calls of the same user", async () => {
+    __resetCacheForTests();
+    let calls = 0;
+    const ctx = fakeCtx({
+      listGoodGuides: () => {
+        calls++;
+        return Promise.resolve([]);
+      },
+    });
+
+    await Promise.all([loadGoodGuides(ctx), loadGoodGuides(ctx)]);
+
+    expect(calls).toBe(1);
+  });
+
   it("clears the cached promise when the underlying call fails so the next call retries", async () => {
     __resetCacheForTests();
     let calls = 0;
