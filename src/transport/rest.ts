@@ -63,14 +63,14 @@ export class RestClient {
     }
     if (response.status >= 500) {
       throw new WanderlogError(
-        `Wanderlog server error ${response.status} on ${path}`,
+        `Wanderlog server error ${String(response.status)} on ${path}`,
         "upstream_error",
         "This is a Wanderlog server issue; try again in a moment.",
       );
     }
     if (!response.ok) {
       throw new WanderlogError(
-        `Unexpected response ${response.status} on ${method} ${path}`,
+        `Unexpected response ${String(response.status)} on ${method} ${path}`,
         "unexpected_status",
       );
     }
@@ -145,13 +145,15 @@ export class RestClient {
       language: args.language ?? "en",
     };
     const qs = `request=${encodeURIComponent(JSON.stringify(request))}`;
-    const env = await this.request<Envelope<{ data?: PlaceSuggestion[] }>>(
+    const env = await this.request<Envelope<{ data?: (Partial<PlaceSuggestion> | null)[] }>>(
       "GET",
       `/api/placesAPI/autocomplete/v2?${qs}`,
     );
     // The endpoint mixes in entries with no place_id. Callers take the first
     // result, so one of those ahead of a real place became "Place not found".
-    return (env.data ?? []).filter((p) => typeof p?.place_id === "string" && p.place_id.length > 0);
+    return (env.data ?? []).filter(
+      (p): p is PlaceSuggestion => typeof p?.place_id === "string" && p.place_id.length > 0,
+    );
   }
 
   /**
@@ -186,7 +188,7 @@ export class RestClient {
   }
 
   async geoAutocomplete(query: string): Promise<
-    Array<{
+    {
       id: number;
       name: string;
       countryName?: string | null;
@@ -195,11 +197,11 @@ export class RestClient {
       longitude: number;
       popularity?: number;
       bounds?: [number, number, number, number];
-    }>
+    }[]
   > {
     const env = await this.request<
       Envelope<{
-        data?: Array<{
+        data?: {
           id: number;
           name: string;
           countryName?: string | null;
@@ -208,7 +210,7 @@ export class RestClient {
           longitude: number;
           popularity?: number;
           bounds?: [number, number, number, number];
-        }>;
+        }[];
       }>
     >("GET", `/api/geo/autocomplete/${encodeURIComponent(query)}`);
     return env.data ?? [];
@@ -296,7 +298,7 @@ export class RestClient {
       propertyName?: string;
       vacationRentalFilters?: { amenities?: string[] };
     };
-    sources?: string[];
+    sources?: string[] | undefined;
   }): Promise<LodgingSearchResponse> {
     const body = {
       geoId: args.geoId,
@@ -372,6 +374,9 @@ export class RestClient {
   }
 
   async deleteTrip(tripKey: string): Promise<void> {
-    await this.request<Envelope<{}>>("DELETE", `/api/tripPlans/${encodeURIComponent(tripKey)}`);
+    await this.request<Envelope<unknown>>(
+      "DELETE",
+      `/api/tripPlans/${encodeURIComponent(tripKey)}`,
+    );
   }
 }

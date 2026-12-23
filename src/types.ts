@@ -1,8 +1,8 @@
-export type PlaceGeometry = {
+export interface PlaceGeometry {
   location: { lat: number; lng: number };
-};
+}
 
-export type PlaceData = {
+export interface PlaceData {
   name: string;
   place_id: string;
   geometry?: PlaceGeometry;
@@ -16,25 +16,25 @@ export type PlaceData = {
   business_status?: string;
   opening_hours?: { weekday_text?: string[] };
   amenities?: Record<string, boolean>;
-};
+}
 
-export type HotelBooking = {
+export interface HotelBooking {
   checkIn: string | null;
   checkOut: string | null;
   travelerNames: string[];
   confirmationNumber: string | null;
-};
+}
 
 /** Quill-style rich text used for notes and place descriptions. */
-export type QuillDelta = {
-  ops?: Array<{
+export interface QuillDelta {
+  ops?: {
     /** A string for text, or an object for an embed such as an image. */
-    insert?: string | Record<string, unknown>;
-    attributes?: { link?: string; [k: string]: unknown };
-  }>;
-};
+    insert?: string | Record<string, unknown> | undefined;
+    attributes?: { link?: string; [k: string]: unknown } | undefined;
+  }[];
+}
 
-export type PlaceBlock = {
+export interface PlaceBlock {
   id: number;
   type: "place";
   place: PlaceData;
@@ -43,32 +43,32 @@ export type PlaceBlock = {
   startTime?: string;
   endTime?: string;
   imageKeys?: string[];
-};
+}
 
-export type NoteBlock = {
+export interface NoteBlock {
   id: number;
   type: "note";
   text?: QuillDelta;
   addedBy?: { type: string; userId: number };
   attachments?: unknown[];
-};
+}
 
-export type ChecklistItem = {
+export interface ChecklistItem {
   id: number;
   checked: boolean;
   text?: QuillDelta;
-};
+}
 
-export type ChecklistBlock = {
+export interface ChecklistBlock {
   id: number;
   type: "checklist";
   items: ChecklistItem[];
   title?: string;
   addedBy?: { type: string; userId: number };
   attachments?: unknown[];
-};
+}
 
-export type AirportEndpoint = {
+export interface AirportEndpoint {
   date?: string;
   time?: string;
   airport?: {
@@ -76,9 +76,9 @@ export type AirportEndpoint = {
     iata?: string;
     cityName?: string;
   };
-};
+}
 
-export type FlightBlock = {
+export interface FlightBlock {
   id: number;
   type: "flight";
   flightInfo?: {
@@ -92,20 +92,20 @@ export type FlightBlock = {
   addedBy?: { type: string; userId: number };
   text?: QuillDelta;
   attachments?: unknown[];
-};
+}
 
 /**
  * Shared shape for ferry / bus / train legs. Endpoints normally carry a full
  * PlaceData, but `place` is optional because email-imported or partial blocks
  * may omit it — reads must tolerate its absence (invariant #1).
  */
-export type TransitEndpoint = {
+export interface TransitEndpoint {
   place?: PlaceData;
   date?: string;
   time?: string;
-};
+}
 
-export type TransitBlock = {
+export interface TransitBlock {
   id: number;
   type: "ferry" | "bus" | "train";
   carrier?: string;
@@ -117,15 +117,15 @@ export type TransitBlock = {
   addedBy?: { type: string; userId: number };
   text?: QuillDelta;
   attachments?: unknown[];
-};
+}
 
-export type RentalCarEndpoint = {
+export interface RentalCarEndpoint {
   date?: string;
   time?: string;
   place?: PlaceData;
-};
+}
 
-export type RentalCarBlock = {
+export interface RentalCarBlock {
   id: number;
   type: "rentalCar";
   pickUp?: RentalCarEndpoint;
@@ -135,13 +135,13 @@ export type RentalCarBlock = {
   addedBy?: { type: string; userId: number };
   text?: QuillDelta;
   attachments?: unknown[];
-};
+}
 
 /** Fallback for unknown block types we haven't mapped yet. */
-export type UnknownBlock = {
+export interface UnknownBlock {
   id: number;
   type: string;
-};
+}
 
 export type Block =
   | PlaceBlock
@@ -153,7 +153,7 @@ export type Block =
   | UnknownBlock;
 
 export function isPlaceBlock(block: Block): block is PlaceBlock {
-  return block.type === "place" && "place" in block && !!(block as PlaceBlock).place;
+  return block.type === "place" && "place" in block && !!block.place;
 }
 
 export function isChecklistBlock(block: Block): block is ChecklistBlock {
@@ -172,27 +172,31 @@ export function isRentalCarBlock(block: Block): block is RentalCarBlock {
   return block.type === "rentalCar";
 }
 
-export type SectionType =
-  "textOnly" | "normal" | "hotels" | "flights" | "transit" | "rentalCars" | string;
+/**
+ * "textOnly", "normal", "hotels", "flights", "transit" and "rentalCars" are the
+ * ones seen so far; Wanderlog may send others.
+ */
+export type SectionType = string;
 
-export type Section = {
+export interface Section {
   id: number;
   type: SectionType;
-  mode: "placeList" | "dayPlan" | string;
+  /** "placeList" or "dayPlan", or something Wanderlog added later. */
+  mode: string;
   heading: string;
   date: string | null;
   blocks: Block[];
   text?: QuillDelta;
   placeMarkerColor?: string;
   placeMarkerIcon?: string;
-};
+}
 
 /** Money sub-object on a budget expense: `{ amount, currencyCode }`. */
-export type ExpenseAmount = {
+export interface ExpenseAmount {
   amount: number;
   currencyCode: string;
   [k: string]: unknown;
-};
+}
 
 /**
  * A budget expense at `trip.itinerary.budget.expenses[]`. Only the fields we
@@ -200,9 +204,9 @@ export type ExpenseAmount = {
  * Wanderlog attaches (paidByUser, splitWith, blockId, …) so edits don't drop
  * them.
  */
-export type Expense = {
+export interface Expense {
   id: number;
-  amount: ExpenseAmount;
+  amount?: Partial<ExpenseAmount>;
   category?: string;
   description?: string;
   /** Transaction date (YYYY-MM-DD). */
@@ -210,20 +214,20 @@ export type Expense = {
   /** Trip day the expense is grouped under — this is what the budget UI shows. */
   associatedDate?: string;
   [k: string]: unknown;
-};
+}
 
-export type Budget = {
+export interface Budget {
   expenses?: Expense[];
   [k: string]: unknown;
-};
+}
 
-export type Contributor = {
+export interface Contributor {
   id: number;
   username: string;
   name?: string;
-};
+}
 
-export type Geo = {
+export interface Geo {
   id: number;
   name: string;
   stateName?: string | null;
@@ -233,14 +237,14 @@ export type Geo = {
   popularity?: number;
   subcategory?: string;
   bounds?: [number, number, number, number];
-};
+}
 
 /**
  * A stop in a trip's journal (travelogue). Each stop pins a place with a
  * timestamp and a rich-text entry; `media` holds uploaded photos. Only the
  * fields we read or edit are typed — the index signature preserves the rest.
  */
-export type JournalStop = {
+export interface JournalStop {
   id: number;
   type: string;
   title?: string;
@@ -250,15 +254,15 @@ export type JournalStop = {
   text?: QuillDelta;
   media?: unknown[];
   [k: string]: unknown;
-};
+}
 
-export type Journal = {
+export interface Journal {
   stops?: JournalStop[];
   summary?: string;
   [k: string]: unknown;
-};
+}
 
-export type TripPlan = {
+export interface TripPlan {
   id: number;
   key: string;
   editKey?: string;
@@ -283,31 +287,31 @@ export type TripPlan = {
   schemaVersion: number;
   createdAt: string;
   updatedAt: string;
-};
+}
 
-export type TripPlanSummary = {
+export interface TripPlanSummary {
   id: number;
   key: string;
   title: string;
-  startDate: string;
-  endDate: string;
-  placeCount: number;
+  startDate?: string;
+  endDate?: string;
+  placeCount?: number;
   user?: Contributor;
   editedAt?: string;
   openedAt?: string;
   headerImageKey?: string;
   viewCount?: number;
   keyType?: string;
-};
+}
 
-export type User = {
+export interface User {
   id: number;
   username: string;
   name?: string;
   email?: string;
-};
+}
 
-export type PlaceSuggestion = {
+export interface PlaceSuggestion {
   description: string;
   place_id: string;
   structured_formatting?: {
@@ -315,9 +319,9 @@ export type PlaceSuggestion = {
     secondary_text?: string;
   };
   types?: string[];
-};
+}
 
-export type GuideAuthor = {
+export interface GuideAuthor {
   id: number;
   username: string;
   name: string;
@@ -326,9 +330,9 @@ export type GuideAuthor = {
   countriesCount?: number;
   showProfileProBadge?: boolean;
   isProUser?: boolean;
-};
+}
 
-export type WanderlogGuide = {
+export interface WanderlogGuide {
   id: number;
   keyType: string;
   key: string;
@@ -354,9 +358,9 @@ export type WanderlogGuide = {
   isDraft?: boolean;
   topImageKeys?: string[];
   imageCount?: number | null;
-};
+}
 
-export type GeoWithGoodGuides = {
+export interface GeoWithGoodGuides {
   id: number;
   name: string;
   stateName?: string | null;
@@ -370,21 +374,21 @@ export type GeoWithGoodGuides = {
   bounds?: [number, number, number, number];
   imageKey?: string | null;
   countryCode?: string | null;
-};
+}
 
-export type GuidesForGeoResponse = {
+export interface GuidesForGeoResponse {
   geo: GeoWithGoodGuides;
   guides: WanderlogGuide[];
-};
+}
 
-export type GuideGeoRef = {
+export interface GuideGeoRef {
   geo_id: number;
   name: string;
   country: string | null;
   subcategory: string | null;
-};
+}
 
-export type GuideSummary = {
+export interface GuideSummary {
   guide_key: string;
   title: string;
   author: string;
@@ -398,19 +402,19 @@ export type GuideSummary = {
   profile_picture_url?: string | null;
   distinction?: string | null;
   header_image_url?: string | null;
-};
+}
 
-export type LodgingId = {
+export interface LodgingId {
   type: string;
   lodgingId: string;
-};
+}
 
-export type LodgingImage = {
+export interface LodgingImage {
   url: string;
   thumbnailUrl: string;
-};
+}
 
-export type LodgingPriceRate = {
+export interface LodgingPriceRate {
   amount: number;
   currencyCode: string;
   total?: number;
@@ -421,15 +425,15 @@ export type LodgingPriceRate = {
   hasFreeCancellation?: boolean;
   hasMemberDeal?: boolean;
   nightlyStrikethrough?: number;
-};
+}
 
 /** Each amenity Wanderlog returns is an object, not a plain string. */
-export type LodgingAmenity = {
+export interface LodgingAmenity {
   name: string;
   category: string | null;
-};
+}
 
-export type LodgingInfo = {
+export interface LodgingInfo {
   id: LodgingId;
   name: string;
   rating?: { source: string; value: number };
@@ -441,31 +445,31 @@ export type LodgingInfo = {
   hotelClass?: number;
   lodgingType?: string;
   accommodationType?: string;
-};
+}
 
-export type LodgingOffer = {
+export interface LodgingOffer {
   lodging: LodgingInfo;
   offerId?: string;
   source?: string;
   priceRate?: LodgingPriceRate;
   priceRates?: LodgingPriceRate[];
   includesDueAtPropertyFees?: boolean;
-};
+}
 
-export type LodgingSearchResponse = {
+export interface LodgingSearchResponse {
   isComplete: boolean;
   offers: LodgingOffer[];
-};
+}
 
-export type HotelDeal = {
+export interface HotelDeal {
   vendor: string;
   price: number;
   url: string;
   free_cancellation: boolean;
   member_deal: boolean;
-};
+}
 
-export type HotelOffer = {
+export interface HotelOffer {
   name: string;
   url: string;
   rating: number | null;
@@ -481,31 +485,31 @@ export type HotelOffer = {
   hotel_class: number | null;
   lodging_type: string | null;
   accommodation_type: string | null;
-};
+}
 
-export type HotelGeo = {
+export interface HotelGeo {
   geo_id: number;
   name: string;
   country: string | null;
   bounds: [number, number, number, number] | null;
-};
+}
 
-export type HotelPriceBucket = {
+export interface HotelPriceBucket {
   min: number;
   max: number | null;
   count: number;
-};
+}
 
-export type HotelAvailableFilters = {
+export interface HotelAvailableFilters {
   hotel_classes: Record<string, number>;
   amenities: Record<string, number>;
   lodging_types: Record<string, number>;
   accommodation_types: Record<string, number>;
   sources: Record<string, number>;
   price_buckets: HotelPriceBucket[];
-};
+}
 
-export type HotelSearchResult = {
+export interface HotelSearchResult {
   geo: HotelGeo;
   alternative_geos: HotelGeo[];
   currency: string;
@@ -515,4 +519,4 @@ export type HotelSearchResult = {
   applied_filters: Record<string, unknown>;
   available_filters: HotelAvailableFilters;
   offers: HotelOffer[];
-};
+}

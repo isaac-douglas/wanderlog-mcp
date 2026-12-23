@@ -3,7 +3,7 @@ import { loadConfig, type Config } from "./config.js";
 import { RestClient } from "./transport/rest.js";
 import { ShareDBPool } from "./transport/sharedb.js";
 
-export type AppContext = {
+export interface AppContext {
   config: Config;
   rest: RestClient;
   pool: ShareDBPool;
@@ -12,7 +12,7 @@ export type AppContext = {
   userId?: number;
   /** True when the auth probe succeeded. Tools should check this before making requests. */
   authenticated: boolean;
-};
+}
 
 export function createContext(): AppContext {
   const config = loadConfig();

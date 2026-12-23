@@ -5,30 +5,30 @@ import { WanderlogAuthError, WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { TripPlan } from "../types.js";
 
-type InitFrame = {
+interface InitFrame {
   a: "init";
   id: string;
   protocol: number;
   protocolMinor: number;
   type: string;
-};
+}
 
-type HandshakeAckFrame = {
+interface HandshakeAckFrame {
   a: "hs";
   id: string;
   protocol: number;
   protocolMinor: number;
   type: string;
-};
+}
 
-type SubscribeAckFrame = {
+interface SubscribeAckFrame {
   a: "s";
   c: string;
   d: string;
   data?: { v: number; data: TripPlan };
-};
+}
 
-type OpFrame = {
+interface OpFrame {
   a: "op";
   c: string;
   d: string;
@@ -36,18 +36,15 @@ type OpFrame = {
   seq?: number;
   src?: string;
   op?: Json0Op[];
-};
+}
 
 type Frame = InitFrame | HandshakeAckFrame | SubscribeAckFrame | OpFrame;
 
-export interface ShareDBClient {
-  /** Fired when a remote op (not one we submitted) is received. */
-  on(event: "remoteOp", listener: (ops: Json0Op[], version: number) => void): this;
-  on(event: "reconnected", listener: () => void): this;
-  on(event: "closed", listener: (code: number) => void): this;
-  off(event: "remoteOp", listener: (ops: Json0Op[], version: number) => void): this;
-  off(event: "reconnected", listener: () => void): this;
-  off(event: "closed", listener: (code: number) => void): this;
+export interface ShareDBClientEvents {
+  /** A remote op (not one we submitted) was received. */
+  remoteOp: [ops: Json0Op[], version: number];
+  reconnected: [];
+  closed: [code: number];
 }
 
 /**
@@ -56,8 +53,8 @@ export interface ShareDBClient {
  * (with version tracking and ack waiting), and a `remoteOp` event for ops
  * pushed by the server from other clients.
  */
-export class ShareDBClient extends EventEmitter {
-  private ws?: WebSocket;
+export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
+  private ws: WebSocket | undefined;
   private sessionId?: string;
   private handshakeComplete = false;
   private closedByUser = false;
@@ -66,18 +63,20 @@ export class ShareDBClient extends EventEmitter {
   private snapshot?: TripPlan;
   private _version = 0;
   private subscribed = false;
-  private subscribePending?: {
-    resolve: (ack: SubscribeAckFrame) => void;
-    reject: (err: Error) => void;
-    timer: NodeJS.Timeout;
-  };
+  private subscribePending:
+    | {
+        resolve: (ack: SubscribeAckFrame) => void;
+        reject: (err: Error) => void;
+        timer: NodeJS.Timeout;
+      }
+    | undefined;
   private readonly pendingOps = new Map<
     number,
     { resolve: () => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
   >();
-  private connectPromise?: Promise<void>;
-  private subscribePromise?: Promise<TripPlan>;
-  private reconnectTimer?: NodeJS.Timeout;
+  private connectPromise: Promise<void> | undefined;
+  private subscribePromise: Promise<TripPlan> | undefined;
+  private reconnectTimer: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly config: Config,
@@ -144,7 +143,8 @@ export class ShareDBClient extends EventEmitter {
         fail(new WanderlogError("ShareDB handshake timeout", "ws_timeout"));
       }, 10_000);
 
-      ws.on("message", (raw) => {
+      // Always a Buffer: binaryType is left at its "nodebuffer" default
+      ws.on("message", (raw: Buffer) => {
         const text = raw.toString();
         let msg: unknown;
         try {
@@ -193,7 +193,10 @@ export class ShareDBClient extends EventEmitter {
           fail(new WanderlogAuthError());
         } else {
           fail(
-            new WanderlogError(`WebSocket upgrade failed: ${res.statusCode}`, "ws_upgrade_failed"),
+            new WanderlogError(
+              `WebSocket upgrade failed: ${String(res.statusCode)}`,
+              "ws_upgrade_failed",
+            ),
           );
         }
       });
@@ -214,7 +217,7 @@ export class ShareDBClient extends EventEmitter {
     old.removeAllListeners();
     // ws emits "error" when terminating a socket that is still connecting;
     // without a listener that becomes an uncaught exception.
-    old.on("error", () => {});
+    old.on("error", () => undefined);
     old.terminate();
     this.failAllPending(new WanderlogError("WebSocket replaced", "ws_closed"));
   }
@@ -233,7 +236,7 @@ export class ShareDBClient extends EventEmitter {
     if (bare.a === undefined && typeof bare.code === "number") {
       const code = bare.code === 4001 ? "rate_limited" : "ws_rejected";
       const err = new WanderlogError(
-        `Wanderlog rejected the request (${bare.code}): ${bare.message ?? "unknown"}`,
+        `Wanderlog rejected the request (${String(bare.code)}): ${bare.message ?? "unknown"}`,
         code,
       );
       if (this.handshakeComplete) this.failAllPending(err);
@@ -253,8 +256,9 @@ export class ShareDBClient extends EventEmitter {
       // If the error frame carries a seq, it belongs to a specific submit.
       // Fail only that one pending op, so concurrent/queued submits are not
       // collateral damage.
-      if (typeof frame.seq === "number" && this.pendingOps.has(frame.seq)) {
-        const pending = this.pendingOps.get(frame.seq)!;
+      const attributed = typeof frame.seq === "number" ? this.pendingOps.get(frame.seq) : undefined;
+      if (typeof frame.seq === "number" && attributed) {
+        const pending = attributed;
         this.pendingOps.delete(frame.seq);
         clearTimeout(pending.timer);
         pending.reject(new WanderlogError(errMsg, "ws_op_rejected"));
@@ -287,23 +291,23 @@ export class ShareDBClient extends EventEmitter {
       if (pending) {
         this.subscribePending = undefined;
         clearTimeout(pending.timer);
-        pending.resolve(frame as SubscribeAckFrame);
+        pending.resolve(frame);
       }
       return;
     }
 
     if (frame.a === "op") {
-      this.handleOpFrame(frame as OpFrame);
+      this.handleOpFrame(frame);
     }
   }
 
   private handleOpFrame(frame: OpFrame): void {
-    const isOurAck =
-      frame.src === this.sessionId && frame.seq !== undefined && this.pendingOps.has(frame.seq);
+    const { seq } = frame;
+    const pending =
+      frame.src === this.sessionId && seq !== undefined ? this.pendingOps.get(seq) : undefined;
 
-    if (isOurAck) {
-      const pending = this.pendingOps.get(frame.seq!)!;
-      this.pendingOps.delete(frame.seq!);
+    if (seq !== undefined && pending) {
+      this.pendingOps.delete(seq);
       clearTimeout(pending.timer);
       this._version = frame.v + 1;
       pending.resolve();
@@ -338,7 +342,7 @@ export class ShareDBClient extends EventEmitter {
 
     if (this.reconnectAttempts > 5) {
       console.warn(
-        `[wanderdog] Reconnection has failed ${this.reconnectAttempts} times consecutively. Delaying next attempt by ${delay / 1000}s.`,
+        `[wanderdog] Reconnection has failed ${String(this.reconnectAttempts)} times consecutively. Delaying next attempt by ${String(delay / 1000)}s.`,
       );
     }
 
@@ -353,7 +357,7 @@ export class ShareDBClient extends EventEmitter {
           if (resubscribe) await this.subscribe();
           this.emit("reconnected");
         })
-        .catch((err) => {
+        .catch((err: unknown) => {
           if (this.handshakeComplete && !(err instanceof WanderlogAuthError)) {
             // Connected, but resubscribe failed. The next tripCache read
             // resubscribes on demand; don't tear down a healthy socket.
@@ -372,7 +376,7 @@ export class ShareDBClient extends EventEmitter {
   }
 
   private send(obj: unknown): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    if (this.ws?.readyState !== WebSocket.OPEN) {
       throw new WanderlogError("WebSocket is not open — cannot send frame", "ws_not_open");
     }
     this.ws.send(JSON.stringify(obj));
@@ -407,7 +411,7 @@ export class ShareDBClient extends EventEmitter {
       } catch (err) {
         this.subscribePending = undefined;
         clearTimeout(timer);
-        reject(err);
+        throw err; // a throw in the executor rejects the promise
       }
     });
 
@@ -461,7 +465,7 @@ export class ShareDBClient extends EventEmitter {
         // waiting 10s for the timeout to fire.
         this.pendingOps.delete(seq);
         clearTimeout(timer);
-        reject(err);
+        throw err;
       }
     });
   }

@@ -1,12 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import type { QuillDelta } from "./types.js";
+import { defined } from "./guards.js";
 
-export type DeltaOp = {
-  insert?: string | Record<string, unknown>;
+export interface DeltaOp {
+  insert?: string | Record<string, unknown> | undefined;
   retain?: number;
   delete?: number;
-  attributes?: Record<string, unknown>;
-};
+  attributes?: Record<string, unknown> | undefined;
+}
 
 type Attributes = Record<string, unknown>;
 
@@ -25,7 +26,7 @@ const LIST_LINE = /^((?: {2})*)(?:[-*] |(\d+)\. )/;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 /** Inline formats in nesting order, outermost first, with the markers deltaToMarkdown writes. */
-const INLINE_FORMATS: Array<[key: string, open: string, close: string]> = [
+const INLINE_FORMATS: [key: string, open: string, close: string][] = [
   ["bold", "**", "**"],
   ["italic", "_", "_"],
   ["strike", "~~", "~~"],
@@ -53,9 +54,9 @@ export function markdownToDelta(markdown: string, options: { blocks?: boolean } 
     const match = terminated ? LIST_LINE.exec(line) : null;
     const format: Attributes = {};
     if (match) {
-      format.list = match[2] ? "ordered" : "bullet";
-      const indent = match[1]!.length / 2;
-      if (indent > 0) format.indent = indent;
+      format["list"] = match[2] ? "ordered" : "bullet";
+      const indent = defined(match[1], "list indent").length / 2;
+      if (indent > 0) format["indent"] = indent;
     }
     parseInline(match ? line.slice(match[0].length) : line, {}, ops);
     if (terminated) pushInsert(ops, "\n", format);
@@ -72,11 +73,11 @@ function parseInline(src: string, attrs: Attributes, ops: DeltaOp[]): void {
 
   let i = 0;
   while (i < src.length) {
-    const ch = src[i]!;
+    const ch = src.charAt(i);
     const rest = src.slice(i);
 
-    if (ch === "\\" && i + 1 < src.length && ESCAPABLE.includes(src[i + 1]!)) {
-      buffer += src[i + 1];
+    if (ch === "\\" && i + 1 < src.length && ESCAPABLE.includes(src.charAt(i + 1))) {
+      buffer += src.charAt(i + 1);
       i += 2;
       continue;
     }
@@ -89,17 +90,17 @@ function parseInline(src: string, attrs: Attributes, ops: DeltaOp[]): void {
       continue;
     }
 
-    if (ch === "[" && !attrs.link) {
+    if (ch === "[" && !attrs["link"]) {
       const match = MARKDOWN_LINK.exec(rest);
       if (match) {
         flush();
-        parseInline(match[1]!, { ...attrs, link: match[2] }, ops);
+        parseInline(defined(match[1], "link label"), { ...attrs, link: match[2] }, ops);
         i += match[0].length;
         continue;
       }
     }
 
-    if (ch === "h" && !attrs.link && (i === 0 || /[\s(]/.test(src[i - 1]!))) {
+    if (ch === "h" && !attrs["link"] && (i === 0 || /[\s(]/.test(src.charAt(i - 1)))) {
       const match = BARE_URL.exec(rest);
       if (match) {
         const url = match[0].replace(URL_TRAILING_PUNCTUATION, "");
@@ -116,7 +117,12 @@ function parseInline(src: string, attrs: Attributes, ops: DeltaOp[]): void {
   flush();
 }
 
-type Span = { format: string; start: number; end: number; next: number };
+interface Span {
+  format: string;
+  start: number;
+  end: number;
+  next: number;
+}
 
 /** The formatted span opening at `i`, if its markers close; `start`/`end` bound the inner text. */
 function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
@@ -124,34 +130,34 @@ function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
     end > i + open ? { format, start: i + open, end, next: end + close } : null;
   const next = src[i + 1];
 
-  if (src.startsWith("**", i) && !attrs.bold) {
+  if (src.startsWith("**", i) && !attrs["bold"]) {
     let close = findClosing(src, i + 2, (j) => src.startsWith("**", j));
     // `***x***`: the bold closes on the last two stars, the italic on the first.
     if (close !== -1 && src[i + 2] === "*" && src[close + 2] === "*") close++;
     return span("bold", 2, close, 2);
   }
-  if (src[i] === "*" && !attrs.italic && next !== undefined && !/[\s*]/.test(next)) {
+  if (src[i] === "*" && !attrs["italic"] && next !== undefined && !/[\s*]/.test(next)) {
     // A run of two stars is bold inside the italic; one or three closes it.
     const close = findClosing(
       src,
       i + 1,
-      (j) => src[j] === "*" && !/[\s*]/.test(src[j - 1]!) && starRun(src, j) !== 2,
+      (j) => src[j] === "*" && !/[\s*]/.test(src.charAt(j - 1)) && starRun(src, j) !== 2,
     );
     return span("italic", 1, close, 1);
   }
-  if (src[i] === "_" && !attrs.italic && next !== undefined && !/\s/.test(next)) {
-    if (i > 0 && WORD_CHAR.test(src[i - 1]!)) return null;
+  if (src[i] === "_" && !attrs["italic"] && next !== undefined && !/\s/.test(next)) {
+    if (i > 0 && WORD_CHAR.test(src.charAt(i - 1))) return null;
     const close = findClosing(
       src,
       i + 1,
       (j) =>
         src[j] === "_" &&
-        !/\s/.test(src[j - 1]!) &&
-        (j + 1 >= src.length || !WORD_CHAR.test(src[j + 1]!)),
+        !/\s/.test(src.charAt(j - 1)) &&
+        (j + 1 >= src.length || !WORD_CHAR.test(src.charAt(j + 1))),
     );
     return span("italic", 1, close, 1);
   }
-  if (src.startsWith("~~", i) && !attrs.strike) {
+  if (src.startsWith("~~", i) && !attrs["strike"]) {
     return span(
       "strike",
       2,
@@ -159,7 +165,7 @@ function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
       2,
     );
   }
-  if (src.startsWith("<u>", i) && !attrs.underline) {
+  if (src.startsWith("<u>", i) && !attrs["underline"]) {
     return span(
       "underline",
       3,
@@ -212,8 +218,14 @@ export function deltaPlainText(delta: QuillDelta | DeltaOp[] | undefined): strin
   return ops.map((op) => (typeof op.insert === "string" ? op.insert : "")).join("");
 }
 
-type Segment = { text: string; attributes: Attributes };
-type Line = { segments: Segment[]; format?: Attributes };
+interface Segment {
+  text: string;
+  attributes: Attributes;
+}
+interface Line {
+  segments: Segment[];
+  format?: Attributes;
+}
 
 /**
  * Renders a note as the Markdown markdownToDelta reads, so it can be read,
@@ -227,10 +239,10 @@ export function deltaToMarkdown(delta: QuillDelta | undefined): string {
     const attributes = op.attributes ?? {};
     op.insert.split("\n").forEach((part, index) => {
       if (index > 0) {
-        lines.at(-1)!.format = attributes;
+        defined(lines.at(-1), "line").format = attributes;
         lines.push({ segments: [] });
       }
-      if (part) lines.at(-1)!.segments.push({ text: part, attributes });
+      if (part) defined(lines.at(-1), "line").segments.push({ text: part, attributes });
     });
   }
 
@@ -238,12 +250,12 @@ export function deltaToMarkdown(delta: QuillDelta | undefined): string {
   return lines
     .map((line) => {
       let text = renderInline(line.segments, 0);
-      const list = line.format?.list;
+      const list = line.format?.["list"];
       if (list === "bullet" || list === "ordered") {
-        const indent = typeof line.format?.indent === "number" ? line.format.indent : 0;
+        const indent = typeof line.format?.["indent"] === "number" ? line.format["indent"] : 0;
         counters.length = indent + 1;
         counters[indent] = list === "ordered" ? (counters[indent] ?? 0) + 1 : 0;
-        text = `${"  ".repeat(indent)}${list === "ordered" ? `${counters[indent]}.` : "-"} ${text}`;
+        text = `${"  ".repeat(indent)}${list === "ordered" ? `${String(counters[indent])}.` : "-"} ${text}`;
       } else {
         counters.length = 0;
         text = escapeLineStart(text);
@@ -258,18 +270,18 @@ function renderInline(segments: Segment[], level: number): string {
   if (!format) return segments.map(renderText).join("");
 
   const [key, open, close] = format;
-  const groups: Array<{ on: boolean; segments: Segment[] }> = [];
+  const groups: { on: boolean; segments: Segment[] }[] = [];
   for (const segment of segments) {
     // Whitespace alone can't carry markers: `** **` would not parse back.
     const on = segment.attributes[key] === true && segment.text.trim() !== "";
     const last = groups.at(-1);
-    if (last && last.on === on) last.segments.push(segment);
+    if (last?.on === on) last.segments.push(segment);
     else groups.push({ on, segments: [segment] });
   }
   const inners = groups.map((group) => renderInline(group.segments, level + 1));
   return groups
     .map((group, index) => {
-      const inner = inners[index]!;
+      const inner = defined(inners[index], "rendered group");
       if (!group.on) return inner;
       // `_` doesn't open or close next to a letter (snake_case), `*` does.
       const touchesWord =
@@ -281,7 +293,8 @@ function renderInline(segments: Segment[], level: number): string {
 }
 
 function renderText(segment: Segment): string {
-  const link = typeof segment.attributes.link === "string" ? segment.attributes.link : undefined;
+  const link =
+    typeof segment.attributes["link"] === "string" ? segment.attributes["link"] : undefined;
   if (!link) return escapeMarkdown(segment.text);
   if (segment.text === link && BARE_URL.test(link)) return link;
   return `[${escapeMarkdown(segment.text)}](${link})`;
@@ -299,14 +312,17 @@ function escapeMarkdown(text: string): string {
 function escapeLineStart(text: string): string {
   const match = LIST_LINE.exec(text);
   if (!match) return text;
-  const at = match[1]!.length + (match[2]?.length ?? 0);
+  // Everything before the marker's last character and its space
+  const at = match[0].length - 2;
   return `${text.slice(0, at)}\\${text.slice(at)}`;
 }
 
 /** Keeps surrounding whitespace outside the markers — `** x**` would not parse back. */
 function wrap(text: string, open: string, close: string): string {
-  const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(text)!;
-  return `${match[1]}${open}${match[2]}${close}${match[3]}`;
+  return text.replace(
+    /^(\s*)([\s\S]*?)(\s*)$/,
+    (_match, lead: string, body: string, trail: string) => `${lead}${open}${body}${close}${trail}`,
+  );
 }
 
 function opLength(op: DeltaOp): number {
@@ -327,7 +343,7 @@ class InsertIterator {
   }
 
   next(max: number): DeltaOp {
-    const op = this.ops[this.index]!;
+    const op = defined(this.ops[this.index], "insert op");
     const remaining = opLength(op) - this.offset;
     const take = Math.min(remaining, max);
     let piece: DeltaOp;
@@ -349,11 +365,10 @@ class InsertIterator {
 
 function applyAttributes(piece: DeltaOp, change: Attributes | undefined): DeltaOp {
   if (!change) return piece;
-  const merged: Attributes = { ...piece.attributes };
-  for (const [key, value] of Object.entries(change)) {
-    if (value === null) delete merged[key];
-    else merged[key] = value;
-  }
+  // A null in the change removes that attribute
+  const merged: Attributes = Object.fromEntries(
+    Object.entries({ ...piece.attributes, ...change }).filter(([key]) => change[key] !== null),
+  );
   return Object.keys(merged).length > 0
     ? { insert: piece.insert, attributes: merged }
     : { insert: piece.insert };
