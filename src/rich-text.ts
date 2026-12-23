@@ -146,17 +146,17 @@ function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
 
   if (src.startsWith("**", i) && !attrs["bold"]) {
     let close = findClosing(src, i + 2, (j) => src.startsWith("**", j));
-    // `***x***`: the bold closes on the last two stars, the italic on the first.
-    if (close !== -1 && src[i + 2] === "*" && src[close + 2] === "*") close++;
+    // `***a** b*`: the italic opens first and holds the bold.
+    if (close !== -1 && src[i + 2] === "*" && starRun(src, close) === 2 && !attrs["italic"]) {
+      const outer = findClosing(src, i + 1, (j) => closesStarItalic(src, j));
+      if (outer > close + 2) return { format: "italic", start: i + 1, end: outer, next: outer + 1 };
+    }
+    // `***x***` and `**a*b***`: the italic inside closes on the first of three stars.
+    if (close !== -1 && src[close + 2] === "*" && opensItalicInside(src, i + 2, close)) close++;
     return span("bold", 2, close, 2);
   }
   if (src[i] === "*" && !attrs["italic"] && next !== undefined && !/[\s*]/.test(next)) {
-    // A run of two stars is bold inside the italic; one or three closes it.
-    const close = findClosing(
-      src,
-      i + 1,
-      (j) => src[j] === "*" && !/[\s*]/.test(src.charAt(j - 1)) && starRun(src, j) !== 2,
-    );
+    const close = findClosing(src, i + 1, (j) => closesStarItalic(src, j));
     return span("italic", 1, close, 1);
   }
   if (src[i] === "_" && !attrs["italic"] && next !== undefined && !/\s/.test(next)) {
@@ -190,6 +190,34 @@ function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
   return null;
 }
 
+/** A run of two stars is bold inside the italic; one or three closes it. */
+function closesStarItalic(src: string, j: number): boolean {
+  if (src[j] !== "*" || starRun(src, j) === 2) return false;
+  // An escaped star is text, which a closing marker may follow
+  return !/[\s*]/.test(src.charAt(j - 1)) || isEscaped(src, j - 1);
+}
+
+function isEscaped(src: string, at: number): boolean {
+  let from = at;
+  while (src[from - 1] === "\\") from--;
+  return (at - from) % 2 === 1;
+}
+
+/** Whether a single star between `from` and `to` is waiting for its partner. */
+function opensItalicInside(src: string, from: number, to: number): boolean {
+  let open = false;
+  for (let j = from; j < to; j++) {
+    if (src[j] === "\\") j++;
+    else if (src[j] === "*") {
+      const before = j > from ? src.charAt(j - 1) : " ";
+      const after = src.charAt(j + 1);
+      // A star with a space on both sides is just a star
+      if (!(/\s/.test(before) && /\s/.test(after))) open = !open;
+    }
+  }
+  return open;
+}
+
 function starRun(src: string, from: number): number {
   let end = from;
   while (src[end] === "*") end++;
@@ -200,6 +228,12 @@ function findClosing(src: string, from: number, closesAt: (j: number) => boolean
   for (let j = from; j < src.length; j++) {
     if (src[j] === "\\") {
       j++;
+      continue;
+    }
+    // A link's address is not prose: markers in it close nothing
+    const link = src[j] === "[" ? MARKDOWN_LINK.exec(src.slice(j)) : null;
+    if (link) {
+      j += link[0].length - 1;
       continue;
     }
     if (closesAt(j)) return j;
@@ -299,7 +333,9 @@ export function deltaToMarkdown(delta: RichText | undefined): string {
   const counters: number[] = [];
   return lines
     .map((line) => {
-      let text = renderInline(line.segments, 0);
+      // Next to `~~`, even a lone tilde would merge into the markers
+      const struck = line.segments.some((s) => s.attributes["strike"] === true);
+      let text = renderInline(line.segments, 0, struck);
       const list = line.format?.["list"];
       if (list === "bullet" || list === "ordered") {
         const indent = typeof line.format?.["indent"] === "number" ? line.format["indent"] : 0;
@@ -315,9 +351,9 @@ export function deltaToMarkdown(delta: RichText | undefined): string {
     .join("");
 }
 
-function renderInline(segments: Segment[], level: number): string {
+function renderInline(segments: Segment[], level: number, struck: boolean): string {
   const format = INLINE_FORMATS[level];
-  if (!format) return segments.map(renderText).join("");
+  if (!format) return segments.map((s) => renderText(s, struck)).join("");
 
   const [key, open, close] = format;
   const groups: { on: boolean; segments: Segment[] }[] = [];
@@ -328,7 +364,7 @@ function renderInline(segments: Segment[], level: number): string {
     if (last?.on === on) last.segments.push(segment);
     else groups.push({ on, segments: [segment] });
   }
-  const inners = groups.map((group) => renderInline(group.segments, level + 1));
+  const inners = groups.map((group) => renderInline(group.segments, level + 1, struck));
   return groups
     .map((group, index) => {
       const inner = defined(inners[index]);
@@ -337,23 +373,25 @@ function renderInline(segments: Segment[], level: number): string {
       const touchesWord =
         WORD_CHAR.test(inners[index - 1]?.at(-1) ?? "") ||
         WORD_CHAR.test(inners[index + 1]?.[0] ?? "");
-      return key === "italic" && touchesWord ? wrap(inner, "*", "*") : wrap(inner, open, close);
+      // Nor past a URL: the `_` in Alfama_(Lisbon) would close it
+      const star = touchesWord || /https?:\/\/[^\s\]]*_/.test(inner);
+      return key === "italic" && star ? wrap(inner, "*", "*") : wrap(inner, open, close);
     })
     .join("");
 }
 
-function renderText(segment: Segment): string {
+function renderText(segment: Segment, struck: boolean): string {
   const link =
     typeof segment.attributes["link"] === "string" ? segment.attributes["link"] : undefined;
-  if (!link) return escapeMarkdown(segment.text);
+  if (!link) return escapeMarkdown(segment.text, struck);
   if (segment.text === link && BARE_URL.test(link)) return link;
-  return `[${escapeMarkdown(segment.text)}](${link})`;
+  return `[${escapeMarkdown(segment.text, struck)}](${link})`;
 }
 
-function escapeMarkdown(text: string): string {
+function escapeMarkdown(text: string, struck: boolean): string {
   return text
     .replace(/[\\*[\]]/g, "\\$&")
-    .replace(/~(?=~)|(?<=~)~/g, "\\~")
+    .replace(struck ? /~/g : /~(?=~)|(?<=~)~/g, "\\~")
     .replace(/<(?=\/?u>)/g, "\\<")
     .replace(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\_");
 }
@@ -430,7 +468,10 @@ function applyAttributes(piece: DeltaOp, change: Attributes | undefined): DeltaO
  */
 export function composeDelta(document: DeltaOp[], change: DeltaOp[]): DeltaOp[] {
   const result: DeltaOp[] = [];
-  const iterator = new InsertIterator(document.filter((op) => opLength(op) > 0));
+  // A document is all inserts; a retain or delete left in a stored one holds no text
+  const iterator = new InsertIterator(
+    document.filter((op) => op.insert !== undefined && opLength(op) > 0),
+  );
 
   for (const op of change) {
     if (op.insert !== undefined) {

@@ -87,13 +87,11 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 
 ## Bugs found while covering core logic (marked `it.fails`)
 
-- rich-text.ts:158 struck "~" becomes literal; :130 bold + bold-italic loses formatting; :138 italic "*" before "a" reads "***a"
-- rich-text: `***a** b*` should be italic containing bold "a".
+- rich-text.ts `markdownToDelta`: a typed `_…_` around a bare URL containing `_(` closes inside the URL (our own output uses `*` there)
 
 ## Bugs found while covering entry points (marked `it.fails`)
 
 - http.ts:169 port in use logs "listening" instead of failing; http.ts:151 dropped GET stream never closes its server/transport
-- stored note containing `retain` renders {insert: undefined}
 
 ## Refusals, 2026-12-23
 
