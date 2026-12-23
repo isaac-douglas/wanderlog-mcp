@@ -351,6 +351,13 @@ describe("replaceInDelta – punctuation and partial edits around a bare URL", (
       `[https](${a})`,
       [link("https", a), t("\n")],
     ],
+    [
+      "a change running from one into the next",
+      [url(a), t(" "), url(menu), t("\n")],
+      "tram h",
+      "bus h",
+      [url("https://a.example/bus"), t(" "), url(menu), t("\n")],
+    ],
   ])("links only the URL after %s", (_what, document, old, markdown, expected) => {
     expect(edit(document, old, markdown)).toEqual(expected);
   });

@@ -609,7 +609,10 @@ export function replaceInDelta(
   // The kept text to read along with the new: what is left of those URLs, and the
   // rest of the match, so that what was quoted after the change can join them
   const headStart = before?.start ?? from;
-  const tailEnd = before || after ? Math.max(after?.end ?? to, first + old.length) : to;
+  const reach = Math.max(after?.end ?? to, first + old.length);
+  // Never part of a second URL: what is left of it would lose its link
+  const cut = runs.find((run) => run.start < reach && reach < run.end);
+  const tailEnd = before || after ? (cut?.end ?? reach) : to;
   const inUrl = (index: number) => runs.some((run) => run.start <= index && index < run.end);
   const kept = all.slice(to, tailEnd);
   kept.forEach((unit, index) => {
