@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AppContext } from "../../src/context.ts";
+import { WanderlogAuthError, WanderlogError, WanderlogNetworkError } from "../../src/errors.ts";
 import { requireAuth } from "../../src/server.ts";
 
 const successResponse = {
@@ -37,18 +38,40 @@ describe("requireAuth", () => {
     expect(handler).toHaveBeenCalledOnce();
   });
 
-  it("preserves the authentication error when the retry fails", async () => {
-    const getUser = vi.fn().mockRejectedValue(new Error("secret transport detail"));
+  it.each([
+    [
+      "the login is refused",
+      new WanderlogAuthError("secret transport detail"),
+      "Authentication required. Update WANDERLOG_COOKIE with a valid connect.sid cookie from wanderlog.com and restart the server.",
+    ],
+    [
+      "Wanderlog is unreachable",
+      new WanderlogNetworkError("Request to GET /api/user failed (ECONNRESET)"),
+      "Could not reach Wanderlog, so nothing was done. Request to GET /api/user failed (ECONNRESET). Retry the same tool call in a moment.",
+    ],
+    [
+      "Wanderlog has a server error",
+      new WanderlogError("Wanderlog server error 503 on /api/user", "upstream_error"),
+      "Could not reach Wanderlog, so nothing was done. Wanderlog server error 503 on /api/user. Retry the same tool call in a moment.",
+    ],
+    [
+      "Wanderlog answers something else",
+      new WanderlogError("Unexpected response 429 on GET /api/user", "unexpected_status"),
+      "Could not check the sign-in with Wanderlog, so nothing was done. Unexpected response 429 on GET /api/user. Retry the same tool call in a moment.",
+    ],
+    [
+      "something unexpected is thrown",
+      new Error("secret transport detail"),
+      "Could not check the sign-in with Wanderlog, so nothing was done. Retry the same tool call in a moment.",
+    ],
+  ])("says so when %s", async (_case, failure, text) => {
     const handler = vi.fn().mockResolvedValue(successResponse);
-    const guarded = requireAuth(createContext(getUser), handler);
+    const guarded = requireAuth(createContext(vi.fn().mockRejectedValue(failure)), handler);
 
-    const response = await guarded({});
-
-    expect(response).toMatchObject({
+    await expect(guarded({})).resolves.toEqual({
+      content: [{ type: "text", text }],
       isError: true,
-      content: [{ text: expect.stringContaining("Authentication required") as unknown }],
     });
-    expect(response.content[0]?.text).not.toContain("secret transport detail");
     expect(handler).not.toHaveBeenCalled();
   });
 
@@ -77,15 +100,31 @@ describe("requireAuth", () => {
     expect(secondHandler).toHaveBeenCalledOnce();
   });
 
-  it("caches a failed retry to prevent repeated invalid-cookie probes", async () => {
-    const getUser = vi.fn().mockRejectedValue(new Error("invalid cookie"));
+  it("tries again on the next call after a failure, and remembers only success", async () => {
+    const getUser = vi
+      .fn()
+      .mockRejectedValueOnce(new WanderlogNetworkError("down"))
+      .mockRejectedValueOnce(new WanderlogAuthError())
+      .mockResolvedValue({ id: 3, username: "traveler" });
     const handler = vi.fn().mockResolvedValue(successResponse);
     const guarded = requireAuth(createContext(getUser), handler);
 
     await guarded({});
     await guarded({});
+    expect(handler).not.toHaveBeenCalled();
 
-    expect(getUser).toHaveBeenCalledOnce();
+    await expect(guarded({})).resolves.toEqual(successResponse);
+    await expect(guarded({})).resolves.toEqual(successResponse);
+    expect(getUser).toHaveBeenCalledTimes(3);
+  });
+
+  it("checks again once the login is found to have expired", async () => {
+    const getUser = vi.fn().mockRejectedValue(new WanderlogAuthError());
+    const ctx = createContext(getUser, true);
+    const handler = vi.fn().mockResolvedValue(successResponse);
+    Object.assign(ctx.rest, { sessionExpired: true });
+
+    await expect(requireAuth(ctx, handler)({})).resolves.toMatchObject({ isError: true });
     expect(handler).not.toHaveBeenCalled();
   });
 });

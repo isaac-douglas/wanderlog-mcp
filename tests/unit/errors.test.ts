@@ -5,6 +5,7 @@ import {
   WanderlogNetworkError,
   WanderlogNotFoundError,
   WanderlogValidationError,
+  codeSuffix,
   loginFailureStatus,
 } from "../../src/errors.ts";
 import { resolveDay } from "../../src/resolvers/day.ts";
@@ -211,9 +212,20 @@ describe("error types", () => {
       },
     ],
     [
+      "a missing geo",
+      new WanderlogNotFoundError("Geo", "9"),
+      {
+        name: "WanderlogNotFoundError",
+        code: "not_found",
+        toUserMessage:
+          "Geo '9' not found\n\nName the destination instead of passing its geo id.\n\n" +
+          "Next steps:\n• Retry this tool with a destination name.",
+      },
+    ],
+    [
       "another missing resource without an identifier",
-      new WanderlogNotFoundError("Geo"),
-      { name: "WanderlogNotFoundError", code: "not_found", toUserMessage: "Geo not found" },
+      new WanderlogNotFoundError("Block"),
+      { name: "WanderlogNotFoundError", code: "not_found", toUserMessage: "Block not found" },
     ],
     [
       "validation",
@@ -241,5 +253,23 @@ describe("error types", () => {
 
   it("is not a login outage for a value that isn't a Wanderlog error", () => {
     expect(loginFailureStatus({ code: "upstream_error" })).toBe(403);
+  });
+});
+
+describe("codeSuffix", () => {
+  it.each([
+    ["the error's own code", { code: "ERR_X" }, " (ERR_X)"],
+    ["its cause's code", { cause: { code: "ECONNRESET" } }, " (ECONNRESET)"],
+    ["no code", new Error("text"), ""],
+    ["nothing thrown", undefined, ""],
+    ["a null cause", { cause: null }, ""],
+    ["a numeric ShareDB code", { code: 4001 }, " (4001)"],
+    ["a number that is no code", { code: 1.5 }, ""],
+    ["a list that only reads as a code", { code: ["ERR_X"] }, ""],
+    // Anything but a constant's name could be data, a cookie included
+    ["a code that only starts like one", { code: "ERR s%3Asecret" }, ""],
+    ["a code that only ends like one", { code: "s%3AERR" }, ""],
+  ])("shows %s", (_case, error, suffix) => {
+    expect(codeSuffix(error)).toBe(suffix);
   });
 });

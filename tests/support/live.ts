@@ -77,42 +77,56 @@ export function isStaleTestTrip(trip: Candidate, userId: number, now: number): b
   return now - Date.parse(trip.createdAt) > STALE_AFTER_MS;
 }
 
-async function deleteIfPresent(rest: Pick<RestClient, "deleteTrip">, key: string): Promise<void> {
+const isRefusedDelete = (err: unknown): err is WanderlogError =>
+  err instanceof WanderlogError && err.code === "refused";
+
+/** Whether this call deleted the trip: false when it was not there. A refusal is thrown. */
+async function deleteIfPresent(
+  rest: Pick<RestClient, "deleteTrip">,
+  key: string,
+): Promise<boolean> {
   try {
     await withBackoff(() => rest.deleteTrip(key));
+    return true;
   } catch (err) {
-    if (!(err instanceof WanderlogNotFoundError)) throw err;
+    if (err instanceof WanderlogNotFoundError) return false;
+    throw err;
   }
 }
 
+/**
+ * Tries every match, so that one refusal does not keep the others from being deleted. `tried`
+ * holds every key a delete was sent for, whatever the answer: only the list says what it did.
+ */
 async function deleteMatching(
   rest: CleanupRest,
   titlePrefix: string,
   matches: (trip: TripPlan) => boolean,
-): Promise<number> {
+): Promise<{ deleted: number; tried: string[]; refused: number; unreadable: number }> {
   let deleted = 0;
+  let refused = 0;
+  let unreadable = 0;
+  const tried: string[] = [];
   for (const summary of await withBackoff(() => rest.listTrips())) {
     if (!titled(summary, titlePrefix)) continue;
     let trip: TripPlan;
     try {
       trip = await withBackoff(() => rest.getTrip(summary.key));
     } catch (err) {
-      if (err instanceof WanderlogNotFoundError) continue;
-      throw err;
+      if (!(err instanceof WanderlogNotFoundError)) throw err;
+      unreadable++;
+      continue;
     }
     if (!matches(trip)) continue;
-    await deleteIfPresent(rest, summary.key);
-    deleted++;
+    tried.push(summary.key);
+    try {
+      if (await deleteIfPresent(rest, summary.key)) deleted++;
+    } catch (err) {
+      if (!isRefusedDelete(err)) throw err;
+      refused++;
+    }
   }
-  return deleted;
-}
-
-export function removeStaleTrips(
-  rest: CleanupRest,
-  userId: number,
-  now = Date.now(),
-): Promise<number> {
-  return deleteMatching(rest, TITLE_PREFIX, (trip) => isStaleTestTrip(trip, userId, now));
+  return { deleted, tried, refused, unreadable };
 }
 
 interface Account {
@@ -125,7 +139,9 @@ async function requireOwnTrips(config: Config): Promise<TripPlanSummary[]> {
   const response = await fetch(`${config.baseUrl}/api/tripPlans/home`, {
     headers: { Cookie: config.cookieHeader, "User-Agent": config.userAgent },
   });
-  const body = response.ok ? ((await response.json()) as { ownTripPlans?: unknown }) : {};
+  // A parse error quotes the body, keys and all, so it is dropped
+  const reply: unknown = response.ok ? await response.json().catch(() => ({})) : {};
+  const body = reply as { ownTripPlans?: unknown };
   if (!Array.isArray(body.ownTripPlans)) {
     throw new Error(
       `Could not check for leftover trips: no trip list (HTTP ${String(response.status)})`,
@@ -146,6 +162,36 @@ async function assertGone(
   if (left > 0) throw new Error(`Could not delete ${String(left)} throwaway trip(s): still listed`);
 }
 
+/**
+ * Deletes the leftovers of earlier runs. A refusal does not stop this one: `assertGone` is for
+ * after the tests, and fails if a trip a delete was sent for is still listed then. Logs counts
+ * only, as a trip key is a secret.
+ */
+export async function removeStaleTrips(
+  account: { rest: CleanupRest & Account["rest"]; config: Config },
+  user: User,
+  now = Date.now(),
+): Promise<{ removed: number; assertGone: () => Promise<void> }> {
+  const { deleted, tried, refused, unreadable } = await deleteMatching(
+    account.rest,
+    TITLE_PREFIX,
+    (trip) => isStaleTestTrip(trip, user.id, now),
+  );
+  if (refused > 0) {
+    console.warn(
+      `Wanderlog refused to delete ${String(refused)} leftover test trip(s); checking again after the tests`,
+    );
+  }
+  if (unreadable > 0) {
+    console.warn(`${String(unreadable)} listed test trip(s) could not be read; not deleted`);
+  }
+  const keys = new Set(tried);
+  return {
+    removed: deleted,
+    assertGone: () => assertGone(account, user, (trip) => keys.has(trip.key)),
+  };
+}
+
 /** Catches a trip this run created whose key never reached the suite that made it. */
 export async function removeRunTrips(
   account: { rest: CleanupRest & Account["rest"]; config: Config },
@@ -153,7 +199,8 @@ export async function removeRunTrips(
   runId: string,
 ): Promise<number> {
   const prefix = `${TITLE_PREFIX}${runId} `;
-  const deleted = await deleteMatching(account.rest, prefix, (trip) => trip.userId === user.id);
+  // A refusal is left to the check below: only the list says whether the trip is still there
+  const { deleted } = await deleteMatching(account.rest, prefix, (trip) => trip.userId === user.id);
   await assertGone(account, user, (trip) => titled(trip, prefix));
   return deleted;
 }
@@ -266,7 +313,8 @@ export async function openLiveSession(): Promise<LiveSession> {
           await deleteIfPresent(ctx.rest, key);
           owned.delete(key);
         } catch (err) {
-          failures.push(err);
+          // As above: a refusal is judged by the trip list, checked below
+          if (!isRefusedDelete(err)) failures.push(err);
         }
       }
       if (failures.length > 0) {

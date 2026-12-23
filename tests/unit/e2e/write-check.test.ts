@@ -218,9 +218,12 @@ describe("a write the server answers wrongly", () => {
     const w = await world();
     unheard(w);
     w.fake.rejectNextOp("Nope");
-    w.fake.rejectNextOp("Nope again");
+    w.fake.rejectNextOp("Nope");
 
-    expect(await addNote(w)).toEqual({ isError: true, text: "Nope again" });
+    expect(await addNote(w)).toEqual({
+      isError: true,
+      text: "Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)",
+    });
 
     expect(w.fake.ops).toHaveLength(2);
     w.expectTrip(untouched, withTheirs(S.food));
@@ -235,7 +238,7 @@ describe("a write the server answers wrongly", () => {
       await w.call("wanderlog_add_place", { trip_key, place: "market", day: "day 2", note: "x" }),
     ).toEqual({
       isError: true,
-      text: "Only part of the change was saved: Nope\n\nCheck the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.",
+      text: "Only part of the change was saved: Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)\n\nCheck the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.",
     });
     w.expectTrip(untouched, (t) => void blocksOf(t, S.day2).push(newPlaceBlock("Time Out Market")));
   });

@@ -1,8 +1,14 @@
 // The safety rules of the live tests, proven offline: they are all that stands between a wrong
 // cookie or a stray key and someone's real trips.
+import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createContext } from "../../src/context.ts";
-import { WanderlogAuthError, WanderlogError, WanderlogNetworkError } from "../../src/errors.ts";
+import {
+  WanderlogAuthError,
+  WanderlogError,
+  WanderlogNetworkError,
+  WanderlogNotFoundError,
+} from "../../src/errors.ts";
 import { addNote } from "../../src/tools/add-note.ts";
 import type { TripPlan } from "../../src/types.ts";
 import type { FakeWanderlog } from "../support/fake-wanderlog.ts";
@@ -59,6 +65,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   await fake.close();
 });
 
@@ -124,13 +132,15 @@ describe("leftover cleanup", () => {
     expect(isStaleTestTrip(Object.assign(trip("k", mine), extra), ME, NOW)).toBe(stale);
   });
 
+  const sweep = (ctx = createContext()) => removeStaleTrips(ctx, USER, NOW);
+
   it("deletes only stale trips the helper made", async () => {
     fake.addTrip(trip("stale", mine));
     fake.addTrip(trip("fresh", mine, { createdAt: ago(60_000) }));
     fake.addTrip(trip("personal", "Honeymoon"));
     fake.addTrip(trip("shared", mine, { userId: 7 }), { friend: true });
 
-    await expect(removeStaleTrips(createContext().rest, ME, NOW)).resolves.toBe(1);
+    await expect(sweep()).resolves.toMatchObject({ removed: 1 });
     expect(fake.deletedTrips).toEqual(["stale"]);
   });
 
@@ -142,11 +152,129 @@ describe("leftover cleanup", () => {
     await expect(removeRunTrips(ctx, USER, "100.1")).rejects.toThrow("still listed");
   });
 
+  /** Makes Wanderlog refuse the delete of `stuck`, as live does: 200 {success: false}. */
+  function refuseDelete(rest: ReturnType<typeof createContext>["rest"], stuck: string): void {
+    const remove = rest.deleteTrip.bind(rest);
+    rest.deleteTrip = (key) => {
+      if (key === stuck) fake.failNextRequest(`/api/tripPlans/${key}`, 200);
+      return remove(key);
+    };
+  }
+
+  it("fails the later check when a refused trip is still listed, having removed the rest", async () => {
+    fake.addTrip(trip("stuck", mine));
+    fake.addTrip(trip("stale", mine));
+    const ctx = createContext();
+    refuseDelete(ctx.rest, "stuck");
+
+    const swept = await sweep(ctx);
+
+    expect(swept).toMatchObject({ removed: 1 });
+    expect(fake.deletedTrips).toEqual(["stale"]);
+    await expect(swept.assertGone()).rejects.toThrow(
+      "Could not delete 1 throwaway trip(s): still listed",
+    );
+  });
+
+  it("passes the later check when a refused trip has gone by then", async () => {
+    fake.addTrip(trip("stuck", mine));
+    const ctx = createContext();
+    refuseDelete(ctx.rest, "stuck");
+
+    const swept = await sweep(ctx);
+    // Another run deletes it
+    await createContext().rest.deleteTrip("stuck");
+
+    await expect(swept.assertGone()).resolves.toBeUndefined();
+  });
+
+  it("does not count a trip that was already gone as removed or refused", async () => {
+    fake.addTrip(trip("stale", mine));
+    const ctx = createContext();
+    ctx.rest.deleteTrip = () => Promise.reject(new WanderlogNotFoundError("Trip", "stale"));
+
+    await expect(sweep(ctx)).resolves.toMatchObject({ removed: 0 });
+  });
+
+  it("stops at a delete that fails for another reason", async () => {
+    fake.addTrip(trip("stale", mine));
+    const ctx = createContext();
+    ctx.rest.deleteTrip = () => Promise.reject(new WanderlogAuthError());
+
+    await expect(sweep(ctx)).rejects.toThrow("session invalid");
+  });
+
+  it("fails the later check when a delete is answered but does nothing", async () => {
+    fake.addTrip(trip("stuck", mine));
+    const ctx = createContext();
+    ctx.rest.deleteTrip = () => Promise.resolve();
+
+    const swept = await sweep(ctx);
+
+    await expect(swept.assertGone()).rejects.toThrow("still listed");
+  });
+
+  it("logs how many leftovers could not be read, and does not delete them", async () => {
+    fake.addTrip(trip("SECRETKEY", mine));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const ctx = createContext();
+    ctx.rest.getTrip = () => Promise.reject(new WanderlogNotFoundError("Trip", "SECRETKEY"));
+
+    const swept = await sweep(ctx);
+
+    expect(warn.mock.calls).toEqual([["1 listed test trip(s) could not be read; not deleted"]]);
+    expect(fake.deletedTrips).toEqual([]);
+    await expect(swept.assertGone()).resolves.toBeUndefined();
+  });
+
+  it("logs a refusal by count alone", async () => {
+    fake.addTrip(trip("SECRETKEY", mine));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const ctx = createContext();
+    refuseDelete(ctx.rest, "SECRETKEY");
+
+    await sweep(ctx);
+
+    expect(warn.mock.calls).toEqual([
+      ["Wanderlog refused to delete 1 leftover test trip(s); checking again after the tests"],
+    ]);
+  });
+
+  it("does not repeat a key when reading a leftover fails", async () => {
+    fake.addTrip(trip("SECRETKEY", mine));
+    fake.failNextRequest("/api/tripPlans/SECRETKEY", 400);
+
+    const error = await sweep().then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+
+    expect(inspect(error, { depth: Infinity })).toContain("400 on GET /api/tripPlans/{key}");
+    expect(inspect(error, { depth: Infinity })).not.toContain("SECRETKEY");
+  });
+
+  it("does not quote a trip list that cannot be read", async () => {
+    const swept = await sweep();
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("SECRETKEY")));
+
+    await expect(swept.assertGone()).rejects.toThrow(
+      /^Could not check for leftover trips: no trip list \(HTTP 200\)$/,
+    );
+  });
+
+  it("leaves it to the trip list to judge a refusal in this run's sweep", async () => {
+    fake.addTrip(trip("stuck", `${TITLE_PREFIX}100.1 rest`));
+    const ctx = createContext();
+    refuseDelete(ctx.rest, "stuck");
+
+    await expect(removeRunTrips(ctx, USER, "100.1")).rejects.toThrow("still listed");
+  });
+
   it("is not stopped by a trip with no title", async () => {
     fake.addTrip(trip("untitled", null as unknown as string));
     fake.addTrip(trip("stale", mine));
 
-    await expect(removeStaleTrips(createContext().rest, ME, NOW)).resolves.toBe(1);
+    await expect(sweep()).resolves.toMatchObject({ removed: 1 });
     expect(fake.deletedTrips).toEqual(["stale"]);
   });
 
@@ -239,8 +367,16 @@ describe("trip ownership", () => {
     const key = await session.createTrip(newTrip);
     session.ctx.config.cookieHeader = "connect.sid=s%3Adead";
 
-    await expect(session.close()).rejects.toThrow("no trip list");
+    await expect(session.close()).rejects.toThrow("Could not delete");
     expect(fake.trip(key)).toBeDefined();
+  });
+
+  it("fails on close when nothing is left to delete but the list cannot be read", async () => {
+    const session = await openLiveSession();
+    await session.ctx.rest.deleteTrip(await session.createTrip(newTrip));
+    session.ctx.config.cookieHeader = "connect.sid=s%3Adead";
+
+    await expect(session.close()).rejects.toThrow("no trip list");
   });
 
   it("fails on close when the signed-in account changed, however empty the list", async () => {

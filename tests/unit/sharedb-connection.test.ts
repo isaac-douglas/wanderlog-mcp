@@ -56,6 +56,7 @@ vi.mock("ws", async () => {
 interface FakeSocket {
   readyState: number;
   sent: Record<string, unknown>[];
+  send(data: string): void;
   emit(event: string, ...args: unknown[]): boolean;
   open(): void;
   receive(frame: unknown): void;
@@ -234,21 +235,31 @@ describe("ShareDBClient connect failures", () => {
     await settlesAtOnce(expect(connected).rejects.toMatchObject(expected));
   });
 
-  it("rejects with the socket's own error", async () => {
+  it("rejects with the socket error's code and none of its text", async () => {
     const connected = new ShareDBClient(config, "tripA").connect();
-    latestSocket().emit("error", new Error("ECONNREFUSED"));
-    await settlesAtOnce(expect(connected).rejects.toThrow("ECONNREFUSED"));
+    latestSocket().emit("error", Object.assign(new Error("header text"), { code: "ECONNREFUSED" }));
+    await settlesAtOnce(
+      expect(connected).rejects.toMatchObject({
+        code: "ws_error",
+        message: "WebSocket connection failed (ECONNREFUSED)",
+      }),
+    );
   });
 
   it("rejects when the handshake cannot be sent", async () => {
     const connected = new ShareDBClient(config, "tripA").connect();
     latestSocket().receive(INIT); // still CONNECTING, so send() throws
-    await settlesAtOnce(expect(connected).rejects.toThrow("WebSocket is not open"));
+    await settlesAtOnce(expect(connected).rejects.toThrow("WebSocket connection failed"));
   });
 
   it.each([
-    ["a bare rejection without a message", { code: 4002 }, "(4002): unknown", "ws_rejected"],
-    ["a string error frame", { error: "no such trip" }, "no such trip", "ws_error"],
+    ["a bare rejection", { code: 4002 }, "Wanderlog rejected the request (4002)", "ws_rejected"],
+    [
+      "a string error frame",
+      { error: "no such trip" },
+      "Wanderlog reported a WebSocket error",
+      "ws_error",
+    ],
   ])("rejects on %s", async (_case, frame, message, code) => {
     const connected = new ShareDBClient(config, "tripA").connect();
     const socket = latestSocket();
@@ -258,7 +269,7 @@ describe("ShareDBClient connect failures", () => {
     await settlesAtOnce(
       expect(connected).rejects.toMatchObject({
         code,
-        message: expect.stringContaining(message) as unknown,
+        message,
       }),
     );
   });
@@ -560,9 +571,12 @@ describe("ShareDBClient submit", () => {
     const second = client.submit(op);
     const timers = vi.getTimerCount();
 
-    latestSocket().receive({ error: { message: "Op rejected" }, seq: 1 });
+    latestSocket().receive({ error: { code: "ERR_X", message: "Op rejected" }, seq: 1 });
     await settlesAtOnce(
-      expect(first).rejects.toMatchObject({ code: "ws_op_rejected", message: "Op rejected" }),
+      expect(first).rejects.toMatchObject({
+        code: "ws_op_rejected",
+        message: "Wanderlog rejected the edit (ERR_X)",
+      }),
     );
     expect(vi.getTimerCount()).toBe(timers - 1);
 
@@ -572,19 +586,29 @@ describe("ShareDBClient submit", () => {
   });
 
   it.each([
-    ["an error frame without a seq", { error: { message: "boom" } }, "ws_error", "boom"],
+    [
+      "an error frame without a seq",
+      { error: { code: "ERR_X", message: "boom" } },
+      "ws_error",
+      "Wanderlog reported a WebSocket error (ERR_X)",
+    ],
     [
       "an error frame with an unknown seq",
       { error: { message: "boom" }, seq: 99 },
       "ws_error",
-      "boom",
+      "Wanderlog reported a WebSocket error",
     ],
-    ["an error frame without a message", { error: {} }, "ws_error", "unknown"],
+    [
+      "an error frame without a code",
+      { error: {} },
+      "ws_error",
+      "Wanderlog reported a WebSocket error",
+    ],
     [
       "a rate-limit rejection",
       { code: 4001, message: "Too many requests" },
       "rate_limited",
-      "Wanderlog rejected the request (4001): Too many requests",
+      "Wanderlog rejected the request (4001): too many requests",
     ],
   ])("fails every pending op on %s", async (_case, frame, code, message) => {
     const client = await subscribedClient();
@@ -689,6 +713,20 @@ describe("ShareDBClient errors name what went wrong", () => {
     client.close();
   });
 
+  it("when the socket refuses a frame", async () => {
+    const client = await subscribedClient();
+    latestSocket().send = () => {
+      throw Object.assign(new Error("header text"), { code: "EPIPE" });
+    };
+    await settlesAtOnce(
+      expect(client.submit(change)).rejects.toMatchObject({
+        code: "ws_send_failed",
+        message: "WebSocket send failed (EPIPE)",
+      }),
+    );
+    client.close();
+  });
+
   it("when an op cannot be sent", async () => {
     const client = await subscribedClient();
     latestSocket().readyState = 3;
@@ -741,7 +779,9 @@ describe("ShareDBClient socket and timer hygiene", () => {
   });
 
   it("terminates a socket that fails to connect, and drops its timer", async () => {
-    const failed = expect(new ShareDBClient(config, "tripA").connect()).rejects.toThrow("refused");
+    const failed = expect(new ShareDBClient(config, "tripA").connect()).rejects.toThrow(
+      "WebSocket connection failed",
+    );
     latestSocket().emit("error", new Error("refused"));
     await settlesAtOnce(failed);
 
@@ -761,7 +801,7 @@ describe("ShareDBClient socket and timer hygiene", () => {
 
   it("stops listening to a socket it replaces, but still absorbs its errors", async () => {
     const client = new ShareDBClient(config, "tripA");
-    const failed = expect(client.connect()).rejects.toThrow("refused");
+    const failed = expect(client.connect()).rejects.toThrow("WebSocket connection failed");
     const old = latestSocket() as FakeSocket & { listenerCount(event: string): number };
     old.emit("error", new Error("refused"));
     await settlesAtOnce(failed);
