@@ -5,6 +5,7 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     testTimeout: 15_000,
     allowOnly: false,
+    setupFiles: ["tests/support/no-network.ts"],
     coverage: {
       provider: "v8",
       reporter: ["text", "json", "html", "lcov"],
