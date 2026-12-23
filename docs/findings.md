@@ -7,7 +7,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes, in this order: duplicate and conflicting ops; write verification; the rest.
-4. Remaining gaps (#2-#4, #8, #9, #11, #12, #14).
+4. Remaining gaps (#2-#4, #8, #9, #12, #14).
 5. MCP: exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
@@ -26,7 +26,6 @@ Still open:
 - edit_note around a bare URL, not chased (rich-text.ts `replaceInDelta`): text typed against the front of a URL leaves it linked unless `old_text` includes the URL; text outside `old_text` glued to the end of an edited URL does not join its link; text added right after a URL that `old_text` does not include stays plain even where it extends the address, while text that `new_text` glues onto a quoted URL joins its link; only `http(s)` text linked to itself (or to itself plus "/") follows an edit, any other link is treated as a label; a URL typed against the text before it (`📍https://…`) loses its link if `old_text` includes it and changes reach past both sides of it (or `old_text` also ends partway through a later URL), because one span is retyped
 - #8 no custom places
 - #9 lists OK; no way to write a section's own note
-- #11 concise cuts notes and shows 5 checklist items (formatters/trip-summary.ts:199,223,250); detailed is complete
 - #12 tick/edit OK; no add/remove item
 - #14 add_place notes stored "n\n\n" (tools/add-place.ts:217)
 
@@ -81,16 +80,15 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 - index.ts:15 exits on a missing/malformed cookie instead of staying up with a clear error.
 - ot/apply.ts:28 errors expose internal ShareDB paths.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
-- Cosmetic: "1 items", "1 days".
+- Cosmetic: "1 items" (tools/add-checklist.ts), "1 days" (tools/create-trip.ts).
 - Raw IDs/paths reach the LLM: `block #<id>` (annotate-place.ts:89,103), ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
 - Bare `{code}` frames fail all pending ops without checking seq (invariant 10).
 - probe.mjs sends WANDERLOG_COOKIE unnormalized (no connect.sid= prefix for the .env.example form).
 
 ## Bugs found while covering core logic (marked `it.fails`)
 
-- formatters/trip-summary.ts:196 "out null"; :145 blank-notes day shows bare header
 - rich-text.ts:158 struck "~" becomes literal; :130 bold + bold-italic loses formatting; :138 italic "*" before "a" reads "***a"
-- rich-text: `***a** b*` should be italic containing bold "a". Truncation may split an emoji.
+- rich-text: `***a** b*` should be italic containing bold "a".
 
 ## Bugs found while covering entry points (marked `it.fails`)
 
@@ -135,7 +133,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 
 - `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
 - tools/create-trip.ts: a geo with a state but no country is labelled "Town, State, null" (or "undefined").
-- formatters/trip-summary.ts: a hotel with no check-out prints "null" (the "out null" bug above).
 
 ## Bugs found while covering shared code, places and notes tools (marked `it.fails`)
 

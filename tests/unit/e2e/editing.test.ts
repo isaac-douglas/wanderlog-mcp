@@ -799,7 +799,7 @@ describe("what get_trip shows", () => {
     const w = await world(trip);
 
     expect(await ok(w, "wanderlog_get_trip", { day: "day 2" })).toBe(
-      `Lisbon Getaway — Mon May 4\n• 📝 ${"n".repeat(197)}…\n• Cathedral\n    📝 ${"p".repeat(117)}…\n• ☑ Bag: [ ] item 1, [ ] item 2, [ ] item 3, [ ] item 4, [ ] item 5 (+2 more) [0/7]`,
+      `Lisbon Getaway — Mon May 4\n• 📝 ${"n".repeat(197)}…\n• Cathedral\n    📝 ${"p".repeat(117)}…\n• ☑ Bag: [ ] item 1, [ ] item 2, [ ] item 3, [ ] item 4, [ ] item 5 (+2 more) [0/7]\n\n(This concise view left out the end of 2 notes (marked …) and 2 checklist items. Set response_format to "detailed" to see everything.)`,
     );
   });
 
