@@ -161,12 +161,20 @@ function logSlowMutants() {
   for (const m of slowest) console.log(describe(m));
 }
 
-// Seconds per mutant relative to the usual file, measured from CI logs or a local
-// run, where far from usual. Mostly tests that wait out a timer when the mutant breaks them,
-// or, in server.ts, mutants that run on server creation and so face every related test
+// Wall time per mutant relative to the usual one, fitted to the shard times of CI run 51351550732.
+// Mostly mutants that are slow to test: parsing loops in rich-text.ts, real HTTP servers in http.ts,
+// retry timers in shared.ts, and in server.ts mutants that run on server creation
 // sharedb.ts's weight only matters when it isn't kept alone (ALONE, below)
 /** @type {Record<string, number>} */
-const SLOW = { "src/server.ts": 10, "src/tools/shared.ts": 2, "src/transport/sharedb.ts": 1.7 };
+const SLOW = {
+  "src/http.ts": 6,
+  "src/rich-text.ts": 2.5,
+  "src/server.ts": 3,
+  "src/tools/shared.ts": 1.5,
+  "src/transport/sharedb.ts": 1.7,
+};
+// The same, for code outside any function body
+const ON_IMPORT = 2;
 
 // Gets a shard to itself: it had 48 timeouts both times it shared one, none alone
 const ALONE = "src/transport/sharedb.ts";
@@ -193,7 +201,9 @@ async function weigh(files) {
         if (fileName !== file) continue;
         const at = source.getPositionOfLineAndCharacter(location.start.line, location.start.column);
         // Code that runs on import is tested against every related test, not just a few
-        weight += bodies.some(([from, to]) => at >= from && at < to) ? (SLOW[file] ?? 1) : 8;
+        weight += bodies.some(([from, to]) => at >= from && at < to)
+          ? (SLOW[file] ?? 1)
+          : ON_IMPORT;
       }
       return [file, weight];
     }),

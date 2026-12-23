@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CacheEntry } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import type { TripPlan } from "../../src/types.ts";
-import { submitOp } from "../../src/tools/shared.ts";
+import { submitOp as realSubmitOp } from "../../src/tools/shared.ts";
+import { settlesAtOnce } from "../support/settles-at-once.ts";
 
 type Snapshot = TripPlan & { counter: number };
 
@@ -118,7 +119,24 @@ function makeFakeContext(
 const increment = async (_entry: CacheEntry, submit: (ops: Json0Op[]) => Promise<void>) =>
   submit([{ p: ["counter"], na: 1 }]);
 
+// Runs past every fake submit and stops short of the first rate-limit retry, so a mutant that
+// retries or hangs fails at once, not at the test timeout
+async function submitOp<T>(...args: Parameters<typeof realSubmitOp<T>>): Promise<T> {
+  const result = realSubmitOp(...args);
+  result.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(100);
+  return settlesAtOnce(result);
+}
+
 describe("submitOp per-trip mutation transaction", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("serializes same-trip mutations", async () => {
     const fake = makeFakeContext({ submitDelay: 15 });
     await Promise.all(Array.from({ length: 5 }, () => submitOp(fake.ctx, "tripA", increment)));
