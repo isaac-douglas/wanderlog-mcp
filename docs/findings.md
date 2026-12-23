@@ -18,7 +18,7 @@ Fixed on baseline: #6 (add/edit flight; shows "? (KBV)"), #7, #16, #19, #20. Not
 
 Still open:
 
-- #2 exact renamed heading works; hyphen for en dash "not found"; default/"Places to visit" adds silently go to the other, untitled list (tools/shared.ts:176,306)
+- #2 a trip whose default list was renamed has no "Places to visit": adds go to its untitled list, and the reply says "the (untitled) list". Two lists sharing a heading cannot be told apart by any tool
 - #3 notes and checklists can't move: "No itinerary block matching" (resolvers/place-ref.ts:202)
 - #4 no position parameter on add_note/add_place
 - edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
@@ -143,7 +143,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 
 - tools/remove-place.ts:67 an ambiguous reply counts the candidates `resolvePlaceRef` kept (10 at most), not the matches
 - tools/remove-place.ts:106 a place removed from the untitled list is reported as from "normal" (the section type), a name no tool accepts
-- tools/shared.ts `findBlockTargetSection` and tools/add-place.ts: a section heading two lists share is reported as "not found" (add_note, add_place; add_checklist shares the code)
 - Already listed under invariant 2, now with a test: annotate_place names a block that is not a place "block #<id>"
 - Test follow-up: move the hand-made `AppContext`s in tests/unit onto tests/support/tool-context.ts, add-checklist.test.ts first (its `applyLocalOp` does nothing)
 

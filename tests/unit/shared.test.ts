@@ -533,12 +533,12 @@ describe("target sections", () => {
     });
   });
 
-  it("labels an untitled list by the name it was asked for", () => {
+  it("does not pass an untitled list off as the one asked for", () => {
     const untitled = bare({});
     expect(findBlockTargetSection(tripOf(untitled), { section: "Places" }, "note")).toStrictEqual({
       index: 0,
       section: untitled,
-      label: 'section "Places"',
+      label: "the (untitled) list",
     });
   });
 

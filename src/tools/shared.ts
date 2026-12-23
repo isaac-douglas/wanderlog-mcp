@@ -179,6 +179,31 @@ export function findSectionByRef(
   return resolved.kind === "unique" ? resolved.match : null;
 }
 
+/**
+ * The section that the `section` parameter of an add tool names. It asks for a
+ * list, so a day sharing a list's heading is not in the running.
+ */
+export function requireSectionByRef(trip: TripPlan, ref: string): SectionMatch {
+  const resolved = resolveSectionRef(trip, ref);
+  if (resolved.kind === "unique") return resolved.match;
+  if (resolved.kind === "none") {
+    throw new WanderlogValidationError(
+      `Section "${ref}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
+    );
+  }
+  const [list, ...others] = resolved.candidates.filter((each) => each.section.mode !== "dayPlan");
+  if (list && others.length === 0) return list;
+  throw new WanderlogValidationError(
+    `Section "${ref}" is ambiguous: ${String(resolved.candidates.length)} sections have that heading. Nothing was added.`,
+    'No tool can tell them apart. Ask the user to rename one in Wanderlog and retry, or add to another list, or to a day with "day".',
+  );
+}
+
+/** How a reply names the list it added to: an untitled one is never passed off as another. */
+export function listLabel(section: Section, heading: string): string {
+  return section.heading ? heading : "the (untitled) list";
+}
+
 export interface SectionMatch {
   index: number;
   section: Section;
@@ -188,6 +213,8 @@ export type SectionRefResult =
   | { kind: "unique"; match: SectionMatch }
   | { kind: "ambiguous"; candidates: SectionMatch[] }
   | { kind: "none" };
+
+const DASHES = /[\u2010-\u2015\u2212]/g;
 
 /**
  * Resolve a section heading without silently picking the first duplicate.
@@ -202,12 +229,13 @@ export function resolveSectionRef(trip: TripPlan, ref: string): SectionRefResult
     return found ? { kind: "unique", match: found } : { kind: "none" };
   }
 
-  const candidates: SectionMatch[] = [];
-  for (const [i, section] of trip.itinerary.sections.entries()) {
-    if (section.heading.trim().toLowerCase() === normalized) {
-      candidates.push({ index: i, section });
-    }
-  }
+  const headed = (fold: (heading: string) => string): SectionMatch[] =>
+    trip.itinerary.sections.flatMap((section, index) =>
+      fold(section.heading.trim().toLowerCase()) === fold(normalized) ? [{ index, section }] : [],
+    );
+  // A hyphen typed for an en or em dash finds the heading, after one spelled exactly
+  const exact = headed((heading) => heading);
+  const candidates = exact.length > 0 ? exact : headed((heading) => heading.replace(DASHES, "-"));
   const [first, ...others] = candidates;
   if (!first) return { kind: "none" };
   if (others.length === 0) return { kind: "unique", match: first };
@@ -323,16 +351,15 @@ export function findPlacesToVisitSection(trip: TripPlan): {
   index: number;
   section: Section;
 } | null {
-  for (const [i, s] of trip.itinerary.sections.entries()) {
-    if (
-      s.type === "normal" &&
-      s.mode === "placeList" &&
-      (s.heading === "Places to visit" || s.heading === "")
-    ) {
-      return { index: i, section: s };
-    }
-  }
-  return null;
+  const lists = trip.itinerary.sections.flatMap((section, index) =>
+    section.type === "normal" && section.mode === "placeList" ? [{ index, section }] : [],
+  );
+  // A trip can hold an untitled list besides this one, on either side of it
+  return (
+    lists.find(({ section }) => section.heading === "Places to visit") ??
+    lists.find(({ section }) => section.heading === "") ??
+    null
+  );
 }
 
 /** Finds the first hotels-type section in the trip. */
@@ -410,7 +437,8 @@ export function findTargetSection(trip: TripPlan, day?: string): TargetSection {
       "This is unexpected — Wanderlog usually creates one automatically. Try adding to a specific day instead.",
     );
   }
-  return { index: places.index, section: places.section, label: "places to visit" };
+  const label = listLabel(places.section, "places to visit");
+  return { index: places.index, section: places.section, label };
 }
 
 /**
@@ -424,12 +452,7 @@ export function findBlockTargetSection(
   blockLabel: string,
 ): TargetSection {
   if (target.section !== undefined) {
-    const found = findSectionByRef(trip, target.section);
-    if (!found) {
-      throw new WanderlogValidationError(
-        `Section "${target.section}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
-      );
-    }
+    const found = requireSectionByRef(trip, target.section);
     if (found.section.mode === "dayPlan") {
       throw new WanderlogValidationError(
         `Section "${found.section.heading || target.section}" is a dated section. Use the "day" parameter to add a ${blockLabel} to an itinerary day.`,
@@ -438,7 +461,7 @@ export function findBlockTargetSection(
     return {
       index: found.index,
       section: found.section,
-      label: `section "${found.section.heading || target.section}"`,
+      label: listLabel(found.section, `section "${found.section.heading}"`),
     };
   }
 

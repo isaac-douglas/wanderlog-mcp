@@ -334,15 +334,17 @@ describe("addPlace through the server", () => {
     expect(w.fake.requestsTo("/api/placesAPI/autocomplete")).toEqual([]);
   });
 
-  // BUG: a heading two lists share is reported as if there were no such section
-  it.fails("does not call a heading two lists share missing", async () => {
+  it("does not call a heading two lists share missing", async () => {
     const trip = lisbonTrip();
     must(trip.itinerary.sections[S.sights]).heading = "Food";
     const w = await toolWorld(trip);
 
     const result = await market(w, { section: "Food" });
 
-    expect(result.isError).toBe(true);
-    expect(result.text).not.toContain("not found");
+    expect(result).toEqual({
+      isError: true,
+      text: 'Section "Food" is ambiguous: 2 sections have that heading. Nothing was added.\n\nNo tool can tell them apart. Ask the user to rename one in Wanderlog and retry, or add to another list, or to a day with "day".',
+    });
+    w.expectTrip(w.before);
   });
 });
