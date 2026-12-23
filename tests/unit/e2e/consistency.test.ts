@@ -1,8 +1,8 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- assertions poke at loosely typed trip JSON */
 import { describe, expect, it, vi } from "vitest";
 import { startWorld, until } from "../../support/harness.ts";
 import {
   addedNote,
+  blockAt,
   CATALOG,
   KEY,
   lisbonTrip,
@@ -10,7 +10,8 @@ import {
   newPlaceBlock,
   S,
 } from "../../support/trips.ts";
-import type { TripPlan } from "../../../src/types.ts";
+import { isChecklistBlock, type TripPlan } from "../../../src/types.ts";
+import { must } from "../../support/must.ts";
 
 const trip_key = KEY;
 const notePath = (section: number, block: number) => [
@@ -23,7 +24,7 @@ const notePath = (section: number, block: number) => [
 const insertNote = (section: number, value: string) => [
   { p: notePath(section, 0), li: noteBlock(900, `${value}\n`) },
 ];
-const list = (trip: TripPlan, section: number) => trip.itinerary.sections[section]!.blocks;
+const list = (trip: TripPlan, section: number) => must(trip.itinerary.sections[section]).blocks;
 
 async function world() {
   const w = await startWorld(lisbonTrip());
@@ -55,11 +56,11 @@ async function expectReadable(w: W) {
 function skipBackoff(): number[] {
   const delays: number[] = [];
   const real = globalThis.setTimeout;
-  vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
-    const backoff = [2_000, 4_000, 8_000].includes(ms!);
-    if (backoff) delays.push(ms!);
+  vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
+    const backoff = [2_000, 4_000, 8_000].includes(must(ms));
+    if (backoff) delays.push(must(ms));
     return real(fn, backoff ? 0 : ms);
-  }) as typeof setTimeout);
+  });
   return delays;
 }
 
@@ -82,7 +83,7 @@ describe("reads see other people's edits", () => {
 
     await w.remoteEdit(KEY, [{ p: [...notePath(S.day1, 0), "startTime"], od: "14:00", oi: null }]);
 
-    expect(w.fake.trip(KEY).itinerary.sections[S.day1]!.blocks[0]).toHaveProperty(
+    expect(must(w.fake.trip(KEY).itinerary.sections[S.day1]).blocks[0]).toHaveProperty(
       "startTime",
       null,
     );
@@ -159,7 +160,7 @@ describe("dropped connections", () => {
     [
       "wanderlog_rename_day",
       { day: "day 2", heading: "Sintra" },
-      (t) => void (t.itinerary.sections[S.day2]!.heading = "Sintra"),
+      (t) => void (must(t.itinerary.sections[S.day2]).heading = "Sintra"),
     ],
     [
       "wanderlog_remove_place",
@@ -169,7 +170,7 @@ describe("dropped connections", () => {
     [
       "wanderlog_set_checklist_item",
       { item: "transit card" },
-      (t) => void ((list(t, S.day1)[3] as any).items[0].checked = true),
+      (t) => void (must(blockAt(t, S.day1, 3, isChecklistBlock).items[0]).checked = true),
     ],
   ])("%s resubscribes and succeeds", async (tool, args, change) => {
     const w = await world();
@@ -215,7 +216,7 @@ describe("concurrent writes", () => {
     w.expectTrip(untouched, (t) => {
       day2Notes(...values)(t);
       list(t, S.places).splice(1, 1);
-      t.itinerary.sections[S.day2]!.heading = "Busy";
+      must(t.itinerary.sections[S.day2]).heading = "Busy";
     });
     expect(w.fake.ops).toHaveLength(7);
     expect(w.fake.subscribeCount).toBe(1);
@@ -223,9 +224,11 @@ describe("concurrent writes", () => {
   });
 
   const raceElsewhere = async (w: W) => {
-    w.fake.beforeNextOp(() => w.fake.editAsOtherClient(KEY, insertNote(S.food, "Theirs")));
+    w.fake.beforeNextOp(() => {
+      w.fake.editAsOtherClient(KEY, insertNote(S.food, "Theirs"));
+    });
     expect(await addNote(w, "Ours")).toEqual(added("Ours"));
-    expect(w.fake.ops[0]!.sentVersion).toBeLessThan(w.fake.version(KEY) - 1);
+    expect(must(w.fake.ops[0]).sentVersion).toBeLessThan(w.fake.version(KEY) - 1);
   };
 
   it("stores both sides when a remote edit races our write", async () => {
@@ -251,7 +254,9 @@ describe("concurrent writes", () => {
   // BUG: sharedb.ts/trip-cache.ts also apply our own op as sent, not as the server rebased it.
   it.fails("keeps the cache in order when a remote insert races ours in one list", async () => {
     const w = await world();
-    w.fake.beforeNextOp(() => w.fake.editAsOtherClient(KEY, insertNote(S.places, "Theirs")));
+    w.fake.beforeNextOp(() => {
+      w.fake.editAsOtherClient(KEY, insertNote(S.places, "Theirs"));
+    });
 
     // Appends after the two places; the server moves it to index 3, the client keeps index 2.
     await w.call("wanderlog_add_note", { trip_key, text: "Ours" });
@@ -305,16 +310,16 @@ describe("rejected writes", () => {
     await readTrip(w);
     const real = globalThis.setTimeout;
     let expire: (() => void) | undefined;
-    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
       // Holds back the client's ack timeout so the test can fire it.
       if (ms === 10_000) expire = fn;
       return real(fn, ms);
-    }) as typeof setTimeout);
+    });
     w.fake.ignoreNextOp({ applied });
 
     const pending = addNote(w, "Silent");
     await until(() => w.fake.ops.length === 1);
-    expire!();
+    must(expire)();
 
     expect(await pending).toEqual({ isError: true, text: "Submit op timeout" });
     w.expectTrip(untouched, day2Notes(...stored));
@@ -359,8 +364,20 @@ describe("rejected writes", () => {
 
   // Neither is detectable from the ack; what must hold is that a fresh subscribe recovers.
   it.each<[string, (w: W) => void, string[]]>([
-    ["lost", (w) => w.fake.loseNextOp(), []],
-    ["stored twice", (w) => w.fake.storeNextOpTwice(), ["Acked", "Acked"]],
+    [
+      "lost",
+      (w) => {
+        w.fake.loseNextOp();
+      },
+      [],
+    ],
+    [
+      "stored twice",
+      (w) => {
+        w.fake.storeNextOpTwice();
+      },
+      ["Acked", "Acked"],
+    ],
   ])("shows the server's truth after reconnecting when an acked write was %s", async (...row) => {
     const [, arrange, stored] = row;
     const w = await world();
@@ -378,11 +395,21 @@ describe("rejected writes", () => {
   // BUG: add-place.ts submits insert, note and times separately; a failure after the first
   // leaves a bare place behind while telling the model that the whole call failed.
   it.fails.each<[string, (w: W) => void]>([
-    ["cut off", (w) => w.fake.dropOnNextOp({ applied: false })],
-    ["rejected", (w) => w.fake.rejectNextOp()],
+    [
+      "cut off",
+      (w) => {
+        w.fake.dropOnNextOp({ applied: false });
+      },
+    ],
+    [
+      "rejected",
+      (w) => {
+        w.fake.rejectNextOp();
+      },
+    ],
   ])("add_place with its second op %s writes all of the place or none", async (_how, fault) => {
     const w = await world();
-    w.fake.beforeNextOp(() => {});
+    w.fake.beforeNextOp(() => undefined);
     fault(w);
 
     const result = await w.call("wanderlog_add_place", {
@@ -395,7 +422,7 @@ describe("rejected writes", () => {
     w.fake.clearFaults();
 
     // Tolerates the separate trailing-newline bug, so only atomicity is judged here.
-    const note = { insert: expect.stringMatching(/^Go hungry\n+$/) };
+    const note = { insert: expect.stringMatching(/^Go hungry\n+$/) as string };
     w.expectTrip(untouched, (t) => {
       if (result.isError) return;
       list(t, S.day2).push(newPlaceBlock("Time Out Market", { text: { ops: [note] } }));
@@ -437,7 +464,7 @@ describe("rejected writes", () => {
     await until(() => release !== undefined);
 
     expect(w.fake.ops).toHaveLength(1);
-    release!();
+    must(release)();
 
     expect(await both).toEqual([added("slow"), added("queued")]);
     w.expectTrip(untouched, day2Notes("slow", "queued"));

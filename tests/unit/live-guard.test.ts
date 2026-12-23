@@ -19,6 +19,7 @@ import {
 } from "../support/live.ts";
 import { startSeededFake } from "../support/seeded-fake.ts";
 import { shapeOf } from "../support/shape.ts";
+import { must } from "../support/must.ts";
 
 const ME = 4242;
 const USER = { id: ME, username: "traveller" };
@@ -44,7 +45,7 @@ function trip(key: string, title: string, extra: Partial<TripPlan> = {}): TripPl
       sections: [{ id: 1, type: "normal", mode: "placeList", heading: "", date: null, blocks: [] }],
     },
     ...extra,
-  } as TripPlan;
+  };
 }
 
 let fake: FakeWanderlog;
@@ -64,7 +65,7 @@ afterEach(async () => {
 const newTrip = { label: "unit", destination: "Lisbon", start: "2099-01-01", end: "2099-01-02" };
 
 describe("account guard", () => {
-  const rest = (username: string) => ({ getUser: async () => ({ id: ME, username }) });
+  const rest = (username: string) => ({ getUser: () => Promise.resolve({ id: ME, username }) });
 
   it("accepts only the expected username", async () => {
     await expect(assertTestAccount(rest("mcptest"), "mcptest")).resolves.toMatchObject({ id: ME });
@@ -90,17 +91,25 @@ describe("account guard", () => {
   });
 
   it("rejects a missing or multi-line cookie without repeating it", () => {
-    expect(() => assertCookieShape(undefined)).toThrow("not set");
-    expect(() => assertCookieShape("  ")).toThrow("not set");
-    expect(() => assertCookieShape("s%3Aabc\ndef")).toThrow(/^(?!.*abc)/);
-    expect(() => assertCookieShape("s%3Aabc.def\n")).not.toThrow();
+    expect(() => {
+      assertCookieShape(undefined);
+    }).toThrow("not set");
+    expect(() => {
+      assertCookieShape("  ");
+    }).toThrow("not set");
+    expect(() => {
+      assertCookieShape("s%3Aabc\ndef");
+    }).toThrow(/^(?!.*abc)/);
+    expect(() => {
+      assertCookieShape("s%3Aabc.def\n");
+    }).not.toThrow();
   });
 });
 
 describe("leftover cleanup", () => {
   const mine = `${TITLE_PREFIX}99.1 rest`;
 
-  it.each<[string, Partial<TripPlan>, boolean]>([
+  it.each<[string, { [K in keyof TripPlan]?: TripPlan[K] | undefined }, boolean]>([
     ["a leftover over a day old", {}, true],
     ["one a second over a day old", { createdAt: ago(DAY + 1000) }, true],
     ["one exactly a day old", { createdAt: ago(DAY) }, false],
@@ -112,7 +121,7 @@ describe("leftover cleanup", () => {
     ["a near-miss prefix", { title: "MCP testing - plans" }, false],
     ["someone else's trip", { userId: 7 }, false],
   ])("judges %s", (_what, extra, stale) => {
-    expect(isStaleTestTrip(trip("k", mine, extra), ME, NOW)).toBe(stale);
+    expect(isStaleTestTrip(Object.assign(trip("k", mine), extra), ME, NOW)).toBe(stale);
   });
 
   it("deletes only stale trips the helper made", async () => {
@@ -128,7 +137,7 @@ describe("leftover cleanup", () => {
   it("fails when a delete is answered but the trip stays", async () => {
     fake.addTrip(trip("ours", `${TITLE_PREFIX}100.1 rest`));
     const ctx = createContext();
-    ctx.rest.deleteTrip = async () => {};
+    ctx.rest.deleteTrip = () => Promise.resolve();
 
     await expect(removeRunTrips(ctx, USER, "100.1")).rejects.toThrow("still listed");
   });
@@ -158,7 +167,9 @@ describe("trip ownership", () => {
       title: "MCP test - 100.1 unit",
       privacy: "private",
     });
-    expect(() => session.assertOwned(key)).not.toThrow();
+    expect(() => {
+      session.assertOwned(key);
+    }).not.toThrow();
 
     await session.close();
     expect(fake.deletedTrips).toEqual([key]);
@@ -170,10 +181,12 @@ describe("trip ownership", () => {
     const session = await openLiveSession();
 
     await expect(session.ctx.rest.deleteTrip("personal")).rejects.toThrow("refusing to delete");
-    expect(() => session.assertOwned("personal")).toThrow("refusing to touch");
+    expect(() => {
+      session.assertOwned("personal");
+    }).toThrow("refusing to touch");
     const edit = await addNote(session.ctx, { trip_key: "personal", text: "hello" });
     expect(edit.isError).toBe(true);
-    expect(edit.content[0]!.text).toContain("refusing to edit");
+    expect(must(edit.content[0]).text).toContain("refusing to edit");
     await session.close();
 
     expect(fake.ops).toEqual([]);
@@ -216,7 +229,7 @@ describe("trip ownership", () => {
   it("fails on close when a delete is answered but the trip stays", async () => {
     const session = await openLiveSession();
     await session.createTrip(newTrip);
-    session.ctx.rest.deleteTrip = async () => {};
+    session.ctx.rest.deleteTrip = () => Promise.resolve();
 
     await expect(session.close()).rejects.toThrow("still listed");
   });
@@ -232,7 +245,7 @@ describe("trip ownership", () => {
 
   it("fails on close when the signed-in account changed, however empty the list", async () => {
     const session = await openLiveSession();
-    session.ctx.rest.getUser = async () => ({ id: 7, username: "someone-else" });
+    session.ctx.rest.getUser = () => Promise.resolve({ id: 7, username: "someone-else" });
 
     await expect(session.close()).rejects.toThrow("does not belong");
   });
@@ -251,7 +264,7 @@ describe("trip ownership", () => {
 describe("backoff", () => {
   const rateLimited = new WanderlogError("Unexpected response 429 on GET /x", "unexpected_status");
 
-  it.each([
+  it.each<[string, WanderlogError]>([
     ["a network failure", new WanderlogNetworkError("down")],
     ["a server error", new WanderlogError("500", "upstream_error")],
     ["a 429", rateLimited],

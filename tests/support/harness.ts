@@ -8,9 +8,12 @@ import type { Geo, TripPlan } from "../../src/types.ts";
 import { FakeWanderlog, SESSION_SECRET } from "./fake-wanderlog.js";
 import type { Component } from "./json0-document.js";
 
-export type ToolResult = { text: string; isError: boolean };
+export interface ToolResult {
+  text: string;
+  isError: boolean;
+}
 
-export type World = {
+export interface World {
   fake: FakeWanderlog;
   ctx: AppContext;
   client: Client;
@@ -30,7 +33,7 @@ export type World = {
   expectProblem(pattern: RegExp): void;
   /** For deliberately broken calls whose refusals are not what is under test. */
   expectAnyProblem(): void;
-};
+}
 
 const open: ((knownBug: boolean) => Promise<void>)[] = [];
 /** Failures that must not be mistaken for the failure an `it.fails` test expects. */
@@ -66,7 +69,7 @@ function duplicateIds(trip: TripPlan): string[] {
   };
   return Object.entries(groups).flatMap(([kind, entries]) => {
     const ids = entries.map((entry) => (entry as { id: number }).id);
-    return ids.filter((id, i) => ids.indexOf(id) !== i).map((id) => `${kind} ${id}`);
+    return ids.filter((id, i) => ids.indexOf(id) !== i).map((id) => `${kind} ${String(id)}`);
   });
 }
 
@@ -86,7 +89,7 @@ function withEnv<T>(env: Record<string, string>, run: () => T): T {
     return run();
   } finally {
     for (const [key, value] of before) {
-      if (value === undefined) delete process.env[key];
+      if (value === undefined) Reflect.deleteProperty(process.env, key);
       else process.env[key] = value;
     }
   }

@@ -51,13 +51,13 @@ turns a list of pins on a map into a real travel plan.
 Returns the new trip key so you can reference it in subsequent tool calls.
 `.trim();
 
-type Args = {
+interface Args {
   destination: string;
   start_date: string;
   end_date: string;
-  title?: string;
-  privacy?: "private" | "friends" | "public";
-};
+  title?: string | undefined;
+  privacy?: "private" | "friends" | "public" | undefined;
+}
 
 export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -68,7 +68,8 @@ export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResul
     }
 
     const geos = await ctx.rest.geoAutocomplete(args.destination);
-    if (geos.length === 0) {
+    const [top] = geos;
+    if (top === undefined) {
       throw new WanderlogError(
         `No location found for "${args.destination}"`,
         "geo_not_found",
@@ -76,7 +77,6 @@ export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResul
       );
     }
 
-    const top = geos[0]!;
     const result = await ctx.rest.createTrip({
       geoIds: [top.id],
       startDate: args.start_date,
@@ -86,7 +86,7 @@ export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResul
     });
 
     const locationLabel = top.stateName
-      ? `${top.name}, ${top.stateName}, ${top.countryName}`
+      ? `${top.name}, ${top.stateName}, ${String(top.countryName)}`
       : `${top.name}, ${top.countryName ?? ""}`.trim().replace(/,\s*$/, "");
     const days = result.key
       ? Math.round(
@@ -94,7 +94,7 @@ export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResul
         ) + 1
       : 0;
     const text = [
-      `Created "${result.title}" for ${locationLabel}. Dates: ${args.start_date} → ${args.end_date} (${days} days). Key: ${result.key}`,
+      `Created "${result.title}" for ${locationLabel}. Dates: ${args.start_date} → ${args.end_date} (${String(days)} days). Key: ${result.key}`,
       ``,
       `Now build the itinerary. For each day, follow this pattern:`,
       `  1. wanderlog_add_place — add 3-5 places (attractions, food, activities)`,

@@ -5,6 +5,7 @@ import type { Json0Op } from "../../src/ot/apply.ts";
 import { addChecklist, addChecklistInputSchema } from "../../src/tools/add-checklist.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
+import { must } from "../support/must.ts";
 
 function makeFakeContext(trip: TripPlan): {
   ctx: AppContext;
@@ -17,15 +18,16 @@ function makeFakeContext(trip: TripPlan): {
       get: () => ({
         isSubscribed: true,
         version: 1,
-        async submit(ops: Json0Op[]) {
+        submit(ops: Json0Op[]) {
           submittedOps.push(ops);
+          return Promise.resolve();
         },
       }),
     },
     tripCache: {
-      getEntry: async () => ({ snapshot: structuredClone(trip) }),
-      applyLocalOp: () => {},
-      invalidate: () => {},
+      getEntry: () => Promise.resolve({ snapshot: structuredClone(trip) }),
+      applyLocalOp: () => undefined,
+      invalidate: () => undefined,
     },
   } as unknown as AppContext;
   return { ctx, submittedOps };
@@ -143,14 +145,14 @@ describe("addChecklist section targeting", () => {
     const { result } = await runChecklist();
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("places to visit");
+    expect(must(result.content[0]).text).toContain("places to visit");
   });
 
   it("inserts into Places to visit when no target is provided", async () => {
     const { result, submittedOps } = await runChecklist();
 
     expect(result.isError).toBeUndefined();
-    expect(submittedOps[0]![0]!.p).toEqual(["itinerary", "sections", 1, "blocks", 1]);
+    expect(must(submittedOps[0]?.[0]).p).toEqual(["itinerary", "sections", 1, "blocks", 1]);
   });
 
   it("succeeds for a case-insensitive named section", async () => {
@@ -163,7 +165,7 @@ describe("addChecklist section targeting", () => {
     const { result } = await runChecklist({ section: "notes" });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain('section "Notes"');
+    expect(must(result.content[0]).text).toContain('section "Notes"');
   });
 
   it("submits one operation for a named section", async () => {
@@ -177,28 +179,28 @@ describe("addChecklist section targeting", () => {
     const { result, submittedOps } = await runChecklist({ section: "notes" });
 
     expect(result.isError).toBeUndefined();
-    expect(submittedOps[0]![0]!.p).toEqual(["itinerary", "sections", 0, "blocks", 0]);
+    expect(must(submittedOps[0]?.[0]).p).toEqual(["itinerary", "sections", 0, "blocks", 0]);
   });
 
   it("inserts a checklist block into the named section", async () => {
     const { result, submittedOps } = await runChecklist({ section: "notes" });
 
     expect(result.isError).toBeUndefined();
-    expect(submittedOps[0]![0]!.li).toMatchObject({ type: "checklist" });
+    expect(must(submittedOps[0]?.[0]).li).toMatchObject({ type: "checklist" });
   });
 
   it("preserves the checklist title in the named section", async () => {
     const { result, submittedOps } = await runChecklist({ section: "notes" });
 
     expect(result.isError).toBeUndefined();
-    expect(submittedOps[0]![0]!.li).toMatchObject({ title: "Before departure" });
+    expect(must(submittedOps[0]?.[0]).li).toMatchObject({ title: "Before departure" });
   });
 
   it("creates one block item per checklist input", async () => {
     const { result, submittedOps } = await runChecklist({ section: "notes" });
 
     expect(result.isError).toBeUndefined();
-    expect(submittedOps[0]![0]!.li).toMatchObject({
+    expect(must(submittedOps[0]?.[0]).li).toMatchObject({
       items: [expect.any(Object), expect.any(Object)],
     });
   });
@@ -210,7 +212,7 @@ describe("addChecklist section targeting", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain('section "Notes"');
+    expect(must(result.content[0]).text).toContain('section "Notes"');
   });
 
   it("lets section override day in the submitted path", async () => {
@@ -220,7 +222,7 @@ describe("addChecklist section targeting", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(submittedOps[0]![0]!.p).toEqual(["itinerary", "sections", 0, "blocks", 0]);
+    expect(must(submittedOps[0]?.[0]).p).toEqual(["itinerary", "sections", 0, "blocks", 0]);
   });
 
   it("returns an error for an unknown section", async () => {
@@ -233,7 +235,7 @@ describe("addChecklist section targeting", () => {
     const { result } = await runChecklist({ section: "Does not exist" });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain('Section "Does not exist" not found');
+    expect(must(result.content[0]).text).toContain('Section "Does not exist" not found');
   });
 
   it("does not submit for an unknown section", async () => {
@@ -247,7 +249,7 @@ describe("addChecklist section targeting", () => {
 
   it("returns an error when section targets a dayPlan", async () => {
     const trip = structuredClone(checklistTrip);
-    trip.itinerary.sections[2]!.date = null;
+    must(trip.itinerary.sections[2]).date = null;
     const { result } = await runChecklist({ section: "Arrival day" }, trip);
 
     expect(result.isError).toBe(true);
@@ -255,25 +257,25 @@ describe("addChecklist section targeting", () => {
 
   it("identifies a dayPlan as a dated section", async () => {
     const trip = structuredClone(checklistTrip);
-    trip.itinerary.sections[2]!.date = null;
+    must(trip.itinerary.sections[2]).date = null;
     const { result } = await runChecklist({ section: "Arrival day" }, trip);
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("is a dated section");
+    expect(must(result.content[0]).text).toContain("is a dated section");
   });
 
   it("directs dayPlan callers to the day parameter", async () => {
     const trip = structuredClone(checklistTrip);
-    trip.itinerary.sections[2]!.date = null;
+    must(trip.itinerary.sections[2]).date = null;
     const { result } = await runChecklist({ section: "Arrival day" }, trip);
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain('"day" parameter');
+    expect(must(result.content[0]).text).toContain('"day" parameter');
   });
 
   it("does not submit when section targets a dayPlan", async () => {
     const trip = structuredClone(checklistTrip);
-    trip.itinerary.sections[2]!.date = null;
+    must(trip.itinerary.sections[2]).date = null;
     const { result, submittedOps } = await runChecklist({ section: "Arrival day" }, trip);
 
     expect(result.isError).toBe(true);
@@ -290,13 +292,13 @@ describe("addChecklist section targeting", () => {
     const { result } = await runChecklist({ day: "day 1" });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("day 2026-06-01");
+    expect(must(result.content[0]).text).toContain("day 2026-06-01");
   });
 
   it("inserts into the resolved day target", async () => {
     const { result, submittedOps } = await runChecklist({ day: "day 1" });
 
     expect(result.isError).toBeUndefined();
-    expect(submittedOps[0]![0]!.p).toEqual(["itinerary", "sections", 2, "blocks", 3]);
+    expect(must(submittedOps[0]?.[0]).p).toEqual(["itinerary", "sections", 2, "blocks", 3]);
   });
 });

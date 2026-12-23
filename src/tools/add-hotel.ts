@@ -37,12 +37,12 @@ not yet have a "Hotels and lodging" section, one is created automatically.
 Returns confirmation with the resolved hotel name and the booking window.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   hotel: string;
   check_in: string;
   check_out: string;
-};
+}
 
 export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -68,14 +68,15 @@ export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult>
       location: { latitude: center.lat, longitude: center.lng },
       radius: 15000,
     });
-    if (predictions.length === 0) {
+    const [prediction] = predictions;
+    if (prediction === undefined) {
       throw new WanderlogError(
         `No hotel found matching "${args.hotel}" near ${entry.snapshot.title}`,
         "hotel_not_found",
         "Try a more specific name or check the spelling.",
       );
     }
-    const detail: PlaceData = await ctx.rest.getPlaceDetails(predictions[0]!.place_id);
+    const detail: PlaceData = await ctx.rest.getPlaceDetails(prediction.place_id);
     const imageKeys = await ctx.rest.getPlacePhotos(detail);
 
     const tripTitle = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {

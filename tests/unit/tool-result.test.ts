@@ -18,11 +18,18 @@ describe("errorResult", () => {
 });
 
 describe("runTool", () => {
-  const thrown = (err: unknown) => runTool(() => Promise.reject(err));
+  // Thrown rather than rejected with, as not every case is an Error
+  const thrown = (err: unknown) =>
+    runTool(
+      () =>
+        new Promise<never>(() => {
+          throw err;
+        }),
+    );
 
   it("returns the body's own result untouched", async () => {
     const result = errorResult("ambiguous");
-    await expect(runTool(async () => result)).resolves.toBe(result);
+    await expect(runTool(() => Promise.resolve(result))).resolves.toBe(result);
   });
 
   it("renders a WanderlogError with its hint and next steps", async () => {

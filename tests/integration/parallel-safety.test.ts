@@ -5,6 +5,7 @@ import { addPlace } from "../../src/tools/add-place.ts";
 import { removePlace } from "../../src/tools/remove-place.ts";
 import { isPlaceBlock } from "../../src/types.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
+import { must } from "../support/must.ts";
 
 /**
  * Isolated live test for the per-trip submit mutex introduced to fix the
@@ -13,7 +14,7 @@ import { openLiveSession, type LiveSession } from "../support/live.ts";
  * other mutation tests in the same run.
  */
 describe("Parallel write safety (live)", () => {
-  let session: LiveSession;
+  let session: LiveSession | undefined;
   let ctx: AppContext;
   let tripKey: string | undefined;
 
@@ -46,7 +47,7 @@ describe("Parallel write safety (live)", () => {
     const results = await Promise.all(
       queries.map((q) =>
         addPlace(ctx, {
-          trip_key: tripKey!,
+          trip_key: must(tripKey),
           place: q.place,
           day: q.day,
         }),
@@ -56,11 +57,11 @@ describe("Parallel write safety (live)", () => {
     const failures = results.filter((r) => r.isError);
     if (failures.length > 0) {
       throw new Error(
-        `${failures.length}/${results.length} parallel adds failed:\n${failures.map((f) => f.content[0]!.text).join("\n---\n")}`,
+        `${String(failures.length)}/${String(results.length)} parallel adds failed:\n${failures.map((f) => must(f.content[0]).text).join("\n---\n")}`,
       );
     }
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const dayBlocks = trip.itinerary.sections
       .filter((s) => s.mode === "dayPlan")
       .map((s) => ({
@@ -80,48 +81,52 @@ describe("Parallel write safety (live)", () => {
   }, 90_000);
 
   it("keeps an annotation attached to its place while a preceding removal shifts the list", async () => {
-    const before = await ctx.rest.getTrip(tripKey!);
-    const dayOne = before.itinerary.sections.find(
-      (section) => section.mode === "dayPlan" && section.date === "2099-06-01",
-    )!;
-    const removed = dayOne.blocks.find(isPlaceBlock)!;
+    const before = await ctx.rest.getTrip(must(tripKey));
+    const dayOne = must(
+      before.itinerary.sections.find(
+        (section) => section.mode === "dayPlan" && section.date === "2099-06-01",
+      ),
+    );
+    const removed = must(dayOne.blocks.find(isPlaceBlock));
     const existingIds = new Set(dayOne.blocks.map((block) => block.id));
 
     const added = await addPlace(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       place: "Belém Tower",
       day: "day 1",
     });
-    if (added.isError) throw new Error(added.content[0]!.text);
+    if (added.isError) throw new Error(must(added.content[0]).text);
 
-    const afterAdd = await ctx.rest.getTrip(tripKey!);
-    const updatedDayOne = afterAdd.itinerary.sections.find(
-      (section) => section.mode === "dayPlan" && section.date === "2099-06-01",
-    )!;
+    const afterAdd = await ctx.rest.getTrip(must(tripKey));
+    const updatedDayOne = must(
+      afterAdd.itinerary.sections.find(
+        (section) => section.mode === "dayPlan" && section.date === "2099-06-01",
+      ),
+    );
     const target = updatedDayOne.blocks.find(
       (block) => !existingIds.has(block.id) && isPlaceBlock(block),
     );
     expect(target && isPlaceBlock(target)).toBe(true);
     if (!target || !isPlaceBlock(target)) throw new Error("new place block not found");
 
-    const note = `PARALLEL_IDENTITY_${Date.now()}`;
+    const note = `PARALLEL_IDENTITY_${String(Date.now())}`;
     const [removeResult, annotateResult] = await Promise.all([
       removePlace(ctx, {
-        trip_key: tripKey!,
+        trip_key: must(tripKey),
         place_ref: removed.place.name,
       }),
       annotatePlace(ctx, {
-        trip_key: tripKey!,
+        trip_key: must(tripKey),
         place: target.place.name,
         note,
         start_time: "14:15",
         end_time: "15:30",
       }),
     ]);
-    if (removeResult.isError) throw new Error(removeResult.content[0]!.text);
-    if (annotateResult.isError) throw new Error(annotateResult.content[0]!.text);
+    if (removeResult.isError) throw new Error(must(removeResult.content[0]).text);
+    if (annotateResult.isError) throw new Error(must(annotateResult.content[0]).text);
 
-    const finalTrip = await ctx.rest.getTrip(tripKey!);
+    const finalTrip = await ctx.rest.getTrip(must(tripKey));
     const finalBlocks = finalTrip.itinerary.sections.flatMap((section) => section.blocks);
     expect(finalBlocks.some((block) => block.id === removed.id)).toBe(false);
     const finalTarget = finalBlocks.find((block) => block.id === target.id);

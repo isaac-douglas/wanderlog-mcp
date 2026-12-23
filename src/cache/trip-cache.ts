@@ -7,14 +7,14 @@ import type { Geo, TripPlan } from "../types.js";
 const COLD_READ_TIMEOUT_MS = 5_000;
 const TIMED_OUT = Symbol("timed out");
 
-export type CacheEntry = {
+export interface CacheEntry {
   snapshot: TripPlan;
   version: number;
   geos: Geo[];
   client: ShareDBClient;
   remoteOpListener: (ops: Json0Op[], version: number) => void;
   closedListener: (code: number) => void;
-};
+}
 
 /**
  * Live trip cache. On first access, validates the trip exists via REST
@@ -52,7 +52,9 @@ export class TripCache {
     const subscribe = this.ensureEntry(tripKey);
     let timer: NodeJS.Timeout | undefined;
     const timedOut = new Promise<typeof TIMED_OUT>((resolve) => {
-      timer = setTimeout(() => resolve(TIMED_OUT), timeoutMs);
+      timer = setTimeout(() => {
+        resolve(TIMED_OUT);
+      }, timeoutMs);
     });
     try {
       const winner = await Promise.race([subscribe, timedOut]);
@@ -63,8 +65,9 @@ export class TripCache {
 
     // Auth and not-found errors would have rejected `subscribe` before the
     // timeout, so a late rejection here is a transport problem worth a log line.
-    subscribe.catch((err: Error) => {
-      console.error(`[wanderdog] background subscribe for a trip failed: ${err.message}`);
+    subscribe.catch((err: unknown) => {
+      const { message } = err as Error;
+      console.error(`[wanderdog] background subscribe for a trip failed: ${message}`);
     });
     return this.rest.getTrip(tripKey);
   }
@@ -105,7 +108,7 @@ export class TripCache {
 
       const remoteOpListener = (ops: Json0Op[], version: number) => {
         const current = this.entries.get(tripKey);
-        if (!current || current.client !== client) return;
+        if (current?.client !== client) return;
         try {
           current.snapshot = applyOp(current.snapshot, ops);
           current.version = version;

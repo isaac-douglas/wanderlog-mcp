@@ -6,6 +6,7 @@ import type { Json0Op } from "../../src/ot/apply.ts";
 import { submitOp } from "../../src/tools/shared.ts";
 import type { RestClient } from "../../src/transport/rest.ts";
 import type { ShareDBPool } from "../../src/transport/sharedb.ts";
+import { must } from "../support/must.ts";
 
 class FakeShareDBClient extends EventEmitter {
   public isSubscribed = false;
@@ -21,20 +22,21 @@ class FakeShareDBClient extends EventEmitter {
     super();
   }
 
-  async subscribe() {
+  subscribe() {
     this.subscribeCalled++;
     this.isSubscribed = true;
     if (this.closeDuringSubscribe) this.isSubscribed = false;
-    return {
+    return Promise.resolve({
       title: this.title,
       itinerary: { sections: [] },
-    };
+    });
   }
 
-  async submit(_ops: Json0Op[]): Promise<void> {
-    if (!this.isSubscribed) throw new Error("not subscribed");
+  submit(): Promise<void> {
+    if (!this.isSubscribed) return Promise.reject(new Error("not subscribed"));
     this.submitCalled++;
     this.version++;
+    return Promise.resolve();
   }
 
   disconnect(code = 1000): void {
@@ -57,7 +59,7 @@ class FakeShareDBPool {
     if (!client) {
       const tripClients = this.created.get(tripKey) ?? [];
       const sequence = tripClients.length + 1;
-      client = new FakeShareDBClient(sequence * 10, `${tripKey} snapshot ${sequence}`);
+      client = new FakeShareDBClient(sequence * 10, `${tripKey} snapshot ${String(sequence)}`);
       tripClients.push(client);
       this.created.set(tripKey, tripClients);
       this.clients.set(tripKey, client);
@@ -85,9 +87,9 @@ function makeCache(): {
 } {
   let getTripCalls = 0;
   const rest = {
-    getTripWithResources: async () => {
+    getTripWithResources: () => {
       getTripCalls++;
-      return { geos: [] };
+      return Promise.resolve({ geos: [] });
     },
   } as unknown as RestClient;
   const pool = new FakeShareDBPool();
@@ -103,7 +105,7 @@ describe("TripCache subscription lifecycle", () => {
     const { cache, pool } = makeCache();
 
     await cache.get("tripA");
-    const client = pool.created.get("tripA")![0]!;
+    const client = must(must(pool.created.get("tripA"))[0]);
     expect(client.listenerCount("remoteOp")).toBe(1);
     expect(client.listenerCount("closed")).toBe(1);
 
@@ -118,7 +120,7 @@ describe("TripCache subscription lifecycle", () => {
   it("does not evict a replacement client when invalidating an absent entry", async () => {
     const { cache, pool } = makeCache();
     await cache.get("tripA");
-    const firstClient = pool.created.get("tripA")![0]!;
+    const firstClient = must(must(pool.created.get("tripA"))[0]);
     firstClient.disconnect();
     const replacementClient = pool.get("tripA");
 
@@ -131,7 +133,7 @@ describe("TripCache subscription lifecycle", () => {
   it("treats repeated invalidation as a no-op", async () => {
     const { cache, pool } = makeCache();
     await cache.get("tripA");
-    const client = pool.created.get("tripA")![0]!;
+    const client = must(must(pool.created.get("tripA"))[0]);
 
     cache.invalidate("tripA");
     cache.invalidate("tripA");
@@ -143,7 +145,7 @@ describe("TripCache subscription lifecycle", () => {
   it("recovers from a normal close with a fresh client and snapshot", async () => {
     const { cache, pool, getTripCalls } = makeCache();
     await cache.getEntry("tripA");
-    const firstClient = pool.created.get("tripA")![0]!;
+    const firstClient = must(must(pool.created.get("tripA"))[0]);
 
     firstClient.disconnect(1000);
 
@@ -152,7 +154,7 @@ describe("TripCache subscription lifecycle", () => {
     expect(pool.has("tripA")).toBe(false);
 
     const second = await cache.getEntry("tripA");
-    const secondClient = pool.created.get("tripA")![1]!;
+    const secondClient = must(must(pool.created.get("tripA"))[1]);
     expect(second.snapshot.title).toBe("tripA snapshot 2");
     expect(second.version).toBe(20);
     expect(secondClient).not.toBe(firstClient);
@@ -163,7 +165,7 @@ describe("TripCache subscription lifecycle", () => {
   it("uses the same lazy recovery path after an abnormal close", async () => {
     const { cache, pool } = makeCache();
     await cache.get("tripA");
-    const firstClient = pool.created.get("tripA")![0]!;
+    const firstClient = must(must(pool.created.get("tripA"))[0]);
 
     firstClient.disconnect(1006);
 
@@ -203,7 +205,7 @@ describe("TripCache subscription lifecycle", () => {
       ]),
     );
 
-    const freshClient = pool.created.get("tripA")![1]!;
+    const freshClient = must(must(pool.created.get("tripA"))[1]);
     expect(freshClient.submitCalled).toBe(1);
     expect((await cache.get("tripA")).title).toBe("recovered mutation");
   });
@@ -211,7 +213,7 @@ describe("TripCache subscription lifecycle", () => {
   it("replaces an unsubscribed entry even when no close event was observed", async () => {
     const { cache, pool } = makeCache();
     await cache.get("tripA");
-    const firstClient = pool.created.get("tripA")![0]!;
+    const firstClient = must(must(pool.created.get("tripA"))[0]);
     firstClient.isSubscribed = false;
 
     const trip = await cache.get("tripA");
@@ -238,7 +240,7 @@ describe("TripCache subscription lifecycle", () => {
 
     for (let i = 0; i < 5; i++) {
       await cache.get("tripA");
-      const client = pool.created.get("tripA")![i]!;
+      const client = must(must(pool.created.get("tripA"))[i]);
       expect(client.listenerCount("remoteOp")).toBe(1);
       expect(client.listenerCount("closed")).toBe(1);
       cache.invalidate("tripA");
@@ -251,8 +253,8 @@ describe("TripCache subscription lifecycle", () => {
     const { cache, pool } = makeCache();
     await cache.get("tripA");
     await cache.get("tripB");
-    const clientA = pool.created.get("tripA")![0]!;
-    const clientB = pool.created.get("tripB")![0]!;
+    const clientA = must(must(pool.created.get("tripA"))[0]);
+    const clientB = must(must(pool.created.get("tripB"))[0]);
 
     cache.clear();
 
@@ -270,8 +272,8 @@ describe("TripCache.read", () => {
   function makeSlowCache(subscribe: () => Promise<unknown>) {
     const restTrip = { title: "rest snapshot", itinerary: { sections: [] } };
     const rest = {
-      getTripWithResources: async () => ({ geos: [] }),
-      getTrip: async () => restTrip,
+      getTripWithResources: () => Promise.resolve({ geos: [] }),
+      getTrip: () => Promise.resolve(restTrip),
     } as unknown as RestClient;
     const pool = new FakeShareDBPool();
     pool.get("tripA").subscribe = subscribe as never;
@@ -290,7 +292,7 @@ describe("TripCache.read", () => {
   });
 
   it("falls back to REST when the cold subscribe outlasts the timeout", async () => {
-    const { cache, restTrip } = makeSlowCache(() => new Promise(() => {}));
+    const { cache, restTrip } = makeSlowCache(() => new Promise(() => undefined));
 
     const trip = await cache.read("tripA", 10);
 
@@ -298,15 +300,15 @@ describe("TripCache.read", () => {
   });
 
   it("propagates a subscribe failure that beats the timeout", async () => {
-    const { cache } = makeSlowCache(async () => {
-      throw new Error("auth expired");
+    const { cache } = makeSlowCache(() => {
+      return Promise.reject(new Error("auth expired"));
     });
 
     await expect(cache.read("tripA", 1000)).rejects.toThrow("auth expired");
   });
 
   it("logs, rather than leaks, a subscribe that fails after the REST fallback", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     let fail!: (err: Error) => void;
     const { cache, restTrip } = makeSlowCache(
       () => new Promise((_resolve, reject) => (fail = reject)),
@@ -315,9 +317,9 @@ describe("TripCache.read", () => {
     await expect(cache.read("tripA", 10)).resolves.toBe(restTrip);
     fail(new Error("socket dropped"));
 
-    await vi.waitFor(() =>
-      expect(log).toHaveBeenCalledWith(expect.stringContaining("socket dropped")),
-    );
+    await vi.waitFor(() => {
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("socket dropped"));
+    });
     log.mockRestore();
   });
 });
@@ -339,7 +341,7 @@ describe("TripCache edits made elsewhere", () => {
     const { cache, pool, getTripCalls } = makeCache();
     await cache.get("tripA");
     await cache.get("tripB");
-    const clientB = pool.created.get("tripB")![0]!;
+    const clientB = must(must(pool.created.get("tripB"))[0]);
 
     clientB.emit(
       "remoteOp",
@@ -358,7 +360,7 @@ describe("TripCache edits made elsewhere", () => {
   it("drops a trip whose cached copy can no longer take the edit, then refetches it", async () => {
     const { cache, pool } = makeCache();
     await cache.get("tripA");
-    const client = pool.created.get("tripA")![0]!;
+    const client = must(must(pool.created.get("tripA"))[0]);
 
     client.emit("remoteOp", [{ p: ["itinerary", "sections", 3, "blocks", 0], li: {} }], 11);
 
@@ -382,7 +384,9 @@ describe("TripCache.applyLocalOp", () => {
 
   it("ignores an op for a trip that isn't cached", () => {
     const { cache } = makeCache();
-    expect(() => cache.applyLocalOp("tripA", [{ p: ["title"], oi: "x" }], 1)).not.toThrow();
+    expect(() => {
+      cache.applyLocalOp("tripA", [{ p: ["title"], oi: "x" }], 1);
+    }).not.toThrow();
   });
 });
 
@@ -392,7 +396,9 @@ describe("TripCache work that arrives late", () => {
     const first = await cache.getEntry("tripA");
     cache.invalidate("tripA");
     // Nothing is cached now, so neither handler has anything to act on
-    expect(() => first.closedListener(1000)).not.toThrow();
+    expect(() => {
+      first.closedListener(1000);
+    }).not.toThrow();
     const second = await cache.getEntry("tripA");
 
     first.remoteOpListener([{ p: ["title"], od: "tripA snapshot 2", oi: "Stale" }], 99);
@@ -400,7 +406,7 @@ describe("TripCache work that arrives late", () => {
 
     expect(await cache.getEntry("tripA")).toBe(second);
     expect([second.snapshot.title, second.version]).toEqual(["tripA snapshot 2", 20]);
-    expect(pool.created.get("tripA")![1]!.closeCalled).toBe(0);
+    expect(must(must(pool.created.get("tripA"))[1]).closeCalled).toBe(0);
   });
 
   it("forgets an invalidated trip, so a late acknowledgement changes nothing", async () => {

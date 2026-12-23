@@ -1,16 +1,17 @@
 import type { JournalStop, PlaceData, QuillDelta, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
+import { nonEmpty } from "../guards.js";
 
 /** A located journal stop: its index in the stops array plus the stop itself. */
-export type StopMatch = {
+export interface StopMatch {
   index: number;
   stop: JournalStop;
-};
+}
 
-export type StopFilters = {
-  title?: string;
-  date?: string;
-};
+export interface StopFilters {
+  title?: string | undefined;
+  date?: string | undefined;
+}
 
 /** Flattens a QuillDelta to plain text. */
 function extractStopText(text: QuillDelta | undefined): string {
@@ -103,7 +104,7 @@ function preview(text: string): string {
 
 /** One-line label, e.g. `Marina Bay Sands — 2026-06-14 09:00 — "journal testing!"`. */
 export function formatStop(stop: JournalStop): string {
-  const title = stop.title?.trim() || stop.place?.name || "(untitled stop)";
+  const title = nonEmpty(stop.title?.trim()) ?? nonEmpty(stop.place?.name) ?? "(untitled stop)";
   const when =
     typeof stop.dateTime === "string" ? stop.dateTime.replace("T", " ").slice(0, 16) : "(no date)";
   const body = extractStopText(stop.text).trim();
@@ -115,8 +116,8 @@ export function formatStop(stop: JournalStop): string {
 export function formatStopCandidateList(matches: StopMatch[], limit = 10): string {
   const lines = matches
     .slice(0, limit)
-    .map((m, i) => `  ${i + 1}. ${formatStop(m.stop)}`)
+    .map((m, i) => `  ${String(i + 1)}. ${formatStop(m.stop)}`)
     .join("\n");
-  const suffix = matches.length > limit ? `\n  (${matches.length - limit} more…)` : "";
+  const suffix = matches.length > limit ? `\n  (${String(matches.length - limit)} more…)` : "";
   return `${lines}${suffix}`;
 }

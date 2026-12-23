@@ -5,6 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { validatePosition } from "./organization-shared.js";
 import { isCustomSection, resolveSectionRef, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const reorderSectionsInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the custom list to reorder."),
@@ -19,11 +20,11 @@ their relative order is preserved. The section is moved intact with all of its b
 metadata. Duplicate section headings are rejected without making changes.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   section: string;
   position: number;
-};
+}
 
 export async function reorderSections(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -37,7 +38,7 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
       }
       if (resolved.kind === "ambiguous") {
         throw new WanderlogValidationError(
-          `Section reference "${args.section}" is ambiguous: ${resolved.candidates.length} sections have that heading. Rename the duplicates before reordering.`,
+          `Section reference "${args.section}" is ambiguous: ${String(resolved.candidates.length)} sections have that heading. Rename the duplicates before reordering.`,
         );
       }
       if (!isCustomSection(trip, resolved.match.index)) {
@@ -61,9 +62,9 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
 
       let destinationIndex: number;
       if (args.position <= remainingCustom.length) {
-        destinationIndex = remainingCustom[args.position - 1]!.index;
+        destinationIndex = defined(remainingCustom[args.position - 1]).index;
       } else if (remainingCustom.length > 0) {
-        destinationIndex = remainingCustom[remainingCustom.length - 1]!.index + 1;
+        destinationIndex = defined(remainingCustom.at(-1)).index + 1;
       } else {
         destinationIndex = Math.min(source.index, remaining.length);
       }
@@ -91,7 +92,7 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
     });
 
     return textResult(
-      `Placed custom section "${result.heading}" at position ${args.position} in "${result.tripTitle}".`,
+      `Placed custom section "${result.heading}" at position ${String(args.position)} in "${result.tripTitle}".`,
     );
   });
 }

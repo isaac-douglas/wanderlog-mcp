@@ -22,7 +22,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 
 1. Never assume block shape. Real trips contain `place`, `note`, `flight`, `train`, and unknown types. Always discriminate on `block.type` with a fallback.
 2. Never expose raw IDs (`place_id`, section indices, ShareDB paths) to the LLM by default. Use natural references.
-   - Note: they reach the LLM today: `block #<id>` (`annotate-place.ts:91,110`, `add-expense.ts:88`), ShareDB paths in `pathInvalid` errors (`ot/apply.ts`), and the `place_id` in "Place '…' not found" (`rest.ts` `getPlaceDetails`).
+   - Note: they reach the LLM today: `block #<id>` (`annotate-place.ts:89,103`, `add-expense.ts:88`), ShareDB paths in `pathInvalid` errors (`ot/apply.ts`), and the `place_id` in "Place '…' not found" (`rest.ts` `getPlaceDetails`).
 3. Every REST response is `{success, payload}`. Always unwrap.
    - Note: there is no `payload` key in `src/transport/rest.ts`. Data sits beside `success` under endpoint-specific keys (`user`, `tripPlan`, `data`, ...). Unwrap in `RestClient` and return the inner value. `RestClient` never checks `success`.
 4. Startup must surface auth errors clearly. The server stays alive (for hosting platform health checks) but every tool returns an auth-required error until valid credentials are provided.
@@ -74,7 +74,7 @@ Tool descriptions, parameter docs and error messages are prompts for other agent
 - A version from the future is refused with `ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT`.
 
 - A refused session or unknown trip gets HTTP **200** `{success: false, error}`, so `RestClient`'s status checks see neither, and it never checks `success`: a lapsed login reads as "No trips found" or "not found", and (assumed: no refused delete has been seen) a refused delete as done. `GET /api/user` with a bad cookie gets 200 `{success: true, user: null}`.
-- The WebSocket **accepts** a made-up cookie at upgrade. What a subscribe then returns is unknown.
+- The WebSocket **accepts** a made-up cookie at upgrade, and a subscribe then returned the whole document of our own throwaway trip: for that trip the key alone was enough to read it. Treat trip keys as secrets.
 - A new trip has two default lists, the second headed `""`. The server updates `placeCount` itself; our cached trip does not follow (1 on the server, 0 cached after `add_place`).
 - A transformed rich-text op arrives as `{o: {ops: [...]}}`, not a bare array. `ot/apply.ts` ignores that form.
 
@@ -102,6 +102,15 @@ npm run test:mutation -- $f   # optional, source files only; minutes for a large
 ```
 
 A new worktree needs only `npm ci`. Don't copy `reports/` into it: any edit to `src` or `tests` starts mutation testing cold anyway.
+
+## Lint and types
+
+ESLint runs typescript-eslint's `strictTypeChecked` and `stylisticTypeChecked` sets, and `tsconfig.json` adds the strictest checks. Both cover the JavaScript files too (`scripts/`, `probe.mjs`, `eslint.config.js`; typed with JSDoc through `tsconfig.scripts.json`). Rules keep their default options. Fix findings; don't turn rules or options down.
+
+- No `!`. Restructure so the type follows, or use `defined(value)` (`src/guards.ts`) where our own code guarantees the value, never for data from Wanderlog. `nonEmpty` covers fallbacks that must also replace an empty string.
+- An "unnecessary condition" on data from Wanderlog usually means the type claims too much. Loosen the type (where needed, on a parameter); don't delete the guard (invariant 1).
+- In tests, use `must(value)` (`tests/support/must.ts`), not `defined`: a mutant in `src` must not be able to change what a test checks.
+- A disable is for a rule that is wrong on that one line, with the reason after `--`. Unused disables are errors.
 
 ## Testing
 

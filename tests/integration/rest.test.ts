@@ -1,15 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RestClient } from "../../src/transport/rest.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
+import { must } from "../support/must.ts";
 
 describe("RestClient (live)", () => {
-  let session: LiveSession;
+  let session: LiveSession | undefined;
   let client: RestClient;
   let tripKey: string;
 
   beforeAll(async () => {
     session = await openLiveSession();
-    client = session.ctx.rest;
+    client = must(session).ctx.rest;
     tripKey = await session.createTrip({
       label: "rest",
       destination: "Lisbon",
@@ -25,8 +26,8 @@ describe("RestClient (live)", () => {
   it("getUser returns the authenticated user", async () => {
     // Single fields only: a failed assertion on the whole object would log the email address
     const user = await client.getUser();
-    expect(user.id).toBe(session.user.id);
-    expect(user.username).toBe(session.user.username);
+    expect(user.id).toBe(must(session).user.id);
+    expect(user.username).toBe(must(session).user.username);
   });
 
   it("listTrips includes the throwaway trip", async () => {

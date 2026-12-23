@@ -67,7 +67,7 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
             const name = isPlaceBlock(candidate.block)
               ? candidate.block.place.name
               : `${candidate.block.type} block`;
-            return `${index + 1}. ${name} in ${describeSection(candidate.section)}`;
+            return `${String(index + 1)}. ${name} in ${describeSection(candidate.section)}`;
           })
           .join("; ");
         throw new WanderlogValidationError(
@@ -137,8 +137,8 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
       );
       if (
         matches.length !== 1 ||
-        matches[0]!.section.id !== target.section.id ||
-        !isDeepStrictEqual(matches[0]!.block, sourceBlock)
+        matches[0]?.section.id !== target.section.id ||
+        !isDeepStrictEqual(matches[0].block, sourceBlock)
       ) {
         throw new WanderlogError(
           "Moved place could not be verified with all metadata intact",
@@ -160,7 +160,7 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
 
     const action = result.unchanged ? "Already positioned" : "Moved";
     return textResult(
-      `${action} ${result.placeName} from ${result.sourceLabel} to ${result.targetLabel} at place position ${result.position} in "${result.tripTitle}".`,
+      `${action} ${result.placeName} from ${result.sourceLabel} to ${result.targetLabel} at place position ${String(result.position)} in "${result.tripTitle}".`,
     );
   });
 }

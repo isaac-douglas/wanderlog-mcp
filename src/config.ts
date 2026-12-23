@@ -1,12 +1,12 @@
 import { WanderlogValidationError } from "./errors.js";
 
-export type Config = {
+export interface Config {
   cookieHeader: string;
   baseUrl: string;
   wsBaseUrl: string;
   userAgent: string;
-  defaultCurrency?: string;
-};
+  defaultCurrency?: string | undefined;
+}
 
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
@@ -45,7 +45,7 @@ export function normalizeCookie(raw: string): string {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const raw = env.WANDERLOG_COOKIE;
+  const raw = env["WANDERLOG_COOKIE"];
   if (!raw) {
     throw new WanderlogValidationError(
       "WANDERLOG_COOKIE environment variable is not set",
@@ -55,9 +55,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   return {
     cookieHeader: normalizeCookie(raw),
-    baseUrl: env.WANDERLOG_BASE_URL ?? "https://wanderlog.com",
-    wsBaseUrl: env.WANDERLOG_WS_BASE_URL ?? "wss://wanderlog.com",
-    userAgent: env.WANDERLOG_USER_AGENT ?? DEFAULT_USER_AGENT,
-    defaultCurrency: env.WANDERLOG_DEFAULT_CURRENCY,
+    baseUrl: env["WANDERLOG_BASE_URL"] ?? "https://wanderlog.com",
+    wsBaseUrl: env["WANDERLOG_WS_BASE_URL"] ?? "wss://wanderlog.com",
+    userAgent: env["WANDERLOG_USER_AGENT"] ?? DEFAULT_USER_AGENT,
+    defaultCurrency: env["WANDERLOG_DEFAULT_CURRENCY"],
   };
 }

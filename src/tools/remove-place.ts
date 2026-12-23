@@ -6,6 +6,7 @@ import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { isPlaceBlock } from "../types.js";
 import { submitOp } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const removePlaceInputSchema = {
   trip_key: z.string().min(1).describe("The trip to remove from."),
@@ -33,10 +34,10 @@ candidates and does NOT make any change. Re-call with an ordinal prefix ("1st X"
 a more specific filter to pick the one you want.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   place_ref: string;
-};
+}
 
 export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -53,16 +54,17 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
             const name = isPlaceBlock(candidate.block)
               ? candidate.block.place.name
               : `${candidate.block.type} block`;
-            return `  ${index + 1}. ${name} — ${formatLocation(candidate.section)} (${ordinalLabel(index + 1)})`;
+            return `  ${String(index + 1)}. ${name} — ${formatLocation(candidate.section)} (${ordinalLabel(index + 1)})`;
           })
           .join("\n");
-        const firstCandidateName = isPlaceBlock(resolved.candidates[0]!.block)
-          ? resolved.candidates[0]!.block.place.name
+        const firstCandidate = defined(resolved.candidates[0]);
+        const firstCandidateName = isPlaceBlock(firstCandidate.block)
+          ? firstCandidate.block.place.name
           : "the block";
         const retryHint = `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${firstCandidateName}" or "last ${firstCandidateName}". You can also combine with a day filter, e.g. "2nd ${firstCandidateName} on day 2".`;
         return {
           response: errorResult(
-            `"${args.place_ref}" matches ${resolved.candidates.length} places:\n${lines}\n\n${retryHint}`,
+            `"${args.place_ref}" matches ${String(resolved.candidates.length)} places:\n${lines}\n\n${retryHint}`,
           ),
         };
       }
@@ -85,7 +87,7 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
         tripTitle: trip.title,
       };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
     const text = `Removed ${result.removedName} from ${result.location} in "${result.tripTitle}".`;
     return textResult(text);
   });
@@ -105,7 +107,7 @@ function formatLocation(section: {
 }
 
 function ordinalLabel(n: number): string {
-  const suffix = ["th", "st", "nd", "rd"];
+  const suffix: [string, string, string, string] = ["th", "st", "nd", "rd"];
   const v = n % 100;
-  return `${n}${suffix[(v - 20) % 10] ?? suffix[v] ?? suffix[0]}`;
+  return `${String(n)}${suffix[(v - 20) % 10] ?? suffix[v] ?? suffix[0]}`;
 }

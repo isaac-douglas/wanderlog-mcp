@@ -3,12 +3,13 @@ import type { AppContext } from "../context.js";
 import { WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
-import type { ChecklistBlock, NoteBlock, QuillDelta, TripPlan } from "../types.js";
+import type { NoteBlock, QuillDelta, TripPlan } from "../types.js";
 import { isChecklistBlock, isPlaceBlock } from "../types.js";
-import { markdownToDelta } from "../rich-text.js";
+import { type DeltaOp, markdownToDelta } from "../rich-text.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { extractDeltaText } from "./remove-note.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const editNoteInputSchema = {
   trip_key: z.string().min(1).describe("The trip to edit."),
@@ -42,14 +43,14 @@ of previews is returned — call again with a more specific substring.
 Use the optional 'day' filter to limit the search to a specific day.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   old_text: string;
   new_text: string;
-  day?: string;
-};
+  day?: string | undefined;
+}
 
-type RichTextTarget = {
+interface RichTextTarget {
   kind: "rich-text";
   label: string;
   preview: string;
@@ -59,9 +60,9 @@ type RichTextTarget = {
   offset: number;
   matchedLen: number;
   crossesBoundary: boolean;
-};
+}
 
-type PlainTarget = {
+interface PlainTarget {
   kind: "plain";
   label: string;
   preview: string;
@@ -71,7 +72,7 @@ type PlainTarget = {
   oldValue: string;
   offset: number;
   matchedLen: number;
-};
+}
 
 export type EditTarget = RichTextTarget | PlainTarget;
 
@@ -108,7 +109,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
   let sectionIndices: number[];
   if (day) {
     const resolved = resolveDay(trip, day);
-    const found = findDaySectionByDate(trip, resolved.date!);
+    const found = findDaySectionByDate(trip, resolved.date);
     if (!found) return [];
     sectionIndices = [found.index];
   } else {
@@ -116,9 +117,8 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
   }
 
   for (const si of sectionIndices) {
-    const section = sections[si]!;
-    for (let bi = 0; bi < section.blocks.length; bi++) {
-      const block = section.blocks[bi]!;
+    const section = defined(sections[si]);
+    for (const [bi, block] of section.blocks.entries()) {
       const blockBase: (string | number)[] = ["itinerary", "sections", si, "blocks", bi];
 
       if (block.type === "note") {
@@ -156,10 +156,10 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
           }
         }
       } else if (isChecklistBlock(block)) {
-        const cb = block as ChecklistBlock;
+        const cb = block;
         // Checklist title (plain string)
         const title = cb.title ?? "";
-        if (title && title.toLowerCase().includes(lowerQuery)) {
+        if (title !== "" && title.toLowerCase().includes(lowerQuery)) {
           const offset = title.toLowerCase().indexOf(lowerQuery);
           targets.push({
             kind: "plain",
@@ -174,8 +174,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
           });
         }
         // Checklist items
-        for (let ii = 0; ii < cb.items.length; ii++) {
-          const item = cb.items[ii]!;
+        for (const [ii, item] of cb.items.entries()) {
           const m = matchInDelta(item.text, query);
           if (m) {
             targets.push({
@@ -209,16 +208,16 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
       if (targets.length > 1) {
         const lines = targets
           .slice(0, 5)
-          .map((target, index) => `  ${index + 1}. ${target.preview}`)
+          .map((target, index) => `  ${String(index + 1)}. ${target.preview}`)
           .join("\n");
-        const suffix = targets.length > 5 ? `\n  (${targets.length - 5} more…)` : "";
+        const suffix = targets.length > 5 ? `\n  (${String(targets.length - 5)} more…)` : "";
         return {
           response: errorResult(
-            `"${args.old_text}" matches ${targets.length} notes:\n${lines}${suffix}\n\nCall again with a more specific substring to identify the one you want.`,
+            `"${args.old_text}" matches ${String(targets.length)} notes:\n${lines}${suffix}\n\nCall again with a more specific substring to identify the one you want.`,
           ),
         };
       }
-      const target = targets[0]!;
+      const target = defined(targets[0]);
       if (target.kind === "rich-text" && target.crossesBoundary) {
         return {
           response: errorResult(
@@ -228,7 +227,7 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
       }
       let ops: Json0Op[];
       if (target.kind === "rich-text") {
-        const deltaOps: Array<Record<string, unknown>> = [];
+        const deltaOps: DeltaOp[] = [];
         if (target.offset > 0) deltaOps.push({ retain: target.offset });
         deltaOps.push({ delete: target.matchedLen });
         if (args.new_text) deltaOps.push(...markdownToDelta(args.new_text, { blocks: false }));
@@ -243,7 +242,7 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
       await submit(ops);
       return { targetLabel: target.label, tripTitle: trip.title };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
 
     const oldPreview = previewText(args.old_text);
     const newPreview = previewText(args.new_text || "(empty)");
