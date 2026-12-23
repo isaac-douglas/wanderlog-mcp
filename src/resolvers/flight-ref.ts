@@ -1,6 +1,6 @@
 import type { FlightBlock, Section, TripPlan } from "../types.js";
 import { isFlightBlock } from "../types.js";
-import { resolveDay } from "./day.js";
+import { daysNamed } from "./day.js";
 import { parseOrdinal } from "./place-ref.js";
 import { defined } from "../guards.js";
 
@@ -47,8 +47,11 @@ export function resolveFlightRef(trip: TripPlan, ref: string): FlightRefResult {
 
   let candidates = matchLeft(allFlights(trip), left);
   if (context !== undefined) {
-    const date = resolveContextDate(trip, context);
-    candidates = date ? candidates.filter((c) => c.block.depart?.date === date) : [];
+    const dates = contextDates(trip, context);
+    candidates = candidates.filter((c) => {
+      const date = c.block.depart?.date;
+      return date !== undefined && date !== null && dates.includes(date);
+    });
   }
 
   if (ordinal) {
@@ -128,11 +131,12 @@ export function parseFlightCode(input: string): { airline?: string; number: stri
   return { airline, number: defined(match[2]).replace(/^0+(?=\d)/, "") };
 }
 
-function resolveContextDate(trip: TripPlan, context: string): string | null {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(context)) return context;
+// A day that can mean two dates matches either, leaving the flights ambiguous
+function contextDates(trip: TripPlan, context: string): string[] {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(context)) return [context];
   try {
-    return resolveDay(trip, context).date;
+    return daysNamed(trip, context).map((s) => s.date);
   } catch {
-    return null;
+    return [];
   }
 }
