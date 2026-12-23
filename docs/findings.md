@@ -6,7 +6,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline.
-3. Fixes, in this order: `{ops}` rich text ignored; `success: false` and expired logins; duplicate and conflicting ops; write verification; the rest.
+3. Fixes, in this order: `{ops}` rich text ignored; duplicate and conflicting ops; write verification; the rest.
 4. Remaining gaps (#2-#5, #8, #9, #11-#15).
 5. MCP: annotations on every tool, failed auth probe not cached, exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
 
@@ -61,7 +61,6 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 8. add-expense.ts:140, add-journal.ts:168, edit-journal.ts:90,175 fail if budget/journal absent (may not occur live)
 9. add-hotel.ts:51 accepts 2026-02-30
 10. add-expense.ts:99, annotate-place.ts:100 ambiguous reply lacks isError
-11. transport/rest.ts:62 unknown trip gives no recovery hint
     Still unknown live: the rate-limit frame.
 
 ## Where the code breaks its own invariants (found while writing AGENTS.md)
@@ -72,7 +71,6 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
 - Cosmetic: "1 items", "1 days".
 - Raw IDs/paths reach the LLM: `block #<id>` (annotate-place.ts:89,103), ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
-- RestClient never checks `success`: a 200 with success:false passes for delete and currency calls.
 - Bare `{code}` frames fail all pending ops without checking seq (invariant 10).
 - probe.mjs sends WANDERLOG_COOKIE unnormalized (no connect.sid= prefix for the .env.example form).
 
@@ -92,16 +90,19 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - http.ts:169 port in use logs "listening" instead of failing; http.ts:151 dropped GET stream never closes its server/transport
 - stored note containing `retain` renders {insert: undefined}
 
+## Refusals, 2026-12-23
+
+- Not confirmed live: which of these replies carry `success`: `POST /api/tripPlans`, `DELETE /api/tripPlans/{key}`, `POST /api/sessionStore`, `POST /api/placePhotos/{id}`, `POST /api/lodging/searchLodgings`, and the autocomplete, place details, geo and guides `GET`s. One without the field is taken as accepted.
+- Not confirmed live: how any endpoint but the trip list and trip read refuses.
+
 ## First live run on GitHub, 2026-12-22 (run 51191414822): 62 passed, 6 failed. Cookie and account guard work.
 
 - CONFIRMED LIVE: a transformed rich-text op reaches the other client as {ops:[...]}, which src/ot/apply.ts silently ignores. TOP-PRIORITY FIX: concurrent edits to one note leave our copy stale.
 - Live differs from the fake: bad cookie -> 200 (not 401); unknown trip -> 200 (not 404); new trip has TWO default lists (second heading ""); placeCount changes after add_place (server-side).
-- transport/rest.ts:96 listTrips and :374 deleteTrip ignore success:false (pinned). Suspected: the second default list is treated as a deletable custom list.
-- Login expiring after startup is never rechecked. Refusals are 200s, so list_trips says "No trips found", get_trip "not found", and deletes probably report success. Fix with the success:false bugs: check `success` in one place in RestClient, and treat a refused session as an auth error everywhere.
 
 ## Second live run, 2026-12-22 (run 51193804494): 69 passed, 2 failed.
 
-- CONFIRMED: a refused session or unknown trip is HTTP 200 {success:false, error}. GET /api/user with a bad cookie is 200 {success:true, user:null}. So a login that expires after startup reads as "No trips found"; a refused delete probably reads as success (not observed). HIGH PRIORITY: check `success` centrally in RestClient.
+- CONFIRMED: a refused session or unknown trip is HTTP 200 {success:false, error}. GET /api/user with a bad cookie is 200 {success:true, user:null}. `RestClient` checks for this (2026-12-23); no refused delete has been observed.
 - CONFIRMED: placeCount goes stale in our cache after add_place (server 1, cache 0).
 - The WebSocket ACCEPTS a made-up cookie at upgrade (no 401). A subscribe to our own throwaway trip then returned the whole document, so for that trip the key alone was enough to read it. Treat trip keys as secrets.
 - `hs` sent before `init`: answered in run 1, no answer in 10 s in run 2. Racy: treat as undefined, don't assert.
@@ -119,7 +120,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - Strongly suggested by two runs: a signed-in `GET /api/tripPlans/{editKey}` by a non-member adds them back as an editor, as if they had opened an edit link, and its response still shows them absent. An account was gone right after leaving, then a member again seconds after one such read; leaving again without that read worked. We found no explicit join request in the site's code. So never read a trip to check that someone left it: check the account's trip lists.
 - Likely consequence for this server: `wanderlog_get_trip` (and any tool that loads a trip) on someone else's edit key would join the user to their trip. Whether the ShareDB subscribe does the same as the REST read is untested.
 - Observed live: a trip can be read with its key alone, without signing in, and each such read raises `viewCount`.
-- BUG: `wanderlog_delete_trip` (src/tools/delete-trip.ts) never checks who owns the trip. On a trip the user only edits it would presumably leave the trip, yet report it as deleted. Fix with the `success: false` work.
+- BUG: `wanderlog_delete_trip` (src/tools/delete-trip.ts) never checks who owns the trip. On a trip the user only edits it would presumably leave the trip, yet report it as deleted.
 
 ## Found while applying the strictest lint set (behaviour left as it was)
 

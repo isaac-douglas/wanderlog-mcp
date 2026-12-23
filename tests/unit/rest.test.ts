@@ -136,18 +136,17 @@ describe("RestClient.listTrips", () => {
     expect(trips.map((t) => t.key)).toEqual(["own", "shared", "friend"]);
   });
 
-  // BUG: rest.ts never checks `success`, and live refuses an expired session with 200
-  // {success: false, error}, so it reads as an account with no trips
-  it.fails("does not report a refused request as an account with no trips", async () => {
+  it("does not report a refused request as an account with no trips", async () => {
     respondWith({ success: false, error: "made-up wording" });
-    await expect(client.listTrips()).rejects.toBeInstanceOf(WanderlogError);
+    respondWith({ success: true, user: { id: 1 } });
+    await expect(client.listTrips()).rejects.toMatchObject({ code: "refused" });
   });
 
-  // BUG: same. Assumed, not seen live: that a refused delete is answered like other refusals,
-  // in which case delete_trip reports a trip deleted when it was not
-  it.fails("does not report a refused delete as done", async () => {
+  // Assumed, not seen live: that a refused delete is answered like other refusals
+  it("does not report a refused delete as done", async () => {
     respondWith({ success: false, error: "made-up wording" });
-    await expect(client.deleteTrip("k")).rejects.toBeInstanceOf(WanderlogError);
+    respondWith({ success: true, user: { id: 1 } });
+    await expect(client.deleteTrip("k")).rejects.toBeInstanceOf(WanderlogNotFoundError);
   });
 
   it("returns an empty list when the account has no trips", async () => {

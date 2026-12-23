@@ -239,8 +239,16 @@ describe("trip ownership", () => {
     const key = await session.createTrip(newTrip);
     session.ctx.config.cookieHeader = "connect.sid=s%3Adead";
 
-    await expect(session.close()).rejects.toThrow("no trip list");
+    await expect(session.close()).rejects.toThrow("Could not delete");
     expect(fake.trip(key)).toBeDefined();
+  });
+
+  it("fails on close when nothing is left to delete but the list cannot be read", async () => {
+    const session = await openLiveSession();
+    await session.ctx.rest.deleteTrip(await session.createTrip(newTrip));
+    session.ctx.config.cookieHeader = "connect.sid=s%3Adead";
+
+    await expect(session.close()).rejects.toThrow("no trip list");
   });
 
   it("fails on close when the signed-in account changed, however empty the list", async () => {

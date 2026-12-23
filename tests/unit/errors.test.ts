@@ -213,8 +213,8 @@ describe("error types", () => {
     ],
     [
       "another missing resource without an identifier",
-      new WanderlogNotFoundError("Geo"),
-      { name: "WanderlogNotFoundError", code: "not_found", toUserMessage: "Geo not found" },
+      new WanderlogNotFoundError("Block"),
+      { name: "WanderlogNotFoundError", code: "not_found", toUserMessage: "Block not found" },
     ],
     [
       "validation",

@@ -52,7 +52,7 @@ export class WanderlogAuthError extends WanderlogError {
 }
 
 export class WanderlogNotFoundError extends WanderlogError {
-  constructor(resource: string, identifier?: string) {
+  constructor(resource: string, identifier?: string, message?: string) {
     const id = identifier ? ` '${identifier}'` : "";
     const res = resource.toLowerCase();
     const options: ErrorOptions =
@@ -71,15 +71,20 @@ export class WanderlogNotFoundError extends WanderlogError {
                 "Retry this tool with a more specific place name (include the city or neighborhood).",
               ],
             }
-          : res === "guide"
+          : res === "guide" || res === "guides"
             ? {
                 hint: "Use wanderlog_search_guides to find a valid guide_key for a destination.",
                 followUps: [
                   "Call wanderlog_search_guides with a destination to discover available guides.",
                 ],
               }
-            : {};
-    super(`${resource}${id} not found`, "not_found", options);
+            : res === "geo"
+              ? {
+                  hint: "Name the destination instead of passing its geo id.",
+                  followUps: ["Retry this tool with a destination name."],
+                }
+              : {};
+    super(message ?? `${resource}${id} not found`, "not_found", options);
     this.name = "WanderlogNotFoundError";
   }
 }

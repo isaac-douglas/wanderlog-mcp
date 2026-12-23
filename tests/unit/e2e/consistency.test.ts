@@ -518,9 +518,8 @@ describe("authentication and upstream failures", () => {
     });
   });
 
-  // BUG: rest.ts never checks `success`. A lapsed login gets 200 {success: false}, so the trip
-  // list reads as empty and a trip as not found, instead of asking for a new cookie
-  it.fails.each([
+  // A lapsed login gets 200 {success: false}; refusals.test.ts covers every tool
+  it.each([
     ["wanderlog_list_trips", {}],
     ["wanderlog_get_trip", { trip_key }],
     ["wanderlog_add_note", { trip_key, text: "x" }],
@@ -539,8 +538,7 @@ describe("authentication and upstream failures", () => {
     expect(w.fake.ops).toEqual([]);
   });
 
-  // BUG: same; the refetch after the drop reads the refusal as an unknown trip
-  it.fails("explains an expired cookie on a write after the connection drops", async () => {
+  it("explains an expired cookie on a write after the connection drops", async () => {
     const w = await world();
     await addNote(w, "fine");
     w.fake.expireAuth();

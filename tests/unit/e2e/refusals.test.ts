@@ -1,0 +1,49 @@
+// A login that lapses while the server runs. Wanderlog answers it with 200 {success: false},
+// which must never read as an empty account, an unknown trip or a finished action.
+import { describe, expect, it } from "vitest";
+import { startWorld } from "../../support/harness.ts";
+import { KEY, lisbonTrip } from "../../support/trips.ts";
+import { seed, TOOL_CASES } from "./tool-cases.ts";
+
+const expired = {
+  isError: true,
+  text: "Wanderlog session invalid or expired\n\nCapture a fresh connect.sid cookie from wanderlog.com DevTools (Application → Cookies) and update WANDERLOG_COOKIE in your MCP config.\n\nNext steps:\n• Ask the user to refresh WANDERLOG_COOKIE in the MCP config, then restart the server.",
+};
+
+async function signedIn() {
+  const world = await startWorld(lisbonTrip());
+  seed(world);
+  await world.call("wanderlog_list_trips");
+  return world;
+}
+
+describe("an expired login", () => {
+  it.each(Object.entries(TOOL_CASES))("is what %s reports", async (tool, c) => {
+    const world = await signedIn();
+    const before = world.fake.trip(KEY);
+    world.fake.expireAuth();
+
+    expect(await world.call(tool, c.args)).toEqual(expired);
+    expect(world.fake.trip(KEY)).toEqual(before);
+    expect(world.fake.deletedTrips).toEqual([]);
+    expect(world.fake.ops).toEqual([]);
+  });
+});
+
+describe("a refused delete", () => {
+  it("is not reported as done", async () => {
+    const world = await signedIn();
+    // Cached first, so that the refusal lands on the delete and not on reading the trip
+    await world.call("wanderlog_get_trip", { trip_key: KEY });
+    world.fake.failNextRequest(`/api/tripPlans/${KEY}`, 200);
+
+    const result = await world.call("wanderlog_delete_trip", {
+      trip_key: KEY,
+      confirm_title: "Lisbon Getaway",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("nothing was deleted");
+    expect(world.fake.deletedTrips).toEqual([]);
+  });
+});

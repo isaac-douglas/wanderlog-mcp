@@ -20,7 +20,17 @@ import type {
 
 type Envelope<T> = { success?: boolean } & T;
 
+interface RequestOptions {
+  body?: unknown;
+  /** What a 404, or a refusal although signed in, means for this call. */
+  missing?: () => WanderlogError;
+}
+
+type Session = "valid" | "expired" | "unknown";
+
 export class RestClient {
+  private sessionCheck: Promise<Session> | undefined;
+
   constructor(private readonly config: Config) {}
 
   private headers(extra: Record<string, string> = {}): Record<string, string> {
@@ -38,8 +48,58 @@ export class RestClient {
   private async request<T>(
     method: string,
     path: string,
-    opts: { body?: unknown } = {},
-  ): Promise<T> {
+    opts: RequestOptions = {},
+  ): Promise<Envelope<T>> {
+    const reply = await this.send<T>(method, path, opts);
+    // Wanderlog refuses with HTTP 200, for a lapsed login and an unknown trip alike
+    if (reply.success === false) throw await this.refusal(method, path, opts.missing);
+    return reply;
+  }
+
+  /** Why a call was refused. The reply's own error text is unchecked, so it is not read. */
+  private async refusal(
+    method: string,
+    path: string,
+    missing: RequestOptions["missing"],
+  ): Promise<WanderlogError> {
+    // Shared, so that calls refused together check the sign-in once
+    this.sessionCheck ??= this.checkSession().finally(() => {
+      this.sessionCheck = undefined;
+    });
+    const session = await this.sessionCheck;
+    if (session === "expired") return new WanderlogAuthError();
+
+    const refused = `Wanderlog refused ${method} ${path.replace(/\?.*/, "")}`;
+    if (session === "unknown") {
+      return new WanderlogError(
+        `${refused}, and whether the login is still valid could not be checked`,
+        "refused",
+        { followUps: ["Retry the same tool call in a moment."] },
+      );
+    }
+    return (
+      missing?.() ??
+      new WanderlogError(refused, "refused", {
+        hint: "Check the trip key and the other arguments, then try again.",
+        followUps: ["Call wanderlog_list_trips to see the trips this account can use."],
+      })
+    );
+  }
+
+  private async checkSession(): Promise<Session> {
+    try {
+      await this.getUser();
+      return "valid";
+    } catch (err) {
+      return err instanceof WanderlogAuthError ? "expired" : "unknown";
+    }
+  }
+
+  private async send<T>(
+    method: string,
+    path: string,
+    opts: RequestOptions = {},
+  ): Promise<Envelope<T>> {
     const url = `${this.config.baseUrl}${path}`;
     const init: Parameters<typeof fetch>[1] = {
       method,
@@ -58,7 +118,7 @@ export class RestClient {
       throw new WanderlogAuthError();
     }
     if (response.status === 404) {
-      throw new WanderlogNotFoundError("Resource", path);
+      throw opts.missing?.() ?? new WanderlogNotFoundError("Resource", path);
     }
     if (response.status >= 500) {
       throw new WanderlogError(
@@ -74,30 +134,29 @@ export class RestClient {
       );
     }
 
-    try {
-      return (await response.json()) as T;
-    } catch {
-      // JSON.parse quotes the body, which might echo our headers
+    // JSON.parse quotes the body, which might echo our headers, so its error is dropped
+    const reply: unknown = await response.json().catch(() => undefined);
+    if (typeof reply !== "object" || reply === null) {
       throw new WanderlogError(`Failed to parse JSON from ${path}`, "parse_error");
     }
+    return reply as Envelope<T>;
   }
 
   async getUser(): Promise<User> {
-    const env = await this.request<Envelope<{ user?: User }>>("GET", "/api/user");
-    if (!env.user || typeof env.user.id !== "number") {
+    // Not `request`: here a refusal is the answer, and the check after one comes through here
+    const env = await this.send<{ user?: User | null }>("GET", "/api/user");
+    if (env.success === false || typeof env.user?.id !== "number") {
       throw new WanderlogAuthError("No user returned for current session — cookie may be invalid");
     }
     return env.user;
   }
 
   async listTrips(): Promise<TripPlanSummary[]> {
-    const env = await this.request<
-      Envelope<{
-        ownTripPlans?: TripPlanSummary[];
-        friendsTripPlans?: TripPlanSummary[];
-        friendsPrivateSharedTripPlans?: TripPlanSummary[];
-      }>
-    >("GET", "/api/tripPlans/home");
+    const env = await this.request<{
+      ownTripPlans?: TripPlanSummary[];
+      friendsTripPlans?: TripPlanSummary[];
+      friendsPrivateSharedTripPlans?: TripPlanSummary[];
+    }>("GET", "/api/tripPlans/home");
 
     return [
       ...(env.ownTripPlans ?? []),
@@ -112,14 +171,13 @@ export class RestClient {
   }
 
   async getTripWithResources(tripKey: string): Promise<{ tripPlan: TripPlan; geos: Geo[] }> {
-    const env = await this.request<
-      Envelope<{
-        tripPlan?: TripPlan;
-        resources?: { geos?: Geo[] };
-      }>
-    >(
+    const env = await this.request<{
+      tripPlan?: TripPlan;
+      resources?: { geos?: Geo[] };
+    }>(
       "GET",
       `/api/tripPlans/${encodeURIComponent(tripKey)}?clientSchemaVersion=2&registerView=true`,
+      { missing: () => new WanderlogNotFoundError("Trip", tripKey) },
     );
     if (!env.tripPlan) {
       throw new WanderlogNotFoundError("Trip", tripKey);
@@ -142,7 +200,7 @@ export class RestClient {
       language: args.language ?? "en",
     };
     const qs = `request=${encodeURIComponent(JSON.stringify(request))}`;
-    const env = await this.request<Envelope<{ data?: (Partial<PlaceSuggestion> | null)[] }>>(
+    const env = await this.request<{ data?: (Partial<PlaceSuggestion> | null)[] }>(
       "GET",
       `/api/placesAPI/autocomplete/v2?${qs}`,
     );
@@ -162,7 +220,7 @@ export class RestClient {
    */
   async getPlacePhotos(place: PlaceData): Promise<string[]> {
     try {
-      const env = await this.request<Envelope<{ data?: string[] }>>(
+      const env = await this.request<{ data?: string[] }>(
         "POST",
         `/api/placePhotos/${encodeURIComponent(place.place_id)}`,
         { body: { place } },
@@ -174,9 +232,10 @@ export class RestClient {
   }
 
   async getPlaceDetails(placeId: string, language = "en"): Promise<PlaceData> {
-    const env = await this.request<Envelope<{ data?: PlaceData }>>(
+    const env = await this.request<{ data?: PlaceData }>(
       "GET",
       `/api/placesAPI/getPlaceDetails/v2?placeId=${encodeURIComponent(placeId)}&language=${language}`,
+      { missing: () => new WanderlogNotFoundError("Place", placeId) },
     );
     if (!env.data) {
       throw new WanderlogNotFoundError("Place", placeId);
@@ -196,25 +255,23 @@ export class RestClient {
       bounds?: [number, number, number, number];
     }[]
   > {
-    const env = await this.request<
-      Envelope<{
-        data?: {
-          id: number;
-          name: string;
-          countryName?: string | null;
-          stateName?: string;
-          latitude: number;
-          longitude: number;
-          popularity?: number;
-          bounds?: [number, number, number, number];
-        }[];
-      }>
-    >("GET", `/api/geo/autocomplete/${encodeURIComponent(query)}`);
+    const env = await this.request<{
+      data?: {
+        id: number;
+        name: string;
+        countryName?: string | null;
+        stateName?: string;
+        latitude: number;
+        longitude: number;
+        popularity?: number;
+        bounds?: [number, number, number, number];
+      }[];
+    }>("GET", `/api/geo/autocomplete/${encodeURIComponent(query)}`);
     return env.data ?? [];
   }
 
   async listGoodGuides(): Promise<GeoWithGoodGuides[]> {
-    const env = await this.request<Envelope<{ data?: GeoWithGoodGuides[] }>>(
+    const env = await this.request<{ data?: GeoWithGoodGuides[] }>(
       "GET",
       "/api/geo/geosWithGoodGuides",
     );
@@ -222,9 +279,13 @@ export class RestClient {
   }
 
   async getGuidesForGeo(geoId: number): Promise<GuidesForGeoResponse> {
-    const env = await this.request<
-      Envelope<{ data?: { geoWithGoodGuides?: GuidesForGeoResponse } }>
-    >("GET", `/api/tripPlans/browse/guides/${encodeURIComponent(String(geoId))}`);
+    const env = await this.request<{ data?: { geoWithGoodGuides?: GuidesForGeoResponse } }>(
+      "GET",
+      `/api/tripPlans/browse/guides/${encodeURIComponent(String(geoId))}`,
+      {
+        missing: () => new WanderlogNotFoundError("Guides", String(geoId)),
+      },
+    );
     const data = env.data?.geoWithGoodGuides;
     if (!data) {
       throw new WanderlogNotFoundError("Guides", String(geoId));
@@ -233,21 +294,16 @@ export class RestClient {
   }
 
   async getGuideContent(viewKey: string): Promise<TripPlan> {
-    try {
-      const env = await this.request<Envelope<{ tripPlan?: TripPlan }>>(
-        "GET",
-        `/api/tripPlans/${encodeURIComponent(viewKey)}?clientSchemaVersion=2`,
-      );
-      if (!env.tripPlan) {
-        throw new WanderlogNotFoundError("Guide", viewKey);
-      }
-      return env.tripPlan;
-    } catch (err) {
-      if (err instanceof WanderlogNotFoundError) {
-        throw new WanderlogNotFoundError("Guide", viewKey);
-      }
-      throw err;
+    const missing = () => new WanderlogNotFoundError("Guide", viewKey);
+    const env = await this.request<{ tripPlan?: TripPlan }>(
+      "GET",
+      `/api/tripPlans/${encodeURIComponent(viewKey)}?clientSchemaVersion=2`,
+      { missing },
+    );
+    if (!env.tripPlan) {
+      throw missing();
     }
+    return env.tripPlan;
   }
 
   async getGeo(geoId: number): Promise<{
@@ -256,16 +312,16 @@ export class RestClient {
     countryName?: string | null;
     bounds?: [number, number, number, number];
   }> {
-    const env = await this.request<
-      Envelope<{
-        data?: {
-          id: number;
-          name: string;
-          countryName?: string | null;
-          bounds?: [number, number, number, number];
-        };
-      }>
-    >("GET", `/api/geo/${encodeURIComponent(String(geoId))}/clientGeo`);
+    const env = await this.request<{
+      data?: {
+        id: number;
+        name: string;
+        countryName?: string | null;
+        bounds?: [number, number, number, number];
+      };
+    }>("GET", `/api/geo/${encodeURIComponent(String(geoId))}/clientGeo`, {
+      missing: () => new WanderlogNotFoundError("Geo", String(geoId)),
+    });
     if (!env.data) {
       throw new WanderlogNotFoundError("Geo", String(geoId));
     }
@@ -325,7 +381,7 @@ export class RestClient {
       },
       sources: args.sources ?? ["airbnb", "expedia", "google", "kayak"],
     };
-    const env = await this.request<Envelope<{ data?: LodgingSearchResponse }>>(
+    const env = await this.request<{ data?: LodgingSearchResponse }>(
       "POST",
       "/api/lodging/searchLodgings",
       { body },
@@ -340,11 +396,9 @@ export class RestClient {
     title?: string | null;
     privacy?: "private" | "friends" | "public";
   }): Promise<{ key: string; viewKey: string; id: number; title: string }> {
-    const env = await this.request<
-      Envelope<{
-        data?: { key: string; viewKey: string; id: number; title: string };
-      }>
-    >("POST", "/api/tripPlans", {
+    const env = await this.request<{
+      data?: { key: string; viewKey: string; id: number; title: string };
+    }>("POST", "/api/tripPlans", {
       body: {
         geoIds: args.geoIds,
         initialMapsPlaceIds: [],
@@ -365,15 +419,19 @@ export class RestClient {
   }
 
   async setCurrencyPreference(currency: string): Promise<void> {
-    await this.request<Envelope<unknown>>("POST", "/api/sessionStore", {
+    await this.request("POST", "/api/sessionStore", {
       body: { key: "currencyPreference", value: currency },
     });
   }
 
   async deleteTrip(tripKey: string): Promise<void> {
-    await this.request<Envelope<unknown>>(
-      "DELETE",
-      `/api/tripPlans/${encodeURIComponent(tripKey)}`,
-    );
+    await this.request("DELETE", `/api/tripPlans/${encodeURIComponent(tripKey)}`, {
+      missing: () =>
+        new WanderlogNotFoundError(
+          "Trip",
+          tripKey,
+          `Trip '${tripKey}' not found, or Wanderlog refused to delete it; nothing was deleted`,
+        ),
+    });
   }
 }

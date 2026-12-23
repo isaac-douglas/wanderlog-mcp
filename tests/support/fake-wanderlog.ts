@@ -252,6 +252,7 @@ export class FakeWanderlog {
     this.opFaults.length = 0;
   }
 
+  /** A status of 200 is a refusal although signed in: {success: false, error}. */
   failNextRequest(path: string, status: number): void {
     this.requestFaults.push({ path, status });
   }
@@ -488,7 +489,8 @@ export class FakeWanderlog {
     const fault = this.requestFaults.findIndex((f) => url.pathname.startsWith(f.path));
     if (fault >= 0) {
       const { status } = must(this.requestFaults.splice(fault, 1)[0]);
-      respond(status, { success: false });
+      // At 200 this is how live refuses, so it carries an error text like any refusal
+      respond(status, { success: false, error: unknownWording() });
       return;
     }
     const body = this.route(request);
