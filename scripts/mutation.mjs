@@ -135,9 +135,13 @@ async function ratchet(files, update) {
 }
 
 // Seconds per mutant relative to the usual file, measured from CI logs or a local
-// run, where far from usual. Mostly tests that wait out a timer when the mutant breaks them
+// run, where far from usual. Mostly tests that wait out a timer when the mutant breaks them,
+// or, in server.ts, mutants that run on server creation and so face every related test
 /** @type {Record<string, number>} */
-const SLOW = { "src/server.ts": 2.5, "src/tools/shared.ts": 2, "src/transport/sharedb.ts": 6 };
+const SLOW = { "src/server.ts": 10, "src/tools/shared.ts": 2, "src/transport/sharedb.ts": 1.7 };
+
+// Gets a shard to itself: it had 48 timeouts both times it shared one, none alone
+const ALONE = "src/transport/sharedb.ts";
 
 /**
  * Each file's expected run time: its mutants, weighted by how slow each is to test.
@@ -208,7 +212,10 @@ async function shardFiles(sources, spec) {
   for (const file of Object.keys(SLOW).filter((name) => !existsSync(name))) {
     console.log(`::warning file=scripts/mutation.mjs::SLOW names ${file}, which no longer exists`);
   }
-  const shards = split(await weigh(sources), count);
+  const weights = await weigh(sources);
+  const alone = count > 1 && weights.delete(ALONE);
+  const shards = split(weights, alone ? count - 1 : count);
+  if (alone) shards.push([ALONE]);
   const assigned = shards.flat();
   const missing = sources.filter((file) => !assigned.includes(file));
   if (assigned.length !== sources.length || missing.length > 0) {
