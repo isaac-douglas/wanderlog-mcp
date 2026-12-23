@@ -4,7 +4,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 
 ## Order of work
 
-1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks over all of `src` and `tests`, no blanket disables.
+1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks, no blanket disables. `src` and `scripts` pass; `tests` remain.
 2. `src/tools` to 100% coverage, lowering the mutation baseline.
 3. Fixes, in this order: cookie leak; `{ops}` rich text ignored; `success: false` and expired logins; duplicate and conflicting ops; write verification; the rest.
 4. Remaining gaps (#2-#5, #8, #9, #11-#15).
@@ -111,3 +111,10 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 ## Third live run, 2026-12-22 (run 51198557546): 69 passed, 1 failed, 1 expected failure
 
 - "remove_journal deletes the stop" failed: the stop was still there when read back. It passed in the first two runs. Cause unknown; a lost write by the service or a stale read are candidates. Investigate with the write-verification work.
+
+## Found while applying the strictest lint set (behaviour left as it was)
+
+- `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
+- tools/create-trip.ts: a geo with a state but no country is labelled "Town, State, null" (or "undefined").
+- formatters/trip-summary.ts: a hotel with no check-out prints "null" (the "out null" bug above).
+
