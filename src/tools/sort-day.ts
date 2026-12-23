@@ -6,6 +6,7 @@ import { resolveDay } from "../resolvers/day.js";
 import type { Block } from "../types.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const sortDayInputSchema = z.object({
   trip_key: z.string().min(1).describe("The trip containing the day to sort."),
@@ -52,7 +53,7 @@ export function computeSortedOrder(blocks: Block[]): number[] {
   const sortedTimed = [...timed].sort((a, b) => a.minutes - b.minutes || a.index - b.index);
   const order = blocks.map((block) => block.id);
   timed.forEach((slot, i) => {
-    order[slot.index] = sortedTimed[i]!.id;
+    order[slot.index] = defined(sortedTimed[i], "timed block").id;
   });
   return order;
 }
@@ -70,13 +71,13 @@ export function computeMoveOps(
   const work = [...currentIds];
   const ops: Json0Op[] = [];
   for (let i = 0; i < desiredIds.length; i++) {
-    const wantId = desiredIds[i]!;
+    const wantId = defined(desiredIds[i], "block id");
     if (work[i] === wantId) continue;
     const from = work.indexOf(wantId, i);
     if (from === -1) continue;
     ops.push({ p: [...blocksPath, from], lm: i });
     const [moved] = work.splice(from, 1);
-    work.splice(i, 0, moved!);
+    work.splice(i, 0, defined(moved, "moved block"));
   }
   return ops;
 }
@@ -86,7 +87,7 @@ export async function sortDay(ctx: AppContext, args: Args): Promise<ToolResult> 
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const day = resolveDay(trip, args.day);
-      const found = findDaySectionByDate(trip, day.date!);
+      const found = findDaySectionByDate(trip, day.date);
       if (!found) {
         throw new WanderlogError(`Day "${args.day}" not found in trip`, "day_not_found");
       }
@@ -113,7 +114,7 @@ export async function sortDay(ctx: AppContext, args: Args): Promise<ToolResult> 
     const text =
       result.moves === 0
         ? `Day ${result.date} in "${result.tripTitle}" is already in chronological order.`
-        : `Sorted day ${result.date} in "${result.tripTitle}" into chronological order (${result.moves} move${result.moves === 1 ? "" : "s"}).`;
+        : `Sorted day ${result.date} in "${result.tripTitle}" into chronological order (${String(result.moves)} move${result.moves === 1 ? "" : "s"}).`;
     return textResult(text);
   });
 }

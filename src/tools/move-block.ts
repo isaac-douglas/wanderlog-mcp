@@ -8,6 +8,7 @@ import type { Block, Section, TripPlan } from "../types.js";
 import { isPlaceBlock, isTransitBlock } from "../types.js";
 import { submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const moveBlockInputSchema = z
   .object({
@@ -45,7 +46,7 @@ export const moveBlockInputSchema = z
     (args) =>
       [args.position, args.before, args.after].filter((value) => value !== undefined).length === 1,
     {
-      message: "Provide exactly one of position, before, or after.",
+      error: "Provide exactly one of position, before, or after.",
     },
   );
 
@@ -69,14 +70,14 @@ changed and the tool returns candidates for a more specific retry.
 
 type Args = z.infer<typeof moveBlockInputSchema>;
 
-type MoveOutcome = {
+interface MoveOutcome {
   moved: boolean;
   blockName: string;
   sectionLabel: string;
   tripTitle: string;
   fromPosition: number;
   toPosition: number;
-};
+}
 
 export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -104,8 +105,8 @@ export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult
     });
 
     const text = outcome.moved
-      ? `Moved ${outcome.blockName} from position ${outcome.fromPosition} to position ${outcome.toPosition} in ${outcome.sectionLabel} of "${outcome.tripTitle}".`
-      : `${outcome.blockName} is already at position ${outcome.toPosition} in ${outcome.sectionLabel} of "${outcome.tripTitle}". No changes made.`;
+      ? `Moved ${outcome.blockName} from position ${String(outcome.fromPosition)} to position ${String(outcome.toPosition)} in ${outcome.sectionLabel} of "${outcome.tripTitle}".`
+      : `${outcome.blockName} is already at position ${String(outcome.toPosition)} in ${outcome.sectionLabel} of "${outcome.tripTitle}". No changes made.`;
     return textResult(text);
   });
 }
@@ -124,14 +125,14 @@ function buildMove(
   if (args.position !== undefined) {
     if (args.position > source.section.blocks.length) {
       throw new WanderlogValidationError(
-        `Position ${args.position} is outside ${formatSection(source.section)}, which has ${source.section.blocks.length} blocks.`,
-        `Use a position from 1 to ${source.section.blocks.length}, or use before/after with another block in the section.`,
+        `Position ${String(args.position)} is outside ${formatSection(source.section)}, which has ${String(source.section.blocks.length)} blocks.`,
+        `Use a position from 1 to ${String(source.section.blocks.length)}, or use before/after with another block in the section.`,
       );
     }
     destinationIndex = args.position - 1;
   } else {
     const relation = args.before !== undefined ? "before" : "after";
-    const targetRef = args.before ?? args.after!;
+    const targetRef = args.before ?? defined(args.after, "after");
     const target = resolveUniqueBlock(trip, targetRef, `${relation} target`);
 
     if (target.sectionIndex !== source.sectionIndex) {
@@ -180,11 +181,7 @@ function buildMove(
         (candidate) => candidate.id === source.section.id,
       );
       const movedBlock = section?.blocks[destinationIndex];
-      if (
-        !movedBlock ||
-        movedBlock.id !== originalBlock.id ||
-        !isDeepStrictEqual(movedBlock, originalBlock)
-      ) {
+      if (movedBlock?.id !== originalBlock.id || !isDeepStrictEqual(movedBlock, originalBlock)) {
         throw new WanderlogError(
           `The move was accepted but could not be verified. It may have been applied; refresh "${trip.title}" before retrying.`,
           "move_verification_failed",
@@ -208,7 +205,7 @@ function resolveUniqueBlock(trip: TripPlan, ref: string, label: string): PlaceRe
     const candidates = result.candidates
       .map(
         (candidate, index) =>
-          `  ${index + 1}. ${blockName(candidate.block)} — ${formatSection(candidate.section)}`,
+          `  ${String(index + 1)}. ${blockName(candidate.block)} — ${formatSection(candidate.section)}`,
       )
       .join("\n");
     throw new WanderlogValidationError(
@@ -225,7 +222,7 @@ function blockName(block: Block): string {
     const flightInfo = "flightInfo" in block ? block.flightInfo : undefined;
     const airline = flightInfo?.airline?.iata;
     const number = flightInfo?.number;
-    return airline || number ? `${airline ?? ""}${number ?? ""} flight` : "flight";
+    return airline || number ? `${airline ?? ""}${String(number ?? "")} flight` : "flight";
   }
   if (isTransitBlock(block)) {
     return block.carrier ? `${block.carrier} ${block.type}` : block.type;

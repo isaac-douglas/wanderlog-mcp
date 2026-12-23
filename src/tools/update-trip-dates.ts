@@ -5,6 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import type { Section, TripPlan } from "../types.js";
 import { generateBlockId, submitOp, isValidDate, validateDateRange } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const updateTripDatesInputSchema = {
   trip_key: z.string().min(1).describe("The trip to update."),
@@ -37,12 +38,12 @@ Does not affect the Hotels, Flights, Transit, or Places-to-visit sections — on
 per-day sections are added/removed.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   start_date: string;
   end_date: string;
-  force?: boolean;
-};
+  force?: boolean | undefined;
+}
 
 /**
  * Expands an inclusive date range [start, end] into an array of ISO dates.
@@ -68,7 +69,7 @@ export function enumerateDates(start: string, end: string): string[] {
     const yyyy = d.getUTCFullYear();
     const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
     const dd = String(d.getUTCDate()).padStart(2, "0");
-    dates.push(`${yyyy}-${mm}-${dd}`);
+    dates.push(`${String(yyyy)}-${mm}-${dd}`);
   }
   return dates;
 }
@@ -87,7 +88,7 @@ export function buildEmptyDaySection(date: string): Section {
     blocks: [],
     placeMarkerColor: "#3498db",
     placeMarkerIcon: "map-marker",
-  } as Section;
+  };
 }
 
 /**
@@ -97,7 +98,7 @@ export function buildEmptyDaySection(date: string): Section {
  */
 export function findDayInsertIndex(sections: readonly Section[], newDate: string): number {
   for (let i = 0; i < sections.length; i++) {
-    const s = sections[i]!;
+    const s = defined(sections[i], "section");
     if (s.mode === "dayPlan" && s.date && s.date > newDate) {
       return i;
     }
@@ -105,10 +106,10 @@ export function findDayInsertIndex(sections: readonly Section[], newDate: string
   return sections.length;
 }
 
-export type DayDiff = {
+export interface DayDiff {
   toAdd: string[];
-  toRemove: Array<{ date: string; index: number; section: Section }>;
-};
+  toRemove: { date: string; index: number; section: Section }[];
+}
 
 export function diffDays(trip: TripPlan, newStart: string, newEnd: string): DayDiff {
   const targetDates = new Set(enumerateDates(newStart, newEnd));
@@ -159,14 +160,14 @@ export function buildUpdateDatesOps(
 
   // Safety: check for destructive removes
   if (!force) {
-    const nonEmpty = diff.toRemove.filter((r) => r.section.blocks && r.section.blocks.length > 0);
+    const nonEmpty = diff.toRemove.filter((r) => hasBlocks(r.section));
     if (nonEmpty.length > 0) {
       const lines = nonEmpty
         .sort((a, b) => a.date.localeCompare(b.date))
-        .map((r) => `  ${r.date}: ${r.section.blocks.length} block(s)`)
+        .map((r) => `  ${r.date}: ${String(r.section.blocks.length)} block(s)`)
         .join("\n");
       throw new WanderlogValidationError(
-        `Shortening "${trip.title}" (${trip.startDate} → ${trip.endDate}) to ${newStartDate} → ${newEndDate} would delete content from ${nonEmpty.length} day(s):\n${lines}`,
+        `Shortening "${trip.title}" (${trip.startDate} → ${trip.endDate}) to ${newStartDate} → ${newEndDate} would delete content from ${String(nonEmpty.length)} day(s):\n${lines}`,
         {
           hint: "Pass force: true to delete anyway, or move the content to other days first.",
           followUps: [
@@ -231,6 +232,11 @@ export function buildUpdateDatesOps(
   return ops;
 }
 
+/** Takes less than a full Section: real day sections may arrive without blocks. */
+function hasBlocks(section: { blocks?: unknown[] }): boolean {
+  return (section.blocks?.length ?? 0) > 0;
+}
+
 export async function updateTripDates(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     if (!isValidDate(args.start_date)) {
@@ -262,16 +268,18 @@ export async function updateTripDates(ctx: AppContext, args: Args): Promise<Tool
       }
       return { diff, tripTitle: trip.title };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
     const summary: string[] = [
       `Updated "${result.tripTitle}" to ${args.start_date} → ${args.end_date}.`,
     ];
     if (result.diff.toAdd.length > 0) {
-      summary.push(`  Added ${result.diff.toAdd.length} day(s): ${result.diff.toAdd.join(", ")}`);
+      summary.push(
+        `  Added ${String(result.diff.toAdd.length)} day(s): ${result.diff.toAdd.join(", ")}`,
+      );
     }
     if (result.diff.toRemove.length > 0) {
       summary.push(
-        `  Removed ${result.diff.toRemove.length} day(s): ${result.diff.toRemove.map((r) => r.date).join(", ")}`,
+        `  Removed ${String(result.diff.toRemove.length)} day(s): ${result.diff.toRemove.map((r) => r.date).join(", ")}`,
       );
     }
     return textResult(summary.join("\n"));

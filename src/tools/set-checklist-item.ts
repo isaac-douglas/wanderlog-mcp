@@ -8,6 +8,7 @@ import { isChecklistBlock } from "../types.js";
 import { extractDeltaText } from "./remove-note.js";
 import { describeSection, findDaySectionByDate, resolveSectionRef, submitOp } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const setChecklistItemInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the checklist."),
@@ -53,16 +54,16 @@ current state) is returned and nothing is changed — call again with a longer s
 Use wanderlog_add_checklist to create checklists and wanderlog_edit_note to change item text.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   item: string;
-  checked?: boolean;
-  checklist?: string;
-  day?: string;
-  section?: string;
-};
+  checked?: boolean | undefined;
+  checklist?: string | undefined;
+  day?: string | undefined;
+  section?: string | undefined;
+}
 
-export type ChecklistItemTarget = {
+export interface ChecklistItemTarget {
   sectionIndex: number;
   blockIndex: number;
   itemIndex: number;
@@ -71,7 +72,7 @@ export type ChecklistItemTarget = {
   itemText: string;
   checked: boolean;
   hasCheckedField: boolean;
-};
+}
 
 function flat(text: string): string {
   const oneLine = text.replace(/\s+/g, " ").trim();
@@ -85,14 +86,14 @@ function resolveSectionIndices(trip: TripPlan, args: Pick<Args, "day" | "section
     if (resolved.kind === "none") throw new WanderlogNotFoundError("Section", args.section);
     if (resolved.kind === "ambiguous") {
       throw new WanderlogValidationError(
-        `Section "${args.section}" matches ${resolved.candidates.length} sections. Rename one of them or filter by 'day' or 'checklist' instead.`,
+        `Section "${args.section}" matches ${String(resolved.candidates.length)} sections. Rename one of them or filter by 'day' or 'checklist' instead.`,
       );
     }
     return [resolved.match.index];
   }
   if (args.day) {
     const resolved = resolveDay(trip, args.day);
-    const found = findDaySectionByDate(trip, resolved.date!);
+    const found = findDaySectionByDate(trip, resolved.date);
     return found ? [found.index] : [];
   }
   return sections.map((_section, index) => index);
@@ -107,7 +108,7 @@ export function findChecklistItemTargets(
   const targets: ChecklistItemTarget[] = [];
 
   for (const sectionIndex of resolveSectionIndices(trip, args)) {
-    const section = trip.itinerary.sections[sectionIndex]!;
+    const section = defined(trip.itinerary.sections[sectionIndex], "section");
     section.blocks.forEach((block, blockIndex) => {
       if (!isChecklistBlock(block)) return;
       const title = block.title ?? "";
@@ -122,7 +123,7 @@ export function findChecklistItemTargets(
           location: describeSection(section),
           checklistTitle: title,
           itemText,
-          checked: item.checked === true,
+          checked: item.checked,
           hasCheckedField: "checked" in item,
         });
       });
@@ -147,17 +148,17 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
       if (targets.length > 1) {
         const lines = targets
           .slice(0, 5)
-          .map((target, index) => `  ${index + 1}. ${describeTarget(target)}`)
+          .map((target, index) => `  ${String(index + 1)}. ${describeTarget(target)}`)
           .join("\n");
-        const suffix = targets.length > 5 ? `\n  (${targets.length - 5} more…)` : "";
+        const suffix = targets.length > 5 ? `\n  (${String(targets.length - 5)} more…)` : "";
         return {
           response: errorResult(
-            `"${args.item}" matches ${targets.length} checklist items:\n${lines}${suffix}\n\nCall again with a more specific substring, or narrow with 'checklist', 'day' or 'section'.`,
+            `"${args.item}" matches ${String(targets.length)} checklist items:\n${lines}${suffix}\n\nCall again with a more specific substring, or narrow with 'checklist', 'day' or 'section'.`,
           ),
         };
       }
 
-      const target = targets[0]!;
+      const target = defined(targets[0], "checklist item");
       if (target.checked === checked && target.hasCheckedField) {
         return { target, tripTitle: trip.title, changed: false };
       }
@@ -178,7 +179,7 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
       await submit([op]);
       return { target, tripTitle: trip.title, changed: true };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
 
     const { target, tripTitle, changed } = result as {
       target: ChecklistItemTarget;

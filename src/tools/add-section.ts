@@ -40,11 +40,11 @@ The heading must be unique among undated sections; duplicate or ambiguous insert
 are rejected without making a change.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
-  heading?: string;
-  after_section?: string;
-};
+  heading?: string | undefined;
+  after_section?: string | undefined;
+}
 
 export async function addSection(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -76,7 +76,7 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
         }
         if (resolved.kind === "ambiguous") {
           throw new WanderlogValidationError(
-            `Section reference "${args.after_section}" is ambiguous: ${resolved.candidates.length} sections have that heading. Rename the duplicates in Wanderlog before choosing an insertion point.`,
+            `Section reference "${args.after_section}" is ambiguous: ${String(resolved.candidates.length)} sections have that heading. Rename the duplicates in Wanderlog before choosing an insertion point.`,
           );
         }
         const found = resolved.match;

@@ -114,7 +114,7 @@ describe("findExpenseMatches", () => {
       currency: "jpy",
     });
     expect(matches).toHaveLength(1);
-    expect(matches[0]!.expense.amount.currencyCode).toBe("JPY");
+    expect(matches[0]!.expense.amount?.currencyCode).toBe("JPY");
   });
 
   it("matches everything when no description is given", () => {

@@ -6,6 +6,7 @@ import type { JournalStop } from "../types.js";
 import { findStopMatches, formatStop, formatStopCandidateList } from "./journal-shared.js";
 import { submitOp } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const editJournalInputSchema = {
   trip_key: z.string().min(1).describe("The trip whose journal to edit."),
@@ -56,16 +57,16 @@ nothing is changed. Only the fields you supply are modified; the stop's place, m
 fields are preserved.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
-  title?: string;
-  date?: string;
-  new_title?: string;
-  new_text?: string;
-  new_date?: string;
-  new_time?: string;
-  new_summary?: string;
-};
+  title?: string | undefined;
+  date?: string | undefined;
+  new_title?: string | undefined;
+  new_text?: string | undefined;
+  new_date?: string | undefined;
+  new_time?: string | undefined;
+  new_summary?: string | undefined;
+}
 
 /** od+oi replacement for an existing key; oi-only insert when the key is absent. */
 function replaceField(path: (string | number)[], oldValue: unknown, newValue: unknown): Json0Op {
@@ -150,11 +151,11 @@ export async function editJournal(ctx: AppContext, args: Args): Promise<ToolResu
         if (matches.length > 1) {
           return {
             response: errorResult(
-              `"${args.title}" matches ${matches.length} journal stops:\n${formatStopCandidateList(matches)}\n\nRe-call with a more specific title, or add a date filter to pick one.`,
+              `"${args.title}" matches ${String(matches.length)} journal stops:\n${formatStopCandidateList(matches)}\n\nRe-call with a more specific title, or add a date filter to pick one.`,
             ),
           };
         }
-        const { index, stop } = matches[0]!;
+        const { index, stop } = defined(matches[0], "journal match");
         stopLabel = formatStop(stop);
         const built = buildStopOps(stop, index, args);
         ops.push(...built.ops);
@@ -177,7 +178,7 @@ export async function editJournal(ctx: AppContext, args: Args): Promise<ToolResu
       await submit(ops);
       return { stopLabel, changes, tripTitle: trip.title };
     });
-    if ("response" in result && result.response) return result.response;
+    if ("response" in result) return result.response;
     const target = result.stopLabel ? `stop ${result.stopLabel}` : "journal";
     return textResult(`Updated ${target} in "${result.tripTitle}": ${result.changes.join(", ")}.`);
   });

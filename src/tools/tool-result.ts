@@ -1,9 +1,9 @@
 import { WanderlogError } from "../errors.js";
 
-export type ToolResult = {
-  content: Array<{ type: "text"; text: string }>;
+export interface ToolResult {
+  content: { type: "text"; text: string }[];
   isError?: boolean;
-};
+}
 
 export function textResult(text: string): ToolResult {
   return { content: [{ type: "text", text }] };

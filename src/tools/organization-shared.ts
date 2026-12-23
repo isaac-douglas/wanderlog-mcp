@@ -10,12 +10,13 @@ import {
   resolveSectionRef,
   type SectionMatch,
 } from "./shared.js";
+import { defined } from "../guards.js";
 
 export type OrganizationTarget = SectionMatch & { label: string };
 
 export function resolveOrganizationTarget(
   trip: TripPlan,
-  args: { section?: string; day?: string },
+  args: { section?: string | undefined; day?: string | undefined },
 ): OrganizationTarget {
   const supplied = Number(args.section !== undefined) + Number(args.day !== undefined);
   if (supplied !== 1) {
@@ -24,14 +25,14 @@ export function resolveOrganizationTarget(
 
   if (args.day !== undefined) {
     const day = resolveDay(trip, args.day);
-    const found = findDaySectionByDate(trip, day.date!);
+    const found = findDaySectionByDate(trip, day.date);
     if (!found) {
       throw new WanderlogValidationError(`Day "${args.day}" not found in trip.`);
     }
     return { ...found, label: `day ${found.section.date}` };
   }
 
-  const ref = args.section!;
+  const ref = defined(args.section, "section");
   const resolved = resolveSectionRef(trip, ref);
   if (resolved.kind === "none") {
     throw new WanderlogValidationError(
@@ -40,7 +41,7 @@ export function resolveOrganizationTarget(
   }
   if (resolved.kind === "ambiguous") {
     throw new WanderlogValidationError(
-      `Section reference "${ref}" is ambiguous: ${resolved.candidates.length} sections have that heading. Rename the duplicate lists before retrying.`,
+      `Section reference "${ref}" is ambiguous: ${String(resolved.candidates.length)} sections have that heading. Rename the duplicate lists before retrying.`,
     );
   }
   if (resolved.match.section.mode === "dayPlan") {
@@ -76,7 +77,7 @@ export function resolvePlaceWithinSection(
         const name = isPlaceBlock(candidate.block)
           ? candidate.block.place.name
           : `${candidate.block.type} block`;
-        return `${index + 1}. ${name}`;
+        return `${String(index + 1)}. ${name}`;
       })
       .join("; ");
     throw new WanderlogValidationError(
@@ -102,7 +103,7 @@ export function placeInsertionIndex(
 ): number {
   let seen = 0;
   for (let index = 0; index < blocks.length; index++) {
-    if (!isPlaceBlock(blocks[index]!)) continue;
+    if (!isPlaceBlock(defined(blocks[index], "block"))) continue;
     seen += 1;
     if (seen === oneBasedPlacePosition) return index;
   }
@@ -112,7 +113,7 @@ export function placeInsertionIndex(
 export function validatePosition(position: number, max: number, label: string): void {
   if (!Number.isInteger(position) || position < 1 || position > max) {
     throw new WanderlogValidationError(
-      `${label} must be an integer from 1 to ${max}; received ${position}.`,
+      `${label} must be an integer from 1 to ${String(max)}; received ${String(position)}.`,
     );
   }
 }

@@ -34,11 +34,11 @@ hotel check-in/out dates, the numeric trip id, or the trip's forwarding email ad
 If you don't know the trip_key, call wanderlog_list_trips first to find it.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
-  day?: string;
-  response_format?: "concise" | "detailed";
-};
+  day?: string | undefined;
+  response_format?: "concise" | "detailed" | undefined;
+}
 
 export async function getTrip(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {

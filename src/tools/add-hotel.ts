@@ -11,6 +11,7 @@ import {
   submitOp,
 } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const addHotelInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the hotel to."),
@@ -37,12 +38,12 @@ not yet have a "Hotels and lodging" section, one is created automatically.
 Returns confirmation with the resolved hotel name and the booking window.
 `.trim();
 
-type Args = {
+interface Args {
   trip_key: string;
   hotel: string;
   check_in: string;
   check_out: string;
-};
+}
 
 export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
@@ -75,7 +76,9 @@ export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult>
         "Try a more specific name or check the spelling.",
       );
     }
-    const detail: PlaceData = await ctx.rest.getPlaceDetails(predictions[0]!.place_id);
+    const detail: PlaceData = await ctx.rest.getPlaceDetails(
+      defined(predictions[0], "prediction").place_id,
+    );
     const imageKeys = await ctx.rest.getPlacePhotos(detail);
 
     const tripTitle = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {

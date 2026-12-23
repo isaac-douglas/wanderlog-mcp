@@ -9,6 +9,7 @@ import type {
 } from "../types.js";
 import { WanderlogError, WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined } from "../guards.js";
 
 export const searchGuidesInputSchema = {
   destination: z
@@ -45,11 +46,11 @@ with the top 5 nearby destinations that do.
 Pass the returned guide_key to wanderlog_get_guide to read the full content of one guide.
 `.trim();
 
-export type SearchGuidesArgs = {
-  destination?: string;
-  geo_id?: number;
-  response_format?: "concise" | "detailed";
-};
+export interface SearchGuidesArgs {
+  destination?: string | undefined;
+  geo_id?: number | undefined;
+  response_format?: "concise" | "detailed" | undefined;
+}
 
 function validateArgs(args: SearchGuidesArgs): SearchGuidesArgs & {
   response_format: "concise" | "detailed";
@@ -81,21 +82,18 @@ export async function resolveGeo(
       alternative_geos: [],
     };
   }
-  const candidates = await ctx.rest.geoAutocomplete(args.destination!);
+  const destination = defined(args.destination, "destination");
+  const candidates = await ctx.rest.geoAutocomplete(destination);
   if (candidates.length === 0) {
-    throw new WanderlogError(
-      `No geo found matching "${args.destination}"`,
-      "destination_not_found",
-      {
-        hint: "Try a more specific name (include the country) or pass an explicit geo_id from a prior search.",
-        followUps: [
-          "Retry wanderlog_search_guides with a more specific destination (include the country or region).",
-        ],
-      },
-    );
+    throw new WanderlogError(`No geo found matching "${destination}"`, "destination_not_found", {
+      hint: "Try a more specific name (include the country) or pass an explicit geo_id from a prior search.",
+      followUps: [
+        "Retry wanderlog_search_guides with a more specific destination (include the country or region).",
+      ],
+    });
   }
   const ranked = [...candidates].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
-  const top = ranked[0]!;
+  const top = defined(ranked[0], "geo");
   const alternatives = ranked.slice(1, 3).map((c) => ({
     geo_id: c.id,
     name: c.name,
@@ -122,12 +120,10 @@ export function __resetCacheForTests(): void {
 }
 
 export function loadGoodGuides(ctx: AppContext): Promise<GeoWithGoodGuides[]> {
-  if (!cachedGoodGuides) {
-    cachedGoodGuides = ctx.rest.listGoodGuides().catch((err) => {
-      cachedGoodGuides = null;
-      throw err;
-    });
-  }
+  cachedGoodGuides ??= ctx.rest.listGoodGuides().catch((err: unknown) => {
+    cachedGoodGuides = null;
+    throw err;
+  });
   return cachedGoodGuides;
 }
 
