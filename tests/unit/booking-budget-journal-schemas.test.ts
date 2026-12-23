@@ -223,6 +223,33 @@ describe.each(Object.entries(RULES))("%s input", (name, rules) => {
   });
 });
 
+describe("refusal wording", () => {
+  const WORDING = new Map<unknown[], string>([
+    [date[0], "must be YYYY-MM-DD"],
+    [clock[0], "must be HH:mm (00:00–23:59)"],
+    [journalClock[0], "must be HH:mm"],
+    [airport[0], "must be a 3-letter IATA airport code"],
+  ]);
+  const worded = Object.entries(RULES).flatMap(([tool, rules]) =>
+    Object.entries(rules).flatMap(([field, [good]]) => {
+      // `may` adds undefined to the accepted values
+      const found = [...WORDING].find(([accepted]) => accepted.every((v, i) => good[i] === v));
+      return found ? [[tool, field, found[1]] as const] : [];
+    }),
+  );
+
+  it.each(worded)("says what %s wants of %s", (tool, field, wording) => {
+    const [, shape] = TOOLS[tool] ?? ["", {}];
+    const refused = z.object(shape).shape[field]?.safeParse("nope");
+
+    expect(refused?.error?.issues.map((issue) => issue.message)).toEqual([wording]);
+  });
+
+  it("covers every date, time and airport parameter", () => {
+    expect(worded).toHaveLength(34);
+  });
+});
+
 describe("add_expense defaults", () => {
   it("is in US dollars and uncategorised unless told otherwise", () => {
     const parsed = z
