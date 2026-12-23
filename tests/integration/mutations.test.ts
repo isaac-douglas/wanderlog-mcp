@@ -504,10 +504,13 @@ describe("Mutation tools (live round-trip)", () => {
     expect(must(shortenResult.content[0]).text).toContain("2099-01-04");
     expect(must(shortenResult.content[0]).text.toLowerCase()).toContain("force");
 
-    // Confirm the trip is unchanged
+    // Confirm the trip is unchanged, on a read that shows a later edit
+    const marker = await addNote(ctx, { trip_key: must(tripKey), text: "after the refusal" });
+    expect(marker.isError).toBeUndefined();
     await readBack(
       () => ctx.rest.getTrip(must(tripKey)),
       (trip) => {
+        expect(JSON.stringify(trip.itinerary.sections)).toContain("after the refusal");
         expect(trip.endDate).toBe("2099-01-05");
       },
     );

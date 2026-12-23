@@ -60,6 +60,7 @@ interface Commit {
 export interface ReceivedOp {
   tripKey: string;
   sentVersion: number;
+  seq: number;
   ops: Component[];
   accepted: boolean;
   error?: string;
@@ -76,7 +77,7 @@ export interface ReceivedRequest {
 type OpFault =
   | { kind: "before"; run: () => void | Promise<void> }
   | { kind: "reject"; message: string }
-  | { kind: "ahead" }
+  | { kind: "ahead"; applied: boolean }
   | { kind: "rate_limit" }
   | { kind: "drop"; applied: boolean }
   | { kind: "conflict"; applied: boolean; winner?: Component[] }
@@ -91,6 +92,7 @@ interface Frame {
   d?: string;
   v?: number;
   seq?: number;
+  src?: string;
   op?: Component[];
 }
 
@@ -116,6 +118,9 @@ export class FakeWanderlog {
   private authValid = true;
   private readonly opFaults: OpFault[] = [];
   private readonly behindSubscribe: Component[][] = [];
+  private readonly staleSnapshots: number[] = [];
+  /** How many stale snapshots have been served. */
+  staleServed = 0;
   private requestFaults: { path: string; status: number }[] = [];
   private readonly sockets = new Map<WebSocket, { tripKey: string; subscribed: boolean }>();
   private readonly http: Server;
@@ -235,11 +240,20 @@ export class FakeWanderlog {
   }
 
   /**
-   * Refuses ops as coming from the future, unapplied, as a server reading a copy of the document
-   * that is behind its own acks would (seen live once, on a version it had given us).
+   * Refuses ops as coming from the future, as a server reading a copy of the document that is
+   * behind its own acks would (seen live once, on a version it had given us). `applied` is the
+   * worse case, not seen, where the op landed all the same.
    */
-  refuseNextOpsAsAhead(count = 1): void {
-    for (let i = 0; i < count; i++) this.opFaults.push({ kind: "ahead" });
+  refuseNextOpsAsAhead(count = 1, { applied = false } = {}): void {
+    for (let i = 0; i < count; i++) this.opFaults.push({ kind: "ahead", applied });
+  }
+
+  /**
+   * The next snapshots show the trip `behind` commits ago, as a lagging copy would (inferred
+   * from one live run, see docs/findings.md).
+   */
+  staleNextSnapshots(count = 1, behind = 1): void {
+    for (let i = 0; i < count; i++) this.staleSnapshots.push(behind);
   }
 
   rateLimitNextOps(count = 1): void {
@@ -299,6 +313,7 @@ export class FakeWanderlog {
   clearFaults(): void {
     this.opFaults.length = 0;
     this.behindSubscribe.length = 0;
+    this.staleSnapshots.length = 0;
   }
 
   /** A status of 200 is a refusal although signed in: {success: false, error}. */
@@ -315,6 +330,7 @@ export class FakeWanderlog {
     return [
       ...this.opFaults.map((f) => `op ${f.kind}`),
       ...this.behindSubscribe.map(() => "edit behind a subscribe"),
+      ...this.staleSnapshots.map(() => "stale snapshot"),
       ...this.requestFaults.map((f) => `${String(f.status)} ${f.path}`),
     ];
   }
@@ -391,7 +407,11 @@ export class FakeWanderlog {
           const behind = this.behindSubscribe.shift();
           const tripKey = trip.doc.key;
           inOnePacket(ws, () => {
-            send({ a: "s", c: "TripPlans", d: tripKey, data: { v: trip.version, data: trip.doc } });
+            const stale = this.staleSnapshots.shift();
+            if (stale !== undefined) this.staleServed++;
+            const v = Math.max(1, trip.version - (stale ?? 0));
+            const data = v === trip.version ? trip.doc : this.tripAt(tripKey, v);
+            send({ a: "s", c: "TripPlans", d: tripKey, data: { v, data } });
             if (behind) this.editAsOtherClient(tripKey, behind);
           });
         } else if (frame.a === "op") await this.handleOp(ws, session, frame, send);
@@ -426,7 +446,7 @@ export class FakeWanderlog {
       send({ ...frame, c: "TripPlans", error: { code: "ERR_OT_OP_NOT_APPLIED", message } });
       return;
     }
-    const record: ReceivedOp = { tripKey, sentVersion, ops: sentOps, accepted: false };
+    const record: ReceivedOp = { tripKey, sentVersion, seq, ops: sentOps, accepted: false };
     this.ops.push(record);
     const fault = this.opFaults.shift();
     const header = { a: "op", c: "TripPlans", d: tripKey };
@@ -445,7 +465,7 @@ export class FakeWanderlog {
       return;
     }
     if (fault?.kind === "silent" && !fault.applied) return;
-    if (fault?.kind === "ahead") {
+    if (fault?.kind === "ahead" && !fault.applied) {
       refuse("ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT", unknownWording());
       return;
     }
@@ -458,6 +478,16 @@ export class FakeWanderlog {
     try {
       const trip = this.stored(tripKey);
       let ops = sentOps;
+      const src = frame.src ?? session;
+      // As ShareDB does: an op already committed since the version it is sent for is acked for
+      // where it landed, with nothing resent (lib/submit-request.js and lib/agent.js of 9.0.0)
+      for (let v = sentVersion; v < trip.version; v++) {
+        const commit = trip.history.get(v);
+        if (commit?.src === src && commit.seq === seq) {
+          send({ a: "op", v, seq, src });
+          return;
+        }
+      }
       if (sentVersion > trip.version) {
         const message = "Invalid op submitted. Op version newer than current snapshot";
         this.problems.push(`rejected op: ${message}`);
@@ -476,7 +506,7 @@ export class FakeWanderlog {
         refuse("ERR_UNKNOWN_ERROR", "Conflict from simultaneous commit");
         return;
       }
-      const commit = { ops: fault?.kind === "lose" ? [] : ops, src: session, seq };
+      const commit = { ops: fault?.kind === "lose" ? [] : ops, src, seq };
       const version = this.commit(tripKey, commit);
       if (fault?.kind === "store_twice") trip.doc = applyStrict(trip.doc, ops);
       record.accepted = true;
@@ -485,7 +515,11 @@ export class FakeWanderlog {
         return;
       }
       if (fault?.kind === "silent") return;
-      this.broadcast(tripKey, { v: version, seq: frame.seq, src: session, op: commit.ops }, ws);
+      this.broadcast(tripKey, { v: version, seq: frame.seq, src, op: commit.ops }, ws);
+      if (fault?.kind === "ahead") {
+        refuse("ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT", unknownWording());
+        return;
+      }
       if (conflict) {
         refuse("ERR_UNKNOWN_ERROR", "Conflict from simultaneous commit");
         return;
@@ -493,7 +527,7 @@ export class FakeWanderlog {
       for (const [v, { src, seq, ops: op }] of missed) send({ ...header, v, src, seq, op });
       inOnePacket(ws, () => {
         if (fault?.kind === "overtake") this.editAsOtherClient(tripKey, fault.ops);
-        send({ a: "op", v: version, seq: frame.seq, src: session });
+        send({ a: "op", v: version, seq: frame.seq, src });
         if (fault?.kind === "then") this.editAsOtherClient(tripKey, fault.ops);
       });
     } catch (err) {
