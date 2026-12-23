@@ -7,6 +7,7 @@ import {
 } from "../../src/errors.ts";
 import { RestClient } from "../../src/transport/rest.ts";
 import type { PlaceData } from "../../src/types.ts";
+import { must } from "../support/must.ts";
 
 const BASE_URL = "https://wanderlog.test";
 
@@ -28,13 +29,16 @@ function respondWith(body: unknown, status = 200): void {
 }
 
 function lastRequest() {
-  const [url, init] = fetchSpy.mock.lastCall!;
-  const headers = init!.headers as Record<string, string>;
+  const [url, init] = must(fetchSpy.mock.lastCall);
+  const headers = must(init).headers as Record<string, string>;
   return {
-    path: String(url).slice(BASE_URL.length),
-    method: init!.method,
+    path: (url instanceof Request ? url.url : String(url)).slice(BASE_URL.length),
+    method: must(init).method,
     headers,
-    body: init!.body === undefined ? undefined : JSON.parse(init!.body as string),
+    body:
+      must(init).body === undefined
+        ? undefined
+        : (JSON.parse(must(init).body as string) as { filters?: unknown }),
   };
 }
 
@@ -188,12 +192,14 @@ describe("RestClient.searchPlacesAutocomplete", () => {
       sessionToken: "session",
       location: { latitude: -45.0312, longitude: 168.6626 },
       radius: 15000,
-      language,
+      ...(language === undefined ? {} : { language }),
     });
   }
 
   const sentRequest = () =>
-    JSON.parse(new URL(BASE_URL + lastRequest().path).searchParams.get("request")!);
+    JSON.parse(must(new URL(BASE_URL + lastRequest().path).searchParams.get("request"))) as {
+      language?: string;
+    };
 
   it("sends the query as an encoded request object, in English by default", async () => {
     await search([]);
@@ -335,8 +341,18 @@ describe("RestClient.getGuideContent", () => {
   });
 
   it.each([
-    ["a response without a trip", () => respondWith({ success: true })],
-    ["an HTTP 404", () => respondWith({}, 404)],
+    [
+      "a response without a trip",
+      () => {
+        respondWith({ success: true });
+      },
+    ],
+    [
+      "an HTTP 404",
+      () => {
+        respondWith({}, 404);
+      },
+    ],
   ])("reports %s as a missing guide", async (_case, arrange) => {
     arrange();
     await expect(client.getGuideContent("view1")).rejects.toThrow("Guide 'view1' not found");
@@ -463,7 +479,13 @@ describe("RestClient.deleteTrip", () => {
 
 describe("RestClient failure details", () => {
   it.each([
-    ["a missing resource", () => respondWith({}, 404), "Resource '/api/tripPlans/home' not found"],
+    [
+      "a missing resource",
+      () => {
+        respondWith({}, 404);
+      },
+      "Resource '/api/tripPlans/home' not found",
+    ],
     [
       "an unreadable body",
       () => fetchSpy.mockResolvedValueOnce(new Response("<html>")),
@@ -519,7 +541,7 @@ describe("RestClient failure details", () => {
       sortBy: "ratings",
       filters: {},
     });
-    expect(lastRequest().body.filters).toMatchObject({
+    expect(must(lastRequest().body).filters).toMatchObject({
       propertyTypes: { lodgingTypes: null, accommodationTypes: null },
       vacationRentalFilters: { amenities: [] },
     });

@@ -6,7 +6,8 @@ import {
   deltaToMarkdown,
   markdownToDelta,
 } from "../../src/rich-text.ts";
-import type { QuillDelta, TripPlan } from "../../src/types.ts";
+import type { TripPlan } from "../../src/types.ts";
+import { must } from "../support/must.ts";
 
 /** A note as Wanderlog's editor stores it after formatting by hand. */
 const handFormattedNote = {
@@ -253,7 +254,7 @@ describe("applyOp rich-text subtype", () => {
       },
     ]);
 
-    const text = (next.itinerary.sections[0]!.blocks[0] as { text: { ops: unknown[] } }).text;
+    const text = (must(next.itinerary.sections[0]).blocks[0] as { text: { ops: unknown[] } }).text;
     expect(text.ops[0]).toEqual({ insert: "NEU 🥾 ~10km / ↗️ 700m\n" });
     expect(text.ops).toContainEqual(handFormattedNote.ops[1]);
     expect(text.ops).toContainEqual(handFormattedNote.ops[3]);
@@ -342,7 +343,7 @@ describe("deltaToMarkdown – exact renders", () => {
       "[mailto:a@b.co](mailto:a@b.co)",
     ],
   ])("renders %s", (_name, ops, markdown) => {
-    expect(deltaToMarkdown({ ops } as QuillDelta)).toBe(markdown);
+    expect(deltaToMarkdown({ ops })).toBe(markdown);
   });
 
   it("renders nothing for a missing delta", () => {

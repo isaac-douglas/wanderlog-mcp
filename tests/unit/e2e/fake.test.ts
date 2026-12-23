@@ -1,9 +1,10 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- raw protocol frames */
 import { describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { FakeWanderlog, SESSION_SECRET } from "../../support/fake-wanderlog.ts";
 import { applyStrict, rebase, type Component } from "../../support/json0-document.ts";
 import { KEY, lisbonTrip } from "../../support/trips.ts";
+import { must } from "../../support/must.ts";
+import { rawText } from "../../support/raw-text.ts";
 
 // The fake is the oracle for every other e2e test, so its strictness is tested too.
 const doc = {
@@ -54,8 +55,8 @@ describe("fake server's op validation", () => {
 it("sends a transformed rich-text payload as a Delta, as live does", () => {
   const type = (value: string) => [{ p: ["text"], t: "rich-text", o: [{ insert: value }] }];
   const [transformed] = rebase(type("B"), type("A"));
-  expect(transformed!.o).toEqual({ ops: [expect.anything(), { insert: "B" }] });
-  const merged = applyStrict(applyStrict(doc, type("A")), [transformed!]);
+  expect(must(transformed)["o"]).toEqual({ ops: [expect.anything(), { insert: "B" }] });
+  const merged = applyStrict(applyStrict(doc, type("A")), [must(transformed)]);
   expect(merged.text).toEqual({ ops: [{ insert: "ABhello\n" }] });
 });
 
@@ -66,6 +67,12 @@ it("puts the later of two inserts at one index first, as live does", () => {
   expect(merged.list).toEqual(["later", "first", "a", "b"]);
 });
 
+/** The fields of a server frame that these tests read. */
+interface Frame {
+  a?: string;
+  error?: unknown;
+}
+
 /** A bare protocol client: collects frames and lets the test await a given count. */
 async function connect(fake: FakeWanderlog, onOpen?: (send: (frame: object) => void) => void) {
   const socket = new WebSocket(
@@ -74,17 +81,19 @@ async function connect(fake: FakeWanderlog, onOpen?: (send: (frame: object) => v
       headers: { cookie: `connect.sid=${SESSION_SECRET}` },
     },
   );
-  const frames: any[] = [];
-  let wake = () => {};
+  const frames: Frame[] = [];
+  let wake: () => void = () => undefined;
   socket.on("message", (raw) => {
-    frames.push(JSON.parse(raw.toString()));
+    frames.push(JSON.parse(rawText(raw)) as Frame);
     wake();
   });
   const received = async (count: number) => {
     while (frames.length < count) await new Promise<void>((resolve) => (wake = resolve));
     return frames;
   };
-  const send = (frame: object) => socket.send(JSON.stringify(frame));
+  const send = (frame: object) => {
+    socket.send(JSON.stringify(frame));
+  };
   await new Promise<void>((resolve) =>
     socket.once("open", () => {
       onOpen?.(send);
@@ -104,7 +113,9 @@ describe("fake server's protocol", () => {
   // Live is inconsistent here, so a client must not rely on it
   it("ignores and reports a handshake sent without waiting for init", async () => {
     const fake = await started();
-    const client = await connect(fake, (send) => send({ a: "hs" }));
+    const client = await connect(fake, (send) => {
+      send({ a: "hs" });
+    });
     await client.received(1);
     client.send({ a: "s", c: "TripPlans", d: KEY });
 
@@ -119,7 +130,7 @@ describe("fake server's protocol", () => {
     await client.received(1);
     client.send({ a: "op", d: KEY, v: 99, seq: 1, op: [{ p: ["title"], od: "x", oi: "y" }] });
 
-    expect((await client.received(2))[1].error).toEqual({
+    expect(must((await client.received(2))[1]).error).toEqual({
       code: "ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT",
       message: "Invalid op submitted. Op version newer than current snapshot",
     });

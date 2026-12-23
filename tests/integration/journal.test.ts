@@ -7,6 +7,7 @@ import { editJournal } from "../../src/tools/edit-journal.ts";
 import { removeJournal } from "../../src/tools/remove-journal.ts";
 import type { JournalStop, TripPlan } from "../../src/types.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
+import { must } from "../support/must.ts";
 
 /**
  * Live round-trip for the journal tools against the real Wanderlog API.
@@ -15,7 +16,7 @@ import { openLiveSession, type LiveSession } from "../support/live.ts";
  * between steps for authoritative assertions.
  */
 describe("Journal tools (live round-trip)", () => {
-  let session: LiveSession;
+  let session: LiveSession | undefined;
   let ctx: AppContext;
   let tripKey: string | undefined;
 
@@ -34,7 +35,7 @@ describe("Journal tools (live round-trip)", () => {
       end: "2099-03-03",
     });
     const place = await addPlace(ctx, { trip_key: tripKey, place: "Tokyo Tower" });
-    if (place.isError) throw new Error(`add_place failed: ${place.content[0]!.text}`);
+    if (place.isError) throw new Error(`add_place failed: ${must(place.content[0]).text}`);
   });
 
   afterAll(async () => {
@@ -43,77 +44,77 @@ describe("Journal tools (live round-trip)", () => {
 
   it("add_journal reuses an itinerary place (no override needed)", async () => {
     const res = await addJournal(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       place: "Tokyo Tower",
       text: "Visited the tower at dawn.",
       date: "2099-03-02",
       time: "08:30",
     });
-    if (res.isError) throw new Error(`add_journal failed: ${res.content[0]!.text}`);
-    expect(res.content[0]!.text).toContain("reused a place already in your trip");
+    if (res.isError) throw new Error(`add_journal failed: ${must(res.content[0]).text}`);
+    expect(must(res.content[0]).text).toContain("reused a place already in your trip");
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const stop = stopByTitle(trip, "tokyo tower");
     expect(stop).toBeDefined();
-    expect(stop!.type).toBe("confirmed");
-    expect(stop!.place?.name).toMatch(/Tokyo Tower/);
-    expect(stop!.dateTime).toBe("2099-03-02T08:30");
-    expect(stop!.media).toEqual([]);
-    expect(stop!.text?.ops?.[0]?.insert).toBe("Visited the tower at dawn.");
+    expect(must(stop).type).toBe("confirmed");
+    expect(must(stop).place?.name).toMatch(/Tokyo Tower/);
+    expect(must(stop).dateTime).toBe("2099-03-02T08:30");
+    expect(must(stop).media).toEqual([]);
+    expect(must(stop).text?.ops?.[0]?.insert).toBe("Visited the tower at dawn.");
   }, 30_000);
 
   it("add_journal prompts (no mutation) for a place not in the itinerary", async () => {
-    const res = await addJournal(ctx, { trip_key: tripKey!, place: "Senso-ji" });
+    const res = await addJournal(ctx, { trip_key: must(tripKey), place: "Senso-ji" });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain("isn't a place in");
+    expect(must(res.content[0]).text).toContain("isn't a place in");
     // unchanged: still exactly the one Tokyo Tower stop
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     expect(trip.itinerary.journal?.stops ?? []).toHaveLength(1);
   }, 20_000);
 
   it("list_journal shows the stop", async () => {
-    const res = await listJournal(ctx, { trip_key: tripKey! });
+    const res = await listJournal(ctx, { trip_key: must(tripKey) });
     expect(res.isError).not.toBe(true);
-    expect(res.content[0]!.text).toMatch(/Tokyo Tower/);
-    expect(res.content[0]!.text).toContain("Visited the tower at dawn.");
+    expect(must(res.content[0]).text).toMatch(/Tokyo Tower/);
+    expect(must(res.content[0]).text).toContain("Visited the tower at dawn.");
   }, 15_000);
 
   it("edit_journal changes title/text/date and summary (server-confirmed)", async () => {
     const res = await editJournal(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       title: "tokyo tower",
       new_title: "Tokyo Tower (sunrise)",
       new_text: "Beat the crowds before 9am.",
       new_date: "2099-03-01",
       new_summary: "Three days in Tokyo.",
     });
-    if (res.isError) throw new Error(`edit_journal failed: ${res.content[0]!.text}`);
+    if (res.isError) throw new Error(`edit_journal failed: ${must(res.content[0]).text}`);
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     const stop = stopByTitle(trip, "sunrise");
     expect(stop).toBeDefined();
-    expect(stop!.title).toBe("Tokyo Tower (sunrise)");
-    expect(stop!.text?.ops?.[0]?.insert).toBe("Beat the crowds before 9am.");
-    expect(stop!.dateTime).toBe("2099-03-01T08:30"); // date changed, time preserved
-    expect(stop!.place?.name).toMatch(/Tokyo Tower/); // place preserved
+    expect(must(stop).title).toBe("Tokyo Tower (sunrise)");
+    expect(must(stop).text?.ops?.[0]?.insert).toBe("Beat the crowds before 9am.");
+    expect(must(stop).dateTime).toBe("2099-03-01T08:30"); // date changed, time preserved
+    expect(must(stop).place?.name).toMatch(/Tokyo Tower/); // place preserved
     expect(trip.itinerary.journal?.summary).toBe("Three days in Tokyo.");
   }, 30_000);
 
   it("edit_journal returns not-found for a non-matching title", async () => {
     const res = await editJournal(ctx, {
-      trip_key: tripKey!,
+      trip_key: must(tripKey),
       title: "no_such_stop_xyz",
       new_text: "x",
     });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text.toLowerCase()).toContain("not found");
+    expect(must(res.content[0]).text.toLowerCase()).toContain("not found");
   }, 15_000);
 
   it("remove_journal deletes the stop", async () => {
-    const res = await removeJournal(ctx, { trip_key: tripKey!, title: "sunrise" });
-    if (res.isError) throw new Error(`remove_journal failed: ${res.content[0]!.text}`);
+    const res = await removeJournal(ctx, { trip_key: must(tripKey), title: "sunrise" });
+    if (res.isError) throw new Error(`remove_journal failed: ${must(res.content[0]).text}`);
 
-    const trip = await ctx.rest.getTrip(tripKey!);
+    const trip = await ctx.rest.getTrip(must(tripKey));
     expect(trip.itinerary.journal?.stops ?? []).toHaveLength(0);
   }, 30_000);
 });

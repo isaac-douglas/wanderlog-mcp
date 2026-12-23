@@ -7,11 +7,11 @@ import { submitOp } from "../../src/tools/shared.ts";
 
 type Snapshot = TripPlan & { counter: number };
 
-type FakeClient = {
+interface FakeClient {
   isSubscribed: boolean;
   version: number;
   submit(ops: Json0Op[]): Promise<void>;
-};
+}
 
 function makeEntry(client: FakeClient): CacheEntry {
   return {
@@ -19,8 +19,8 @@ function makeEntry(client: FakeClient): CacheEntry {
     version: 0,
     geos: [],
     client: client as unknown as CacheEntry["client"],
-    remoteOpListener: () => {},
-    closedListener: () => {},
+    remoteOpListener: () => undefined,
+    closedListener: () => undefined,
   };
 }
 
@@ -59,7 +59,7 @@ function makeFakeContext(
           activeByTrip.set(tripKey, activeForTrip - 1);
           activeTotal--;
           if (options.failOn?.(thisCall)) {
-            throw new Error(`simulated failure on call ${thisCall}`);
+            throw new Error(`simulated failure on call ${String(thisCall)}`);
           }
           this.version++;
         },
@@ -84,7 +84,7 @@ function makeFakeContext(
       get: (tripKey: string) => getClient(tripKey),
     },
     tripCache: {
-      getEntry: async (tripKey: string) => getEntry(tripKey),
+      getEntry: (tripKey: string) => Promise.resolve(getEntry(tripKey)),
       applyLocalOp: (tripKey: string, ops: Json0Op[], version: number) => {
         applyLocalOpCount++;
         if (options.failApply) throw new Error("simulated apply failure");

@@ -10,7 +10,7 @@ describe("toolRegistrar", () => {
   it("rejects handler args that do not match the schema at compile time", () => {
     const tool = toolRegistrar(new McpServer({ name: "t", version: "0" }), {} as AppContext);
     const config = { title: "t", description: "d", inputSchema: { key: z.string() } };
-    const done = async () => textResult("");
+    const done = () => Promise.resolve(textResult(""));
 
     expect(() => {
       tool("matching", config, (_ctx, _args: { key: string }) => done());
