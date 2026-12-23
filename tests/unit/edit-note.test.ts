@@ -477,15 +477,61 @@ describe("editNote through the server", () => {
     expect(sentOps(w)).toEqual([[op]]);
   });
 
-  it("shortens long and multi-line text in the reply", async () => {
+  it("quotes both texts whole, on one line, so that a late difference shows", async () => {
     const trip = lisbonTrip();
-    const long = `${"a".repeat(30)}\n${"b".repeat(40)}`;
+    const long = `${"a".repeat(40)}\n${"b".repeat(40)} at 10`;
     must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(900, `${long}\n`));
     const w = await toolWorld(trip);
+    const flat = `${"a".repeat(40)} ${"b".repeat(40)} at`;
 
-    expect(await edit(w, long, "c".repeat(60))).toEqual(
-      updated("note", `${"a".repeat(30)} ${"b".repeat(26)}…`, "c".repeat(60)),
+    expect(await edit(w, long, long.replace("10", "11"))).toEqual(
+      updated("note", `${flat} 10`, `${flat} 11`),
     );
+  });
+
+  it.each<[string, string, string]>([
+    ["late in a long note", `${"a".repeat(100)} zz end`, `…${"a".repeat(19)} zz end`],
+    [
+      "in the middle of a long note",
+      `${"a".repeat(100)} zz ${"b".repeat(100)}`,
+      `…${"a".repeat(19)} zz ${"b".repeat(34)}…`,
+    ],
+    ["just past the cut", `${"a".repeat(56)}zz tail`, `…${"a".repeat(20)}zz tail`],
+    ["ending at the cut", `${"a".repeat(55)}zz tail`, `${"a".repeat(55)}zz…`],
+  ])("shows the matched part of each match %s", async (_what, value, preview) => {
+    const trip = lisbonTrip();
+    const day = must(trip.itinerary.sections[S.day2]);
+    day.blocks.push(noteBlock(900, `${value}\n`), noteBlock(901, "zz\n"));
+    const w = await toolWorld(trip);
+
+    const result = await edit(w, "zz", "x");
+
+    expect(result.text).toContain(`  1. Note: "${preview}"\n  2. Note: "zz"`);
+  });
+
+  it("leaves an embed out of a preview", async () => {
+    const trip = lisbonTrip();
+    const day = must(trip.itinerary.sections[S.day2]);
+    day.blocks.push(
+      { id: 900, type: "note", text: { ops: [{ insert: { image: "k" } }, { insert: "zz\n" }] } },
+      noteBlock(901, "zz\n"),
+    );
+    const w = await toolWorld(trip);
+
+    expect((await edit(w, "zz", "x")).text).toContain('  1. Note: "zz"\n');
+  });
+
+  it.each<[string, string, string, string]>([
+    ["the same words", "tram 15", "tram 15", "note"],
+    ["the same words in another case than asked for", "TRAM 15", "tram 15", "note"],
+    ["the same checklist title", "one", "one", "checklist title"],
+  ])("says nothing changed, and sends nothing, for %s", async (_what, from, to, label) => {
+    const w = await toolWorld();
+
+    expect(await edit(w, from, to)).toEqual(
+      ok(`Nothing changed: the ${label} in "Lisbon Getaway" already reads that way.`),
+    );
+    expect(sentOps(w)).toEqual([]);
   });
 
   it("previews each match, flattened and cut at sixty characters", async () => {

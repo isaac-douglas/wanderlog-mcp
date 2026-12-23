@@ -5,9 +5,8 @@ import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import type { NoteBlock, RichText, TripPlan } from "../types.js";
 import { isChecklistBlock, isPlaceBlock } from "../types.js";
-import { deltaOps, quillText, replaceInDelta, richTextEdit } from "../rich-text.js";
+import { deltaOps, quillText, replaceInDelta, richTextEdit, toDelta } from "../rich-text.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
-import { extractDeltaText } from "./remove-note.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
@@ -80,9 +79,15 @@ interface PlainTarget {
 
 export type EditTarget = RichTextTarget | PlainTarget;
 
-function previewText(text: string): string {
-  const flat = text.replace(/\n/g, " ").trim();
-  return flat.length > 60 ? `${flat.slice(0, 57)}…` : flat;
+const flatten = (text: string): string => text.replace(/\n/g, " ").trim();
+
+/** At most sixty characters of a note, around `offset` when the start would not show it. */
+function previewText(delta: RichText | undefined, offset: number, matchedLen: number): string {
+  const text = quillText(deltaOps(delta));
+  const start = offset + matchedLen > 57 ? Math.max(0, offset - 20) : 0;
+  const cut = start + 60 < text.trimEnd().length;
+  const shown = text.slice(start, cut ? start + 57 : undefined).replaceAll("\uFFFC", "");
+  return `${start > 0 ? "…" : ""}${flatten(shown)}${cut ? "…" : ""}`;
 }
 
 /** Lower case, one code point at a time, with each one's offset in `text`. */
@@ -152,7 +157,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
           targets.push({
             kind: "rich-text",
             label: "note",
-            preview: `Note: "${previewText(extractDeltaText(delta))}"`,
+            preview: `Note: "${previewText(delta, m.offset, m.matchedLen)}"`,
             sectionIndex: si,
             blockIndex: bi,
             fieldPath: [...blockBase, "text"],
@@ -170,7 +175,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
             targets.push({
               kind: "rich-text",
               label: `"${block.place.name}" annotation`,
-              preview: `"${block.place.name}" annotation: "${previewText(extractDeltaText(delta))}"`,
+              preview: `"${block.place.name}" annotation: "${previewText(delta, m.offset, m.matchedLen)}"`,
               sectionIndex: si,
               blockIndex: bi,
               fieldPath: [...blockBase, "text"],
@@ -190,7 +195,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
           targets.push({
             kind: "plain",
             label: "checklist title",
-            preview: `Checklist title: "${previewText(title)}"`,
+            preview: `Checklist title: "${previewText(toDelta([{ insert: title }]), inTitle.offset, inTitle.matchedLen)}"`,
             sectionIndex: si,
             blockIndex: bi,
             fieldPath: [...blockBase, "title"],
@@ -205,7 +210,7 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
             targets.push({
               kind: "rich-text",
               label: "checklist item",
-              preview: `Checklist item: "${previewText(extractDeltaText(item.text))}"`,
+              preview: `Checklist item: "${previewText(item.text, m.offset, m.matchedLen)}"`,
               sectionIndex: si,
               blockIndex: bi,
               fieldPath: [...blockBase, "items", ii, "text"],
@@ -221,6 +226,18 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
   }
 
   return targets;
+}
+
+/** The ops that make the edit; none when the note already reads that way. */
+function editOps(target: EditTarget, newText: string): Json0Op[] {
+  if (target.kind === "rich-text") {
+    const { stored, offset, matchedLen } = target;
+    const change = replaceInDelta(deltaOps(stored), offset, matchedLen, newText);
+    return change.length === 0 ? [] : [richTextEdit(target.fieldPath, stored, change)];
+  }
+  const { fieldPath, oldValue, offset, matchedLen } = target;
+  const newValue = oldValue.slice(0, offset) + newText + oldValue.slice(offset + matchedLen);
+  return newValue === oldValue ? [] : [{ p: fieldPath, od: oldValue, oi: newValue }];
 }
 
 export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult> {
@@ -251,29 +268,22 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
           ),
         };
       }
-      let ops: Json0Op[];
-      if (target.kind === "rich-text") {
-        const change = replaceInDelta(
-          deltaOps(target.stored),
-          target.offset,
-          target.matchedLen,
-          args.new_text,
-        );
-        ops = [richTextEdit(target.fieldPath, target.stored, change)];
-      } else {
-        const newValue =
-          target.oldValue.slice(0, target.offset) +
-          args.new_text +
-          target.oldValue.slice(target.offset + target.matchedLen);
-        ops = [{ p: target.fieldPath, od: target.oldValue, oi: newValue }];
+      const ops = editOps(target, args.new_text);
+      if (ops.length === 0) {
+        return {
+          response: textResult(
+            `Nothing changed: the ${target.label} in "${trip.title}" already reads that way.`,
+          ),
+        };
       }
       await submit(ops);
       return { targetLabel: target.label, tripTitle: trip.title };
     });
     if ("response" in result) return result.response;
 
-    const oldPreview = previewText(args.old_text);
-    const newPreview = previewText(args.new_text || "(empty)");
+    // Whole: cut short, a change near the end would read as no change
+    const oldPreview = flatten(args.old_text);
+    const newPreview = flatten(args.new_text || "(empty)");
     return textResult(
       `Updated ${result.targetLabel} in "${result.tripTitle}". Changed "${oldPreview}" → "${newPreview}".`,
     );
