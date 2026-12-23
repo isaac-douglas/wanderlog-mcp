@@ -3,10 +3,10 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
-import { NOTE_MARKDOWN_HINT } from "../rich-text.js";
-import type { PlaceData } from "../types.js";
+import { NOTE_MARKDOWN_HINT, richTextEdit, toDelta } from "../rich-text.js";
+import type { PlaceData, RichText } from "../types.js";
 import {
-  buildNoteDelta,
+  buildNoteReplaceDelta,
   buildPlaceBlock,
   describeTimes,
   findBlockById,
@@ -207,20 +207,18 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
           if (inserted?.block.type !== "place") {
             throw new WanderlogError("Inserted place could not be found", "stale_target");
           }
-          await submit([
-            {
-              p: [
-                "itinerary",
-                "sections",
-                inserted.sectionIndex,
-                "blocks",
-                inserted.blockIndex,
-                "text",
-              ],
-              t: "rich-text",
-              o: buildNoteDelta(args.note).ops,
-            },
-          ]);
+          const path = [
+            "itinerary",
+            "sections",
+            inserted.sectionIndex,
+            "blocks",
+            inserted.blockIndex,
+            "text",
+          ];
+          // Written ahead of the block's own newline, which would else be left as a blank line
+          const stored = (inserted.block as { text?: RichText }).text;
+          const change = buildNoteReplaceDelta(toDelta(stored), args.note);
+          if (change.length > 0) await submit([richTextEdit(path, stored, change)]);
         }
 
         if (args.start_time || args.end_time) {

@@ -198,9 +198,25 @@ describe("add_place", () => {
     );
   });
 
-  // BUG: add-place.ts composes the note in front of the block's empty line without deleting
-  // it, so every note added with a place ends in a stray blank line.
-  it.fails("stores its note without a trailing blank line", async () => {
+  it.each(["- one\n- two", "Go hungry\n\n", "\n"])(
+    "stores the note %j as written",
+    async (note) => {
+      const w = await world();
+
+      await ok(w, "wanderlog_add_place", { place: "market", note });
+
+      const stored = (w.fake.trips.get(KEY)?.doc.itinerary.sections[S.places]?.blocks.at(-1) ??
+        {}) as {
+        text?: { ops: { insert: string }[] };
+      };
+      const written = stored.text?.ops.map((op) => op.insert).join("");
+      expect(written).toBe(
+        note === "- one\n- two" ? "one\ntwo\n" : note === "\n" ? "\n" : "Go hungry\n",
+      );
+    },
+  );
+
+  it("stores its note without a trailing blank line", async () => {
     const w = await world();
 
     await ok(w, "wanderlog_add_place", { place: "market", note: "Go hungry" });

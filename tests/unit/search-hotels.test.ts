@@ -1025,8 +1025,7 @@ describe("price buckets", () => {
     ]);
   });
 
-  // Known bug (docs/findings.md): an unpriced offer is counted in four null-bounded buckets
-  it.fails("leaves an offer whose amount arrives as null out of the buckets", () => {
+  it("leaves an offer whose amount arrives as null out of the buckets", () => {
     const wire = JSON.parse(
       '{"amount":null,"currencyCode":"USD","site":"G","bookingUrl":"u"}',
     ) as ReturnType<typeof rate>;

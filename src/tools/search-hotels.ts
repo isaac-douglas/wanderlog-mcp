@@ -282,7 +282,6 @@ function inc(map: Record<string, number>, key: string | undefined): void {
 function quartileBuckets(prices: number[]): HotelPriceBucket[] {
   const sorted = [...prices].sort((a, b) => a - b);
   const n = sorted.length;
-  // An amount may be null on the wire, which the buckets pass through
   const [min] = sorted;
   if (min === undefined) return [];
   const q1 = sorted[Math.floor(n * 0.25)] ?? min;
@@ -341,7 +340,8 @@ export function aggregateFacets(offers: LodgingOffer[]): HotelAvailableFilters {
 
   const primaryPrices = offers
     .map((o) => o.priceRates?.[0]?.amount ?? o.priceRate?.amount)
-    .filter((p): p is number => p !== undefined);
+    // Nor an offer whose amount arrives as null
+    .filter((p): p is number => typeof p === "number");
 
   return {
     hotel_classes: hotelClasses,

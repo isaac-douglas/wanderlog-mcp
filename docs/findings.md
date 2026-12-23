@@ -7,7 +7,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes, in this order: duplicate and conflicting ops; write verification; the rest.
-4. Remaining gaps (#2-#4, #8, #9, #11, #12, #14).
+4. Remaining gaps (#2-#4, #8, #9, #11, #12).
 5. MCP: exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
@@ -21,6 +21,7 @@ Still open:
 - #2 a trip whose default list was renamed has no "Places to visit": adds go to its untitled list, and the reply says "the (untitled) list". Two lists sharing a heading cannot be told apart by any tool
 - #3 notes and checklists can't move: "No itinerary block matching" (resolvers/place-ref.ts:202)
 - #4 no position parameter on add_note/add_place
+- search_hotels: a vendor deal whose amount is null counts as the cheapest (`pickPrimaryDeal`), and its null is what the offer shows
 - edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
 - edit_note line breaks all end like the first changed line, so replacing across a list of mixed kinds (bulleted, then numbered) gives later new lines the first kind (rich-text.ts `replaceInDelta`)
 - edit_note around a bare URL, not chased (rich-text.ts `replaceInDelta`): text typed against the front of a URL leaves it linked unless `old_text` includes the URL; text outside `old_text` glued to the end of an edited URL does not join its link; text added right after a URL that `old_text` does not include stays plain even where it extends the address, while text that `new_text` glues onto a quoted URL joins its link; only `http(s)` text linked to itself (or to itself plus "/") follows an edit, any other link is treated as a label; a URL typed against the text before it (`📍https://…`) loses its link if `old_text` includes it and changes reach past both sides of it (or `old_text` also ends partway through a later URL), because one span is retyped
@@ -28,7 +29,6 @@ Still open:
 - #9 lists OK; no way to write a section's own note
 - #11 concise cuts notes and shows 5 checklist items (formatters/trip-summary.ts:199,223,250); detailed is complete
 - #12 tick/edit OK; no add/remove item
-- #14 add_place notes stored "n\n\n" (tools/add-place.ts:217)
 
 Serious:
 
@@ -69,8 +69,7 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
 
 4. tools/add-place.ts:199-241 failure between ops leaves a half-written place
-5. tools/add-place.ts:206 extra newline in note
-6. add-expense.ts:140, add-journal.ts:168, edit-journal.ts:90,175 fail if budget/journal absent (may not occur live)
+5. add-expense.ts:140, add-journal.ts:168, edit-journal.ts:90,175 fail if budget/journal absent (may not occur live)
    Still unknown live: the rate-limit frame.
 
 ## Where the code breaks its own invariants (found while writing AGENTS.md)
@@ -134,7 +133,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 ## Found while applying the strictest lint set (behaviour left as it was)
 
 - `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
-- tools/create-trip.ts: a geo with a state but no country is labelled "Town, State, null" (or "undefined").
 - formatters/trip-summary.ts: a hotel with no check-out prints "null" (the "out null" bug above).
 
 ## Bugs found while covering shared code, places and notes tools (marked `it.fails`)
@@ -147,8 +145,3 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 - tools/edit-flight.ts a stored `depart` / `arrive` that is a string is spread into `{"0": …}` and written back, both by an edit that leaves it alone and by one that changes that endpoint (hypothetical data)
 
 ## Bugs found while covering search, section and ordering tools (marked `it.fails`)
-
-- tools/search-guides.ts `response_format` says `detailed` adds blurb, like_count and edited_at; concise replies already carry them (and url).
-- Already listed above, now with a test: create_trip's "Town, State, null".
-- tools/create-trip.ts: a create that returns no key is reported as success, "(0 days). Key: ".
-- tools/search-hotels.ts `aggregateFacets`: an offer whose amount arrives as null is counted in all four price buckets, each with null bounds.
