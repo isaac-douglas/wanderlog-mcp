@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addCarRental } from "../../src/tools/add-car-rental.ts";
 import { addTransit } from "../../src/tools/add-transit.ts";
 import { anyId, KEY, LISBON, lisbonTrip, place } from "../support/trips.ts";
-import { failed, said, toolContext } from "../support/tool-context.ts";
+import { failure, success, toolContext, reply, placeSearch } from "../support/tool-context.ts";
 
 const FROM = place("Santa Apolonia Station");
 const TO = place("Porto Campanha");
@@ -31,13 +31,18 @@ const RENTAL = {
 
 /** The search answers each query with the one place whose name contains it. */
 function world(options: { signedIn?: boolean } = {}) {
-  const made = toolContext(lisbonTrip(), { ...options, geos: [LISBON], found: [FROM, TO] });
-  made.ctx.rest.searchPlacesAutocomplete = (args) => {
-    made.requests.push(["search", args]);
+  const { rest, requests } = placeSearch({ found: [FROM, TO] });
+  const searchPlacesAutocomplete = (args: { input: string }) => {
+    requests.push(["search", args]);
     const hit = [FROM, TO].find((p) => p.name.includes(args.input));
     return Promise.resolve(hit ? [{ place_id: hit.place_id, description: hit.name }] : []);
   };
-  return made;
+  const made = toolContext(lisbonTrip(), {
+    ...options,
+    geos: [LISBON],
+    rest: { ...rest, searchPlacesAutocomplete },
+  });
+  return { ...made, requests };
 }
 
 const searched = (input: string) => [
@@ -65,8 +70,8 @@ describe("addTransit", () => {
       notes: "Car 3",
     });
 
-    expect(result).toEqual(
-      said(
+    expect(reply(result)).toEqual(
+      success(
         'Added train CP to "Lisbon Getaway" · Santa Apolonia Station → Porto Campanha · 2026-05-04 08:00.',
       ),
     );
@@ -76,7 +81,7 @@ describe("addTransit", () => {
       ["details", FROM.place_id],
       ["details", TO.place_id],
     ]);
-    expect(made.sent).toStrictEqual([
+    expect(made.submitted).toStrictEqual([
       [
         newSectionOp("Transit", "transit", {
           id: anyId,
@@ -84,7 +89,7 @@ describe("addTransit", () => {
           carrier: "CP",
           depart: { place: FROM, date: "2026-05-04", time: "08:00" },
           arrive: { place: TO, date: "2026-05-04", time: "11:00" },
-          addedBy: { type: "user", userId: 42 },
+          addedBy: { type: "user", userId: 4242 },
           text: { ops: [{ insert: "Car 3\n" }] },
           attachments: [],
           confirmationNumber: "R1",
@@ -107,9 +112,9 @@ describe("addTransit", () => {
 
     const result = await addTransit(made.ctx, { ...LEG, ...change });
 
-    expect(result).toEqual(failed(message));
+    expect(reply(result)).toEqual(failure(message));
     expect(made.requests).toEqual([]);
-    expect(made.sent).toEqual([]);
+    expect(made.submitted).toEqual([]);
   });
 
   it("needs a signed-in user", async () => {
@@ -117,7 +122,7 @@ describe("addTransit", () => {
 
     const result = await addTransit(made.ctx, LEG);
 
-    expect(result).toEqual(failed("User ID not available — auth probe has not completed"));
+    expect(reply(result)).toEqual(failure("User ID not available — auth probe has not completed"));
     expect(made.requests).toEqual([]);
   });
 });
@@ -132,8 +137,8 @@ describe("addCarRental", () => {
       notes: "Full tank",
     });
 
-    expect(result).toEqual(
-      said(
+    expect(reply(result)).toEqual(
+      success(
         'Added rental car to "Lisbon Getaway" · pick-up Santa Apolonia Station 2026-05-03 09:00 → drop-off Porto Campanha 2026-05-05 18:00.',
       ),
     );
@@ -143,12 +148,12 @@ describe("addCarRental", () => {
       ["details", FROM.place_id],
       ["details", TO.place_id],
     ]);
-    expect(made.sent).toStrictEqual([
+    expect(made.submitted).toStrictEqual([
       [
         newSectionOp("Rental cars", "rentalCars", {
           id: anyId,
           type: "rentalCar",
-          addedBy: { type: "user", userId: 42 },
+          addedBy: { type: "user", userId: 4242 },
           pickUp: { date: "2026-05-03", time: "09:00", place: FROM },
           dropOff: { date: "2026-05-05", time: "18:00", place: TO },
           text: { ops: [{ insert: "Full tank\n" }] },
@@ -171,9 +176,9 @@ describe("addCarRental", () => {
 
     const result = await addCarRental(made.ctx, { ...RENTAL, ...change });
 
-    expect(result).toEqual(failed(message));
+    expect(reply(result)).toEqual(failure(message));
     expect(made.requests).toEqual([]);
-    expect(made.sent).toEqual([]);
+    expect(made.submitted).toEqual([]);
   });
 
   it("needs a signed-in user", async () => {
@@ -181,7 +186,7 @@ describe("addCarRental", () => {
 
     const result = await addCarRental(made.ctx, RENTAL);
 
-    expect(result).toEqual(failed("User ID not available — auth probe has not completed"));
+    expect(reply(result)).toEqual(failure("User ID not available — auth probe has not completed"));
     expect(made.requests).toEqual([]);
   });
 });

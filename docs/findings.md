@@ -46,7 +46,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - If it can't be confirmed, say so plainly in the tool result; never report success.
 - Never auto-revert or "repair" content we didn't write (could be another editor's change).
 - Measure added latency before deciding whether to check every write or only after signs of concurrency.
-- move_place checks only our local copy after a move, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here.
+- move_place, sort_day, reorder_places, reorder_sections, delete_section and update_trip_dates check only our local copy after a write, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here. Suggested fix: `submitOp` invalidates whenever the callback throws after a successful submit.
 - Test with the fake server's opt-in lost-ack / applied-but-rejected / stored-twice controls, then live.
 
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
@@ -125,3 +125,12 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - tools/edit-expense.ts `new_amount` / `new_currency` on an expense with no `amount` object fails: the op reaches into the missing object (hypothetical data, `types.ts` says it is optional)
 - tools/edit-flight.ts a stored `depart` / `arrive` that is a string is spread into `{"0": …}` and written back, both by an edit that leaves it alone and by one that changes that endpoint (hypothetical data)
 - tools/add-journal.ts, edit-journal.ts, add-expense.ts, edit-expense.ts accept impossible dates (2026-02-30), and the journal tools impossible times (99:99, 25:61); each reports success
+
+## Bugs found while covering search, section and ordering tools (marked `it.fails`)
+
+- tools/search-guides.ts `response_format` says `detailed` adds blurb, like_count and edited_at; concise replies already carry them (and url).
+- Already listed above, now with a test: create_trip's "Town, State, null", and update_section calling an unheaded default list a "system section".
+- tools/create-trip.ts: a create that returns no key is reported as success, "(0 days). Key: ".
+- tools/search-hotels.ts `aggregateFacets`: an offer whose amount arrives as null is counted in all four price buckets, each with null bounds.
+- A list with no heading is named by its type, "normal" (move_block replies, delete_section and update_section refusals), not "(untitled)".
+- Already listed above, now with a test: "Notes" counts as a custom list in reorder_sections.

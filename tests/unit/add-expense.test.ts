@@ -5,7 +5,13 @@ import type { Expense, TripPlan } from "../../src/types.ts";
 import { addExpense } from "../../src/tools/add-expense.ts";
 import { budgetTrip } from "../fixtures/budget-trip.ts";
 import { must } from "../support/must.ts";
-import { failed, said, toolContext, type ContextOptions } from "../support/tool-context.ts";
+import {
+  failure,
+  success,
+  toolContext,
+  type ContextOptions,
+  reply,
+} from "../support/tool-context.ts";
 import { anyId, blocksOf, KEY, lisbonTrip, placeBlock, S } from "../support/trips.ts";
 
 function makeFakeContext(trip: TripPlan): { ctx: AppContext; submittedOps: Json0Op[][] } {
@@ -105,7 +111,7 @@ const EXPENSE = {
 const add = async (args: object = {}, trip = lisbonTrip(), options: ContextOptions = {}) => {
   const made = toolContext(trip, options);
   const result = await addExpense(made.ctx, { ...EXPENSE, ...args });
-  return { result, sent: made.sent };
+  return { result, sent: made.submitted };
 };
 
 const written = (extra: object) => ({
@@ -113,14 +119,14 @@ const written = (extra: object) => ({
   amount: { amount: 12.5, currencyCode: "EUR" },
   category: "food",
   description: "Lunch",
-  paidByUserId: 42,
-  paidByUser: { type: "registered", id: 42 },
+  paidByUserId: 4242,
+  paidByUser: { type: "registered", id: 4242 },
   splitWith: { type: "individuals", users: [] },
   ...extra,
 });
 
 const added = (link = "") =>
-  said(`Added expense: EUR 12.5 for "Lunch"${link} in "Lisbon Getaway".`);
+  success(`Added expense: EUR 12.5 for "Lunch"${link} in "Lisbon Getaway".`);
 const at = (index: number) => ["itinerary", "budget", "expenses", index];
 
 describe("addExpense: what is sent and said", () => {
@@ -133,7 +139,7 @@ describe("addExpense: what is sent and said", () => {
 
     const { result, sent } = await add();
 
-    expect(result).toEqual(added());
+    expect(reply(result)).toEqual(added());
     expect(sent).toStrictEqual([
       [
         {
@@ -151,7 +157,7 @@ describe("addExpense: what is sent and said", () => {
   ])("links %s", async (place, blockId, associatedDate) => {
     const { result, sent } = await add({ place, date: "2026-05-06" });
 
-    expect(result).toEqual(added(` (linked to ${place})`));
+    expect(reply(result)).toEqual(added(` (linked to ${place})`));
     expect(sent).toStrictEqual([
       [{ p: at(1), li: written({ date: "2026-05-06", associatedDate, blockId }) }],
     ]);
@@ -167,10 +173,10 @@ describe("addExpense: what is sent and said", () => {
     const { result, sent } = await add({ place: "Museum" }, trip);
 
     // Whether it is flagged as an error is left open: it should be (a listed bug)
-    expect(result.content).toEqual(
-      said(
+    expect(reply(result).text).toBe(
+      success(
         'Multiple places match "Museum":\n  1. Museum One (Places to visit)\n  2. Museum Two (unscheduled)\n  3. Museum Three (day 2026-05-04)\n\nRetry with a more specific reference.',
-      ).content,
+      ).text,
     );
     expect(sent).toEqual([]);
   });
@@ -178,8 +184,8 @@ describe("addExpense: what is sent and said", () => {
   it("says how to go on when no place matches", async () => {
     const { result, sent } = await add({ place: "Louvre" });
 
-    expect(result).toEqual(
-      failed(
+    expect(reply(result)).toEqual(
+      failure(
         `No place matching "Louvre" found in "Lisbon Getaway"\n\nAdd the place to the trip first with wanderlog_add_place, or omit 'place' to log an unlinked expense.\n\nNext steps:\n• Call wanderlog_get_trip with trip_key "${KEY}" to see existing places.`,
       ),
     );
@@ -189,7 +195,7 @@ describe("addExpense: what is sent and said", () => {
   it("needs a signed-in user", async () => {
     const { result, sent } = await add({}, lisbonTrip(), { signedIn: false });
 
-    expect(result).toEqual(failed("User ID not available — auth probe has not completed"));
+    expect(reply(result)).toEqual(failure("User ID not available — auth probe has not completed"));
     expect(sent).toEqual([]);
   });
 });
