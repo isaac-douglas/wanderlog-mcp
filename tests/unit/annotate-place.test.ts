@@ -1,3 +1,14 @@
+import { vi } from "vitest";
+import { startWorld } from "../support/harness.ts";
+import { KEY, lisbonTrip, placeBlock, S } from "../support/trips.ts";
+import {
+  blockPath,
+  failed,
+  ok,
+  sentOps,
+  toolWorld,
+  type ToolWorld,
+} from "../support/tool-world.ts";
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
@@ -212,5 +223,153 @@ describe("quillLength", () => {
   it("is zero for an absent or empty delta", () => {
     expect(quillLength(undefined)).toBe(0);
     expect(quillLength({ ops: [] })).toBe(0);
+  });
+});
+
+describe("annotatePlace through the server", () => {
+  const call = (w: ToolWorld, args: Record<string, unknown>) =>
+    w.call("wanderlog_annotate_place", { trip_key: KEY, place: "Belem Tower", ...args });
+  const reply = (suffix = "") => ok(`Updated Belem Tower in "Lisbon Getaway".${suffix}`);
+  const belem = (field: string) => blockPath(S.day1, 0, field);
+
+  it("replaces the note and both times, naming what it replaced as od", async () => {
+    const w = await toolWorld();
+
+    const result = await call(w, { note: "Go early", start_time: "10:00", end_time: "11:00" });
+
+    expect(result).toEqual(reply(' Time: 10:00–11:00. Note: "Go early"'));
+    expect(sentOps(w)).toEqual([
+      [{ p: belem("text"), t: "rich-text", o: [{ delete: 18 }, { insert: "Go early" }] }],
+      [
+        { p: belem("startTime"), oi: "10:00", od: "14:00" },
+        { p: belem("endTime"), oi: "11:00", od: "15:00" },
+      ],
+    ]);
+  });
+
+  it("sends no od for times the place did not have", async () => {
+    const w = await toolWorld();
+
+    await call(w, { place: "Castle", start_time: "10:00", end_time: "11:00" });
+
+    expect(sentOps(w)).toStrictEqual([
+      [
+        { p: blockPath(S.places, 0, "startTime"), oi: "10:00" },
+        { p: blockPath(S.places, 0, "endTime"), oi: "11:00" },
+      ],
+    ]);
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ["start_time", { start_time: "08:00" }, " Time: 08:00."],
+    ["end_time", { end_time: "18:00" }, ""],
+  ])("changes only %s when only it is given", async (_field, args, suffix) => {
+    const w = await toolWorld();
+    expect(await call(w, args)).toEqual(reply(suffix));
+    expect(sentOps(w)).toHaveLength(1);
+    expect(must(sentOps(w)[0])).toHaveLength(1);
+  });
+
+  it.each([
+    ["x".repeat(60), "x".repeat(60)],
+    ["y".repeat(61), `${"y".repeat(57)}…`],
+  ])("previews a note of %j", async (note, preview) => {
+    const w = await toolWorld();
+    expect(await call(w, { note })).toEqual(reply(` Note: "${preview}"`));
+  });
+
+  it("accepts a note given with trailing blank lines", async () => {
+    const w = await toolWorld();
+    expect((await call(w, { note: "Early\n\n" })).isError).toBe(false);
+  });
+
+  it("names a block that is not a place", async () => {
+    const w = await toolWorld();
+    const result = await call(w, { place: "the flight", note: "Seat 3A" });
+    expect(result.isError).toBe(false);
+    expect(result.text).toMatch(/^Updated \S.*? in "Lisbon Getaway"\. Note: "Seat 3A"$/);
+  });
+
+  it("asks for something to change", async () => {
+    const w = await toolWorld();
+    expect(await call(w, {})).toEqual(
+      failed("At least one of note, start_time, or end_time must be provided"),
+    );
+    expect(w.fake.subscribeCount).toBe(0);
+  });
+
+  it("says how to recover when nothing matches", async () => {
+    const w = await toolWorld();
+    expect(await call(w, { place: "Louvre", note: "x" })).toEqual(
+      failed(
+        'No place matching "Louvre" found in "Lisbon Getaway"\n\nCheck the place name or use wanderlog_get_trip to see what\'s in the itinerary.\n\nNext steps:\n• Call wanderlog_get_trip with trip_key "lisbontripkey" to see all places.',
+      ),
+    );
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it("lists where each duplicate is and changes nothing", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day2]).blocks.push(placeBlock(901, "Castle"));
+    must(trip.itinerary.sections[S.food]).blocks.push(placeBlock(902, "Castle"));
+    must(trip.itinerary.sections[S.sights]).blocks.push(placeBlock(903, "Castle"));
+    must(trip.itinerary.sections[S.sights]).heading = "";
+    const w = await toolWorld(trip);
+
+    const result = await call(w, { place: "Castle", note: "x" });
+
+    expect(result).toEqual(
+      ok(
+        'Multiple places match "Castle":\n  1. Castle (Places to visit)\n  2. Castle (Food)\n  3. Castle (unscheduled)\n  4. Castle (day 2026-05-04)\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st Castle").',
+      ),
+    );
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it.each<Record<string, unknown>>([
+    { note: "Go early" },
+    { start_time: "10:00" },
+    { end_time: "16:00" },
+  ])("does not report success when %j did not take", async (args) => {
+    // The write is acked but our snapshot never receives it
+    const w = await toolWorld();
+    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementation(() => undefined);
+    expect(await call(w, args)).toEqual(failed("Updated place fields could not be verified"));
+  });
+
+  it("does not report success when the place is gone after the write", async () => {
+    const w = await toolWorld();
+    const { snapshot } = await w.ctx.tripCache.getEntry(KEY);
+    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementation(() => {
+      must(snapshot.itinerary.sections[S.day1]).blocks.shift();
+    });
+    expect(await call(w, { start_time: "10:00" })).toEqual(
+      failed("Updated place could not be verified"),
+    );
+  });
+
+  it("does not write times to a place removed after its note", async () => {
+    const w = await toolWorld();
+    const { snapshot } = await w.ctx.tripCache.getEntry(KEY);
+    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementation(() => {
+      must(snapshot.itinerary.sections[S.day1]).blocks.shift();
+    });
+    expect(await call(w, { note: "x", start_time: "10:00" })).toEqual(
+      failed("Place moved or was removed"),
+    );
+    expect(sentOps(w)).toHaveLength(1);
+  });
+
+  it("refuses an empty trip_key or place", async () => {
+    const w = await startWorld();
+    for (const args of [{ trip_key: "" }, { place: "" }]) {
+      const result = await w.call("wanderlog_annotate_place", {
+        trip_key: KEY,
+        place: "x",
+        ...args,
+      });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("Input validation error");
+    }
   });
 });
