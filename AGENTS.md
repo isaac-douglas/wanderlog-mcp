@@ -124,6 +124,7 @@ ESLint runs typescript-eslint's `strictTypeChecked` and `stylisticTypeChecked` s
 - Raising a baseline number (CI warns) or adding `// Stryker disable` needs a justification: in the commit message for a raise, in the comment for a disable (lint requires one).
 - Run unit tests with `npm test`. Bare `vitest run` also picks up the live tests.
 - Unit tests cannot connect beyond this machine (`tests/support/no-network.ts`). Don't lift that: a mutant that drops a test's base URL would otherwise reach wanderlog.com.
+- Under fake timers, await a promise that should already be settled through `settlesAtOnce` (`tests/support/settles-at-once.ts`): a bare `await` costs Stryker the whole test timeout when a mutant leaves it pending.
 
 **Live tests** (`npm run test:integration`, `npm run probe`) hit real wanderlog.com. `npm run probe -- TRIP_KEY` only reads; `probe.mjs` sends `WANDERLOG_COOKIE` as the whole header, so it needs the `connect.sid=` prefix. Run them for `src/transport/**` or `src/tools/**` changes when credentials are available; CI runs the integration tests nightly and on demand (`.github/workflows/live.yml`, `main` only, never on PRs).
 
