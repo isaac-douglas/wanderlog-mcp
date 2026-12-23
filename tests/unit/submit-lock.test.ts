@@ -193,8 +193,8 @@ describe("submitOp per-trip mutation transaction", () => {
         (entry.client as unknown as FakeClient).isSubscribed = false;
         return submit([{ p: ["counter"], na: 1 }]);
       }),
-    ).rejects.toMatchObject({ code: "not_subscribed" });
-    expect(fake.counts().invalidateCount).toBe(1);
+    ).rejects.toMatchObject({ code: "not_subscribed", message: "Trip tripA is not subscribed" });
+    expect(fake.counts()).toMatchObject({ invalidateCount: 1, applyLocalOpCount: 0 });
   });
 
   it("does not invalidate on callback validation errors", async () => {
@@ -206,5 +206,10 @@ describe("submitOp per-trip mutation transaction", () => {
     ).rejects.toThrow("validation failed");
     expect(fake.counts().invalidateCount).toBe(0);
     await expect(submitOp(fake.ctx, "tripA", increment)).resolves.toBeUndefined();
+  });
+
+  it("hands back what the callback returns", async () => {
+    const fake = makeFakeContext();
+    await expect(submitOp(fake.ctx, "tripA", () => "done")).resolves.toBe("done");
   });
 });

@@ -117,6 +117,46 @@ describe("submitOp rate-limit retry", () => {
   });
 });
 
+describe("submitOp backoff and failure classification", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("waits 2, then 4, then 8 seconds between attempts", async () => {
+    const fake = makeFakeContext([rateLimitError(), rateLimitError(), rateLimitError(), null]);
+    const promise = submitOp(fake.ctx, "tripA", (_entry, submit) => submit(ops));
+    for (const [attempts, delay] of [
+      [1, 2_000],
+      [2, 4_000],
+      [3, 8_000],
+    ] as const) {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(fake.submitCalls()).toBe(attempts);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fake.submitCalls()).toBe(attempts + 1);
+    }
+    await promise;
+    expect(fake.applyLocalOpCount()).toBe(1);
+  });
+
+  // Only our own errors say the op never landed; a foreign one with the same code proves nothing
+  it.each(["rate_limited", "ws_not_open", "ws_op_rejected", "empty_op"])(
+    "neither retries nor trusts the cache after a foreign error coded %s",
+    async (code) => {
+      const fake = makeFakeContext([Object.assign(new Error("foreign"), { code })]);
+      await expect(submitOp(fake.ctx, "tripA", (_entry, submit) => submit(ops))).rejects.toThrow(
+        "foreign",
+      );
+      expect(fake.submitCalls()).toBe(1);
+      expect(fake.invalidateCount()).toBe(1);
+      expect(fake.applyLocalOpCount()).toBe(0);
+    },
+  );
+});
+
 describe("ShareDBClient bare {code, message} rejection frames", () => {
   const config = {
     cookieHeader: "connect.sid=test",
