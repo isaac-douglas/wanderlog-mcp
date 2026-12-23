@@ -54,11 +54,11 @@ async function expectReadable(w: W) {
 }
 
 /** Collapses the client's backoff sleeps and records the delays it asked for. */
-function skipBackoff(): number[] {
+function skipBackoff(backoffs = [2_000, 4_000, 8_000]): number[] {
   const delays: number[] = [];
   const real = globalThis.setTimeout;
   vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
-    const backoff = [2_000, 4_000, 8_000].includes(must(ms));
+    const backoff = backoffs.includes(must(ms));
     if (backoff) delays.push(must(ms));
     return real(fn, backoff ? 0 : ms);
   });
@@ -784,5 +784,133 @@ describe("a re-read that fails after an accepted write", () => {
     expect(w.fake.subscribeCount).toBe(2);
     // The geos from the first load are reused
     expect(w.fake.requestsTo(`/api/tripPlans/${KEY}`)).toHaveLength(1);
+  });
+});
+
+describe("a server that has not caught up with its own ack", () => {
+  it("is asked once more, after a moment, at the same version", async () => {
+    const w = await world();
+    await readTrip(w);
+    const delays = skipBackoff([750]);
+    w.fake.refuseNextOpsAsAhead();
+
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+
+    expect(delays).toEqual([750]);
+    expect(w.fake.ops.map((op) => [op.sentVersion, op.seq])).toEqual([
+      [1, 1],
+      [1, 1],
+    ]);
+    w.expectTrip(untouched, day2Notes("Ours"));
+    await w.expectInSync(KEY);
+  });
+
+  it("is not asked a third time, and the trip is read again", async () => {
+    const w = await world();
+    await readTrip(w);
+    skipBackoff([750]);
+    w.fake.refuseNextOpsAsAhead(2);
+
+    const result = await addNote(w, "Ours");
+
+    expect(result).toEqual({
+      isError: true,
+      text: "Wanderlog rejected the edit (ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT)\n\nCheck the trip with wanderlog_get_trip, and try again if the change is not there.",
+    });
+    expect(w.fake.ops).toHaveLength(2);
+    expect(w.ctx.pool.has(KEY)).toBe(false);
+    w.expectTrip(untouched);
+  });
+
+  it("stores the edit once when it had been applied although refused", async () => {
+    const w = await world();
+    await readTrip(w);
+    skipBackoff([750]);
+    w.fake.refuseNextOpsAsAhead(1, { applied: true });
+
+    expect(await addNote(w, "Ours")).toEqual(added("Ours"));
+
+    w.expectTrip(untouched, day2Notes("Ours"));
+    await w.expectInSync(KEY);
+  });
+
+  it("does not take our version backwards on an ack for where the first send landed", async () => {
+    const w = await world();
+    await readTrip(w);
+    const client = w.ctx.pool.get(KEY);
+    const ops = insertNote(S.places, "Ours");
+    await client.submit(ops, 1);
+    await w.remoteEdit(KEY, insertNote(S.day2, "Theirs"));
+
+    await client.submit(ops, 1, client.lastSent);
+
+    expect(client.version).toBe(w.fake.version(KEY));
+    expect(client.needsRefetch).toBe(true);
+    expect(w.fake.version(KEY)).toBe(3);
+  });
+
+  it("takes the ack of an op resent from a later session", async () => {
+    const w = await world();
+    await readTrip(w);
+    const first = w.ctx.pool.get(KEY);
+    const ops = insertNote(S.places, "Ours");
+    await first.submit(ops, 1);
+    w.ctx.tripCache.invalidate(KEY);
+    await readTrip(w);
+    const second = w.ctx.pool.get(KEY);
+
+    await second.submit(ops, 1, first.lastSent);
+
+    expect(second.version).toBe(w.fake.version(KEY));
+    expect(w.fake.version(KEY)).toBe(2);
+  });
+});
+
+describe("a snapshot older than a version already heard of", () => {
+  const addThenDrop = async () => {
+    const w = await world();
+    await readTrip(w);
+    await addNote(w, "Ours");
+    w.ctx.tripCache.invalidate(KEY);
+    const delays = skipBackoff([250, 750]);
+    return { w, delays };
+  };
+
+  it("is asked for again", async () => {
+    const { w, delays } = await addThenDrop();
+    w.fake.staleNextSnapshots(2);
+
+    await w.ctx.tripCache.get(KEY);
+
+    await w.expectInSync(KEY);
+    expect(delays).toEqual([250, 750]);
+    expect(w.fake.staleServed).toBe(2);
+  });
+
+  it("is used, and said to be old, when nothing newer comes", async () => {
+    const { w, delays } = await addThenDrop();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    w.fake.staleNextSnapshots(3);
+
+    expect(await w.ctx.tripCache.get(KEY)).toEqual(w.fake.tripAt(KEY, 1));
+
+    expect(delays).toEqual([250, 750]);
+    expect(logged).toHaveBeenCalledExactlyOnceWith(
+      "[wanderdog] Wanderlog is still serving an old copy of a trip; using it.",
+    );
+  });
+
+  it("counts an edit from someone else as heard of", async () => {
+    const w = await world();
+    await readTrip(w);
+    await w.remoteEdit(KEY, insertNote(S.places, "Theirs"));
+    w.ctx.tripCache.invalidate(KEY);
+    skipBackoff([250, 750]);
+    w.fake.staleNextSnapshots(1);
+
+    await w.ctx.tripCache.get(KEY);
+
+    await w.expectInSync(KEY);
+    expect(w.fake.staleServed).toBe(1);
   });
 });

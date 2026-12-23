@@ -48,6 +48,16 @@ Our own op is applied to the cache as sent only if the ack's `v` is the version 
 
 Not confirmed live: that Wanderlog's ack `v` for a transformed op is the version it was applied at (the protocol test checks one case), and that missed ops always precede the ack (if not, we see a gap and refetch).
 
+## Lagging reads (live runs on 3a302c5, 2026-12-23)
+
+Run 51416324310 failed and runs 51417007490, 51417659301 and 51418299806 of the same commit passed: 1 run in 4. The two failures, in a suite that had also passed earlier that day: a REST read straight after an acked `add_expense` did not show the expense (it was there later), and an `add_place` op was refused with `ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT` for a version Wanderlog's own frames had given us. Inferred, not proven: Wanderlog sometimes reads the document from a copy that is behind what it has acked. A second possible cause for the refusal: an earlier write that Wanderlog acked and then lost (seen before, see above), which would leave our version ahead of the server's for good. Then the retry is refused too, the cached trip is dropped, and the next read starts from the server's version. The client cannot run ahead on its own: the version comes only from the `s` frame, our own ack and a remote op at exactly our version.
+
+So a read, REST or snapshot, may be behind an ack. The client remembers the highest version it has heard of for each trip, asks again (after 250 and 750 ms) for an older snapshot, and uses it with a line on stderr if nothing newer comes.
+
+A refusal as "newer" is retried once after 750 ms at the same version and under the same `src` and `seq`, as is a rate-limited send. Stock ShareDB (`lib/submit-request.js`) refuses this way before applying anything, and acks a repeated `(src, seq)` for the version it first took without applying it again. Neither is proven of Wanderlog, which has reported a conflict for an op it had applied.
+
+The live tests' REST checks read again for a few seconds (`tests/support/read-back.ts`) and print `read-back ok: N tries` or `read-back never matched` for each, so the lag can be counted from the run logs. A write that never lands still fails.
+
 ## Decided 2026-12-22: guard against Wanderlog's own flakiness (build in the fix phase)
 
 - After each write, check it against a fresh read from Wanderlog, not our cache.

@@ -17,6 +17,7 @@ const RUNS = Number(process.env["RANDOM_RUNS"] ?? 30);
 /** Ways a write can fail under these faults; anything else is a bug. */
 const EXPECTED = new Set([
   "not_subscribed",
+  "version_ahead",
   "rate_limited",
   "reread_failed",
   "ws_closed",
@@ -89,7 +90,7 @@ async function run(w: World, seed: number): Promise<number> {
   ];
 
   const inject = () => {
-    switch (below(10)) {
+    switch (below(12)) {
       case 0:
         w.fake.beforeNextOp(otherEdits);
         break;
@@ -107,6 +108,12 @@ async function run(w: World, seed: number): Promise<number> {
         break;
       case 5:
         w.fake.dropOnNextOp({ applied: chance(0.5) });
+        break;
+      case 7:
+        w.fake.staleNextSnapshots(1 + below(3), 1 + below(3));
+        break;
+      case 6:
+        w.fake.refuseNextOpsAsAhead(1 + below(2), { applied: chance(0.3) });
         break;
     }
   };
@@ -142,6 +149,7 @@ async function run(w: World, seed: number): Promise<number> {
     expect(comparable(await w.ctx.tripCache.get(KEY))).toEqual(comparable(w.fake.trip(KEY)));
   };
 
+  const staleBefore = w.fake.staleServed;
   // Meets the very first subscribe
   if (chance(0.3)) w.fake.editBehindNextSubscribe(anytime());
   await w.ctx.tripCache.get(KEY);
@@ -156,7 +164,8 @@ async function run(w: World, seed: number): Promise<number> {
   }
 
   w.fake.clearFaults();
-  if (!lost.frames) await inSync();
+  // A stale copy nobody could have known to be stale stays until the next edit shows it up
+  if (!lost.frames && w.fake.staleServed === staleBefore) await inSync();
   // A last edit, delivered, shows up any that was not
   await w.ctx.tripCache.get(KEY);
   await w.remoteEdit(KEY, otherOps());
@@ -169,7 +178,7 @@ it("keeps the cached trip the server's through random writes and faults", async 
   w.expectAnyProblem();
   const real = globalThis.setTimeout;
   vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) =>
-    real(fn, [2_000, 4_000, 8_000].includes(must(ms)) ? 0 : ms),
+    real(fn, [250, 750, 2_000, 4_000, 8_000].includes(must(ms)) ? 0 : ms),
   );
   let acked = 0;
   for (let seed = FIRST; seed < FIRST + RUNS; seed++) {
