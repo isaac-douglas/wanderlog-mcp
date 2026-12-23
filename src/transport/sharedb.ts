@@ -356,6 +356,14 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     if (frame.a === "s") {
       const pending = this.subscribePending;
       if (pending) {
+        // Taken here, not where subscribe() resumes: ws hands over every frame of a packet at
+        // once, so an edit right behind the snapshot is read before any awaiting code runs
+        const { data } = frame as SubscribeAckFrame;
+        if (data) {
+          this.snapshot = data.data;
+          this._version = data.v;
+          this.diverged = false;
+        }
         this.subscribePending = undefined;
         clearTimeout(pending.timer);
         pending.resolve(frame);
@@ -400,9 +408,15 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       this.diverged = true;
       return;
     }
+    // A frame with no op creates or deletes the document, or is a late ack: either way our
+    // copy no longer follows
+    if (!op) {
+      this.diverged = true;
+      return;
+    }
     // An op nobody hears (it can share a packet with the subscribe ack) leaves the version
     // where the snapshot is, so the server still transforms what we send next.
-    if (op && op.length > 0 && !this.emit("remoteOp", op, v + 1)) {
+    if (op.length > 0 && !this.emit("remoteOp", op, v + 1)) {
       this.diverged = true;
       return;
     }
@@ -509,11 +523,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       throw new WanderlogError("Subscribe ack missing snapshot", "subscribe_failed");
     }
 
-    this.snapshot = ack.data.data;
-    this._version = ack.data.v;
-    this.diverged = false;
     this.subscribed = true;
-    return this.snapshot;
+    return ack.data.data;
   }
 
   /**

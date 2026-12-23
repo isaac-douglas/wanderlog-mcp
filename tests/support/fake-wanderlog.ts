@@ -26,7 +26,7 @@
 // and simultaneous commits (rejected, lost or stored twice), which are not checked live.
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
 import type {
   Geo,
@@ -46,6 +46,8 @@ interface StoredTrip {
   doc: TripPlan;
   version: number;
   history: Map<number, Commit>;
+  /** The document at each version, as JSON. */
+  docs: Map<number, string>;
   geos: Geo[];
   friend: boolean;
 }
@@ -88,7 +90,8 @@ type OpFault =
   | { kind: "lose"; from: LostFrom }
   | { kind: "silent"; applied: boolean }
   | { kind: "store_twice"; inLog: boolean }
-  | { kind: "then"; ops: Component[] };
+  | { kind: "then"; ops: Component[] }
+  | { kind: "overtake"; ops: Component[] };
 
 interface Frame {
   a?: string;
@@ -125,6 +128,7 @@ export class FakeWanderlog {
 
   private authValid = true;
   private readonly opFaults: OpFault[] = [];
+  private readonly behindSubscribe: Component[][] = [];
   private requestFaults: { path: string; status: number }[] = [];
   private readonly sockets = new Map<WebSocket, { tripKey: string; subscribed: boolean }>();
   private readonly http: Server;
@@ -181,6 +185,7 @@ export class FakeWanderlog {
       doc: structuredClone(trip),
       version: 1,
       history: new Map(),
+      docs: new Map([[1, JSON.stringify(trip)]]),
       geos: options.geos ?? [],
       friend: options.friend ?? false,
     });
@@ -188,6 +193,13 @@ export class FakeWanderlog {
 
   trip(tripKey: string): TripPlan {
     return structuredClone(this.stored(tripKey).doc);
+  }
+
+  /** The document as it was when `version` was the current one. */
+  tripAt(tripKey: string, version: number): TripPlan {
+    const doc = this.stored(tripKey).docs.get(version);
+    if (doc === undefined) throw new Error(`fake has no version ${String(version)}`);
+    return JSON.parse(doc) as TripPlan;
   }
 
   version(tripKey: string): number {
@@ -277,9 +289,23 @@ export class FakeWanderlog {
     this.opFaults.push({ kind: "then", ops });
   }
 
+  /**
+   * Another collaborator's edit that commits after the next op but reaches the writer before
+   * our ack does.
+   */
+  editBeforeNextAck(ops: Component[]): void {
+    this.opFaults.push({ kind: "overtake", ops });
+  }
+
+  /** Another collaborator's edit sent in the same packet as the next snapshot, right behind it. */
+  editBehindNextSubscribe(ops: Component[]): void {
+    this.behindSubscribe.push(ops);
+  }
+
   /** For tests where a correct client may never send the op a fault is waiting for. */
   clearFaults(): void {
     this.opFaults.length = 0;
+    this.behindSubscribe.length = 0;
   }
 
   failNextRequest(path: string, status: number): void {
@@ -294,6 +320,7 @@ export class FakeWanderlog {
   get pendingFaults(): string[] {
     return [
       ...this.opFaults.map((f) => `op ${f.kind}`),
+      ...this.behindSubscribe.map(() => "edit behind a subscribe"),
       ...this.requestFaults.map((f) => `${String(f.status)} ${f.path}`),
     ];
   }
@@ -314,6 +341,7 @@ export class FakeWanderlog {
     trip.doc = applyStrict(trip.doc, commit.ops);
     trip.doc.placeCount += countPlaces(trip.doc) - before;
     trip.history.set(trip.version, logged);
+    trip.docs.set(trip.version + 1, JSON.stringify(trip.doc));
     return trip.version++;
   }
 
@@ -366,7 +394,12 @@ export class FakeWanderlog {
           }
           state.subscribed = true;
           this.subscribeCount++;
-          send({ a: "s", c: "TripPlans", d: frame.d, data: { v: trip.version, data: trip.doc } });
+          const behind = this.behindSubscribe.shift();
+          const tripKey = trip.doc.key;
+          inOnePacket(ws, () => {
+            send({ a: "s", c: "TripPlans", d: tripKey, data: { v: trip.version, data: trip.doc } });
+            if (behind) this.editAsOtherClient(tripKey, behind);
+          });
         } else if (frame.a === "f") this.handleFetch(ws, frame, send);
         else if (frame.a === "op") await this.handleOp(ws, session, frame, send);
         else this.problems.push(`unknown frame ${rawText(raw)}`);
@@ -510,8 +543,11 @@ export class FakeWanderlog {
         return;
       }
       for (const [v, { src, seq, ops: op }] of missed) send({ ...header, v, src, seq, op });
-      send({ a: "op", v: version, seq: frame.seq, src });
-      if (fault?.kind === "then") this.editAsOtherClient(tripKey, fault.ops);
+      inOnePacket(ws, () => {
+        if (fault?.kind === "overtake") this.editAsOtherClient(tripKey, fault.ops);
+        send({ a: "op", v: version, seq: frame.seq, src });
+        if (fault?.kind === "then") this.editAsOtherClient(tripKey, fault.ops);
+      });
     } catch (err) {
       this.problems.push(`rejected op: ${(err as Error).message}`);
       refuse("ERR_OT_OP_NOT_APPLIED", (err as Error).message);
@@ -715,6 +751,18 @@ export class FakeWanderlog {
     };
     this.addTrip(trip, { geos: geo ? [geo] : [] });
     return { id: trip.id, key: trip.key, viewKey: trip.viewKey, title: trip.title };
+  }
+}
+
+/** Holds the frames `run` sends so that they reach the client together. */
+function inOnePacket(ws: WebSocket, run: () => void): void {
+  // `ws` has no public way to do this
+  const { _socket: socket } = ws as unknown as { _socket: Socket };
+  socket.cork();
+  try {
+    run();
+  } finally {
+    socket.uncork();
   }
 }
 

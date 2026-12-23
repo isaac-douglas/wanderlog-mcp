@@ -52,12 +52,12 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 
 - **Read:** tool → `tripCache.read` (warm snapshot; else subscribe, falling back to REST after 5 s) → formatter. Only `get_trip` does this: the other read tools use `tripCache.get`, and `search_places` and all writes use `getEntry`; both wait for the subscription.
 - **Write:** tool → `submitOp` (per-trip lock, cache entry) → resolve targets in `entry.snapshot` → build JSON0 ops → `submit` (waits for ack, retries rate limits) → `tripCache.applyLocalOp`. Other clients' ops arrive as `remoteOp` events and are applied to the snapshot.
-- **Versions** (as ShareDB's client, `lib/client/doc.js`): a remote op below our version is dropped, one above it is a gap. After a gap, or an ack at another version than the op was written for, the trip is subscribed afresh: inside `submit` for the writer, otherwise on the next use (never while a write is in flight).
+- **Versions** (as ShareDB's client, `lib/client/doc.js`): a remote op below our version is dropped, one above it is a gap. After a gap, a frame with no `op` (create, delete), or an ack at another version than the op was written for, the trip is subscribed afresh: inside `submit` for the writer (tried twice), otherwise on the next use (never during a `submitOp` call, rate-limit waits included). `ws` hands over every frame of a packet at once, so whatever a frame establishes is set in `handleFrame`, not after an `await`.
 
 ### Adding a tool
 
 1. `src/tools/<name>.ts`: export the input schema (zod), description and handler. Wrap the handler body in `runTool` and return `textResult` or `errorResult` (`tool-result.ts`). Throw `WanderlogError` for failures; `runTool` turns anything thrown into an error result, so don't write your own `try`/`catch` for that.
-2. Register it in `src/server.ts` with `tool(name, { title, description, inputSchema, annotations? }, handler)`, which adds the auth check and checks the handler's args against the schema; update `SERVER_INSTRUCTIONS` if agents need to know when to use it.
+2. Register it in `src/server.ts` with `tool(name, { title, description, inputSchema, annotations }, handler)`, which adds the auth check and checks the handler's args against the schema; update `SERVER_INSTRUCTIONS` if agents need to know when to use it.
 3. Add its success and failure case to `tests/unit/e2e/tool-cases.ts`, and every other option to `param-cases.ts`.
 4. Add unit tests and a row in the README tool table.
 

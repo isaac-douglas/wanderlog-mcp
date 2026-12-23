@@ -89,15 +89,16 @@ export async function checkedSubmit(
     }
 
     // Something is off, so only the trip itself can say what happened
+    const refresh = () => ctx.tripCache.refresh(tripKey, entry);
     try {
-      await ctx.tripCache.refresh(tripKey, entry);
+      await refresh().catch(refresh);
     } catch {
       // The cause may carry transport details; all the caller needs is what we know
       if (failure) throw unconfirmed();
       throw new WanderlogError(
-        "Wanderlog accepted the change, but the trip could not be re-read afterwards.",
+        "Wanderlog accepted a change, but the trip could not be re-read afterwards, so any later steps of this request may not have been made.",
         "reread_failed",
-        "Check the trip with wanderlog_get_trip before trying again, so the change is not made twice.",
+        "Check the trip with wanderlog_get_trip, and redo only what is missing.",
       );
     }
     link.client = entry.client;

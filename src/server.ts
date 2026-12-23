@@ -186,7 +186,7 @@ export function toolRegistrar(server: McpServer, ctx: AppContext) {
       title: string;
       description: string;
       inputSchema: Schema;
-      annotations?: ToolAnnotations;
+      annotations: ToolAnnotations;
     },
     handler: Handler & NoExtraArgs<Handler, NoInfer<Schema>>,
   ): void => {
@@ -195,6 +195,24 @@ export function toolRegistrar(server: McpServer, ctx: AppContext) {
     server.registerTool(name, config, guarded as ToolCallback<Schema>);
   };
 }
+
+// Hints a client uses to decide what to confirm and what to retry; all four on every tool.
+// "Destructive" is anything but a pure addition. Not idempotent if a repeat could hit something else
+const hints = (
+  readOnlyHint: boolean,
+  destructiveHint: boolean,
+  idempotentHint: boolean,
+  openWorldHint = false,
+): ToolAnnotations => ({ readOnlyHint, destructiveHint, idempotentHint, openWorldHint });
+
+const READ = hints(true, false, true);
+const READ_OPEN = hints(true, false, true, true);
+// Stores the asked-for currency on the Wanderlog session
+const SETS_PREFERENCE = hints(false, true, true, true);
+const ADDS = hints(false, false, false);
+const ADDS_ONCE = hints(false, false, true);
+const CHANGES = hints(false, true, true);
+const CHANGES_AGAIN = hints(false, true, false);
 
 const SERVER_INSTRUCTIONS = `
 You are connected to Wanderdog, an MCP server for building Wanderlog trip itineraries.
@@ -269,6 +287,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "List Wanderlog trips",
       description: listTripsDescription,
       inputSchema: listTripsInputSchema,
+      annotations: READ,
     },
     listTrips,
   );
@@ -279,6 +298,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Get a Wanderlog trip",
       description: getTripDescription,
       inputSchema: getTripInputSchema,
+      annotations: READ,
     },
     getTrip,
   );
@@ -289,6 +309,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Get the wanderlog.com URL for a trip",
       description: getTripUrlDescription,
       inputSchema: getTripUrlInputSchema,
+      annotations: READ,
     },
     getTripUrl,
   );
@@ -299,6 +320,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Get a trip's email-import address",
       description: getTripForwardingEmailDescription,
       inputSchema: getTripForwardingEmailInputSchema,
+      annotations: READ,
     },
     getTripForwardingEmail,
   );
@@ -309,6 +331,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Search places near a Wanderlog trip",
       description: searchPlacesDescription,
       inputSchema: searchPlacesInputSchema,
+      annotations: READ_OPEN,
     },
     searchPlaces,
   );
@@ -319,6 +342,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Search Wanderlog travel guides",
       description: searchGuidesDescription,
       inputSchema: searchGuidesInputSchema,
+      annotations: READ_OPEN,
     },
     searchGuides,
   );
@@ -329,6 +353,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Read a Wanderlog travel guide",
       description: getGuideDescription,
       inputSchema: getGuideInputSchema,
+      annotations: READ_OPEN,
     },
     getGuide,
   );
@@ -339,6 +364,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Search hotels for a destination",
       description: searchHotelsDescription,
       inputSchema: searchHotelsInputSchema,
+      annotations: SETS_PREFERENCE,
     },
     searchHotels,
   );
@@ -349,6 +375,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Create a Wanderlog trip",
       description: createTripDescription,
       inputSchema: createTripInputSchema,
+      annotations: ADDS,
     },
     createTrip,
   );
@@ -359,12 +386,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Permanently delete a Wanderlog trip",
       description: deleteTripDescription,
       inputSchema: deleteTripInputSchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: CHANGES,
     },
     deleteTrip,
   );
@@ -375,6 +397,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Add a place to a Wanderlog trip",
       description: addPlaceDescription,
       inputSchema: addPlaceInputSchema,
+      annotations: ADDS,
     },
     addPlace,
   );
@@ -385,6 +408,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Add a hotel booking to a Wanderlog trip",
       description: addHotelDescription,
       inputSchema: addHotelInputSchema,
+      annotations: ADDS,
     },
     addHotel,
   );
@@ -395,6 +419,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Add a note to a Wanderlog trip",
       description: addNoteDescription,
       inputSchema: addNoteInputSchema,
+      annotations: ADDS,
     },
     addNote,
   );
@@ -405,6 +430,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Add a checklist to a Wanderlog trip",
       description: addChecklistDescription,
       inputSchema: addChecklistInputSchema,
+      annotations: ADDS,
     },
     addChecklist,
   );
@@ -415,6 +441,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Update a place with notes, times, or both",
       description: annotatePlaceDescription,
       inputSchema: annotatePlaceInputSchema,
+      annotations: CHANGES,
     },
     annotatePlace,
   );
@@ -425,6 +452,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Add a budget expense to a Wanderlog trip",
       description: addExpenseDescription,
       inputSchema: addExpenseInputSchema,
+      annotations: ADDS,
     },
     addExpense,
   );
@@ -435,6 +463,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "List budget expenses on a Wanderlog trip",
       description: listExpensesDescription,
       inputSchema: listExpensesInputSchema,
+      annotations: READ,
     },
     listExpenses,
   );
@@ -445,6 +474,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Remove a budget expense from a Wanderlog trip",
       description: removeExpenseDescription,
       inputSchema: removeExpenseInputSchema,
+      annotations: CHANGES,
     },
     removeExpense,
   );
@@ -455,6 +485,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Edit a budget expense on a Wanderlog trip",
       description: editExpenseDescription,
       inputSchema: editExpenseInputSchema,
+      annotations: CHANGES,
     },
     editExpense,
   );
@@ -465,6 +496,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Remove a place from a Wanderlog trip",
       description: removePlaceDescription,
       inputSchema: removePlaceInputSchema,
+      annotations: CHANGES_AGAIN,
     },
     removePlace,
   );
@@ -475,6 +507,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Move a block within its itinerary section",
       description: moveBlockDescription,
       inputSchema: moveBlockInputSchema,
+      annotations: CHANGES_AGAIN,
     },
     moveBlock,
   );
@@ -485,6 +518,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Edit note content in a Wanderlog trip",
       description: editNoteDescription,
       inputSchema: editNoteInputSchema,
+      annotations: CHANGES_AGAIN,
     },
     editNote,
   );
@@ -495,6 +529,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Tick or untick a checklist item in a Wanderlog trip",
       description: setChecklistItemDescription,
       inputSchema: setChecklistItemInputSchema,
+      annotations: CHANGES,
     },
     setChecklistItem,
   );
@@ -505,6 +540,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Remove a note from a Wanderlog trip",
       description: removeNoteDescription,
       inputSchema: removeNoteInputSchema,
+      annotations: CHANGES,
     },
     removeNote,
   );
@@ -515,6 +551,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Update a Wanderlog trip's date range",
       description: updateTripDatesDescription,
       inputSchema: updateTripDatesInputSchema,
+      annotations: CHANGES,
     },
     updateTripDates,
   );
@@ -525,6 +562,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Rename a day heading in a Wanderlog trip",
       description: renameDayDescription,
       inputSchema: renameDayInputSchema,
+      annotations: CHANGES,
     },
     renameDay,
   );
@@ -535,6 +573,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "List journal stops in a Wanderlog trip",
       description: listJournalDescription,
       inputSchema: listJournalInputSchema,
+      annotations: READ,
     },
     listJournal,
   );
@@ -545,6 +584,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Add a journal stop to a Wanderlog trip",
       description: addJournalDescription,
       inputSchema: addJournalInputSchema,
+      annotations: ADDS,
     },
     addJournal,
   );
@@ -555,6 +595,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Edit a journal stop or summary in a Wanderlog trip",
       description: editJournalDescription,
       inputSchema: editJournalInputSchema,
+      annotations: CHANGES,
     },
     editJournal,
   );
@@ -565,6 +606,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Remove a journal stop from a Wanderlog trip",
       description: removeJournalDescription,
       inputSchema: removeJournalInputSchema,
+      annotations: CHANGES,
     },
     removeJournal,
   );
@@ -575,12 +617,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Add a custom section to a Wanderlog trip",
       description: addSectionDescription,
       inputSchema: addSectionInputSchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: false,
-        openWorldHint: false,
-      },
+      annotations: ADDS_ONCE,
     },
     addSection,
   );
@@ -591,12 +628,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Rename a custom section in a Wanderlog trip",
       description: updateSectionDescription,
       inputSchema: updateSectionInputSchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: CHANGES,
     },
     updateSection,
   );
@@ -607,12 +639,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Delete a custom section from a Wanderlog trip",
       description: deleteSectionDescription,
       inputSchema: deleteSectionInputSchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: CHANGES,
     },
     deleteSection,
   );
@@ -623,12 +650,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Move a place to another list or day",
       description: movePlaceDescription,
       inputSchema: movePlaceInputSchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: CHANGES_AGAIN,
     },
     movePlace,
   );
@@ -639,12 +661,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Reorder places within a list or day",
       description: reorderPlacesDescription,
       inputSchema: reorderPlacesInputSchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: CHANGES_AGAIN,
     },
     reorderPlaces,
   );
@@ -655,12 +672,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Reorder custom lists",
       description: reorderSectionsDescription,
       inputSchema: reorderSectionsInputSchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: CHANGES,
     },
     reorderSections,
   );
@@ -671,12 +683,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Sort a day's timed stops chronologically",
       description: sortDayDescription,
       inputSchema: sortDayInputSchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: CHANGES,
     },
     sortDay,
   );
@@ -687,6 +694,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Add a ferry, bus, or train leg",
       description: addTransitDescription,
       inputSchema: addTransitInputSchema,
+      annotations: ADDS,
     },
     addTransit,
   );
@@ -697,6 +705,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Add a rental car",
       description: addCarRentalDescription,
       inputSchema: addCarRentalInputSchema,
+      annotations: ADDS,
     },
     addCarRental,
   );
@@ -707,12 +716,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Add a flight",
       description: addFlightDescription,
       inputSchema: addFlightInputSchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: false,
-        openWorldHint: false,
-      },
+      annotations: ADDS,
     },
     addFlight,
   );
@@ -723,12 +727,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Edit a flight",
       description: editFlightDescription,
       inputSchema: editFlightInputSchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: CHANGES_AGAIN,
     },
     editFlight,
   );

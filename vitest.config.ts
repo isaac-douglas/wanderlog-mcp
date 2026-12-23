@@ -13,10 +13,12 @@ export default defineConfig({
       include: ["src/**"],
       // Floors, not targets: raise them as coverage improves, never lower them
       thresholds: {
-        statements: 97.3,
-        branches: 90.8,
-        functions: 99.6,
-        lines: 97.7,
+        statements: 99.6,
+        branches: 99.1,
+        functions: 100,
+        lines: 99.7,
+        // Short of 100% only by fallbacks for cases the surrounding code appears to rule out
+        "src/tools/**": { statements: 99.3, branches: 98.5, functions: 100, lines: 99.5 },
         // Everything outside src/tools, new files included, stays fully covered
         "src/*.ts": { 100: true },
         "src/!(tools)/**": { 100: true },

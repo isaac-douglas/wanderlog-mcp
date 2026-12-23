@@ -78,11 +78,15 @@ export async function submitOp<T>(
       }
     };
 
+    // Held for the whole call, rate-limit waits included, when no op is pending
+    entry.writing = true;
     try {
       return await mutate(entry, submit);
     } catch (err) {
       if (sent.landed) ctx.tripCache.invalidate(tripKey);
       throw err;
+    } finally {
+      entry.writing = false;
     }
   });
 }

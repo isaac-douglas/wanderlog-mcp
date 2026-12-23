@@ -16,11 +16,14 @@ export interface CacheEntry {
   outOfDate?: boolean;
   /** The last write was checked against a snapshot that had other people's changes in it. */
   othersChanged?: boolean;
+  /** A write is working from this entry, so a gap must not take its client away. */
+  writing?: boolean;
   remoteOpListener: (ops: Json0Op[], version: number) => void;
   closedListener: (code: number) => void;
 }
 
-const isLive = ({ client }: CacheEntry) => client.isSubscribed && !client.needsRefetch;
+const isLive = ({ client, writing }: CacheEntry) =>
+  client.isSubscribed && (writing === true || !client.needsRefetch);
 
 /**
  * Live trip cache. On first access, validates the trip exists via REST
