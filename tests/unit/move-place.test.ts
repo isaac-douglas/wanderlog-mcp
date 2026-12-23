@@ -275,6 +275,17 @@ describe("move_place replies and ops", () => {
     },
   );
 
+  it("counts only places when a day holds other blocks too", async () => {
+    const forward = await move({ place_ref: "Belem", target_day: "day 1", position: 2 });
+
+    expect(forward.submitted).toEqual([[{ p: at(S.day1, 0), lm: 3 }]]);
+
+    const staying = await move({ place_ref: "Jeronimos", target_day: "day 1", position: 2 });
+
+    expect(staying.result.text).toContain("Already positioned Jeronimos Monastery");
+    expect(staying.submitted).toEqual([]);
+  });
+
   it("sends nothing for a place already there", async () => {
     const { result, submitted } = await move({
       place_ref: "Aquarium",
