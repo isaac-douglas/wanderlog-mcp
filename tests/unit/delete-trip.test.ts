@@ -2,8 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { deleteTrip } from "../../src/tools/delete-trip.ts";
 import type { TripPlan } from "../../src/types.ts";
+import { must } from "../support/lint-a.js";
 
-type Calls = { deletedKey?: string; invalidatedKey?: string; evictedKey?: string };
+interface Calls {
+  deletedKey?: string;
+  invalidatedKey?: string;
+  evictedKey?: string;
+}
 
 function makeFakeContext(
   title: string,
@@ -13,9 +18,10 @@ function makeFakeContext(
   const trip = { id: 1, key: "abc", title, itinerary: { sections: [] } } as unknown as TripPlan;
   const ctx = {
     rest: {
-      async deleteTrip(tripKey: string) {
+      deleteTrip(tripKey: string) {
         if (opts.deleteThrows) throw opts.deleteThrows;
         calls.deletedKey = tripKey;
+        return Promise.resolve();
       },
     },
     pool: {
@@ -25,7 +31,7 @@ function makeFakeContext(
       },
     },
     tripCache: {
-      get: async () => structuredClone(trip),
+      get: () => Promise.resolve(structuredClone(trip)),
       invalidate: (tripKey: string) => {
         calls.invalidatedKey = tripKey;
       },
@@ -39,8 +45,8 @@ describe("deleteTrip", () => {
     const { ctx, calls } = makeFakeContext("Iceland 2027");
     const result = await deleteTrip(ctx, { trip_key: "abc", confirm_title: "Iceland 2026" });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("does not match");
-    expect(result.content[0]!.text).toContain("Iceland 2027");
+    expect(must(result.content[0]).text).toContain("does not match");
+    expect(must(result.content[0]).text).toContain("Iceland 2027");
     expect(calls).toEqual({});
   });
 
@@ -48,7 +54,7 @@ describe("deleteTrip", () => {
     const { ctx, calls } = makeFakeContext("Iceland 2027");
     const result = await deleteTrip(ctx, { trip_key: "abc", confirm_title: "Iceland 2027" });
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain('Deleted trip "Iceland 2027"');
+    expect(must(result.content[0]).text).toContain('Deleted trip "Iceland 2027"');
     expect(calls).toEqual({ deletedKey: "abc", invalidatedKey: "abc", evictedKey: "abc" });
   });
 

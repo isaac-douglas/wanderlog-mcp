@@ -4,6 +4,7 @@ import { formatBlockLine } from "../../src/formatters/trip-summary.ts";
 import { buildNoteBlock, buildChecklistBlock, findTargetSection } from "../../src/tools/shared.ts";
 import type { ChecklistBlock, NoteBlock, TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
+import { must } from "../support/lint-a.js";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);
@@ -16,19 +17,19 @@ function fresh(trip: TripPlan): TripPlan {
 describe("buildNoteBlock", () => {
   it("produces the correct shape", () => {
     const block = buildNoteBlock(42);
-    expect(block.type).toBe("note");
-    expect(block.text).toEqual({ ops: [{ insert: "\n" }] });
-    expect(block.addedBy).toEqual({ type: "user", userId: 42 });
-    expect(block.attachments).toEqual([]);
-    expect(typeof block.id).toBe("number");
+    expect(block["type"]).toBe("note");
+    expect(block["text"]).toEqual({ ops: [{ insert: "\n" }] });
+    expect(block["addedBy"]).toEqual({ type: "user", userId: 42 });
+    expect(block["attachments"]).toEqual([]);
+    expect(typeof block["id"]).toBe("number");
   });
 
   it("embeds text with Quill's trailing newline", () => {
-    expect(buildNoteBlock(42, "Bring cash").text).toEqual({ ops: [{ insert: "Bring cash\n" }] });
+    expect(buildNoteBlock(42, "Bring cash")["text"]).toEqual({ ops: [{ insert: "Bring cash\n" }] });
   });
 
   it("embeds Markdown as formatted text", () => {
-    expect(buildNoteBlock(42, "**Cash**\n- coins").text).toEqual({
+    expect(buildNoteBlock(42, "**Cash**\n- coins")["text"]).toEqual({
       ops: [
         { insert: "Cash", attributes: { bold: true } },
         { insert: "\ncoins" },
@@ -38,7 +39,7 @@ describe("buildNoteBlock", () => {
   });
 
   it("generates unique IDs across calls", () => {
-    const ids = new Set(Array.from({ length: 50 }, () => buildNoteBlock(1).id));
+    const ids = new Set(Array.from({ length: 50 }, () => buildNoteBlock(1)["id"]));
     expect(ids.size).toBeGreaterThan(45);
   });
 });
@@ -46,33 +47,33 @@ describe("buildNoteBlock", () => {
 describe("buildChecklistBlock", () => {
   it("produces the correct shape with items", () => {
     const block = buildChecklistBlock(["passport", "adapter", "sunscreen"], "Packing list", 42);
-    expect(block.type).toBe("checklist");
-    expect(block.title).toBe("Packing list");
-    expect(block.addedBy).toEqual({ type: "user", userId: 42 });
-    expect(block.attachments).toEqual([]);
+    expect(block["type"]).toBe("checklist");
+    expect(block["title"]).toBe("Packing list");
+    expect(block["addedBy"]).toEqual({ type: "user", userId: 42 });
+    expect(block["attachments"]).toEqual([]);
 
-    const items = block.items as Array<{
+    const items = block["items"] as {
       id: number;
       checked: boolean;
-      text: { ops: Array<{ insert: string }> };
-    }>;
+      text: { ops: { insert: string }[] };
+    }[];
     expect(items).toHaveLength(3);
-    expect(items[0]!.checked).toBe(false);
-    expect(items[0]!.text).toEqual({ ops: [{ insert: "passport\n" }] });
-    expect(items[1]!.text).toEqual({ ops: [{ insert: "adapter\n" }] });
-    expect(items[2]!.text).toEqual({ ops: [{ insert: "sunscreen\n" }] });
+    expect(must(items[0]).checked).toBe(false);
+    expect(must(items[0]).text).toEqual({ ops: [{ insert: "passport\n" }] });
+    expect(must(items[1]).text).toEqual({ ops: [{ insert: "adapter\n" }] });
+    expect(must(items[2]).text).toEqual({ ops: [{ insert: "sunscreen\n" }] });
   });
 
   it("each item gets a unique ID", () => {
     const block = buildChecklistBlock(["a", "b", "c", "d", "e"], "", 1);
-    const items = block.items as Array<{ id: number }>;
+    const items = block["items"] as { id: number }[];
     const ids = new Set(items.map((i) => i.id));
     expect(ids.size).toBe(5);
   });
 
   it("defaults title to empty string", () => {
     const block = buildChecklistBlock(["item"], "", 1);
-    expect(block.title).toBe("");
+    expect(block["title"]).toBe("");
   });
 });
 
@@ -118,8 +119,8 @@ describe("applyOp – note block li", () => {
     const dayIdx = 3; // day 2026-06-02 (empty)
     const ops: Json0Op[] = [{ p: ["itinerary", "sections", dayIdx, "blocks", 0], li: block }];
     const next = applyOp(doc, ops);
-    expect(next.itinerary.sections[dayIdx]!.blocks).toHaveLength(1);
-    expect(next.itinerary.sections[dayIdx]!.blocks[0]!.type).toBe("note");
+    expect(must(next.itinerary.sections[dayIdx]).blocks).toHaveLength(1);
+    expect(must(next.itinerary.sections[dayIdx]?.blocks[0]).type).toBe("note");
   });
 });
 
@@ -144,10 +145,10 @@ describe("applyOp – rich-text subtype", () => {
       },
     ]);
 
-    const noteBlock = next.itinerary.sections[dayIdx]!.blocks[0] as NoteBlock;
+    const noteBlock = must(next.itinerary.sections[dayIdx]).blocks[0] as NoteBlock;
     // The placeholder "\n" is retained after the insert, giving "Hello world\n\n".
     // This is correct Quill Delta compose behavior — Quill always has a trailing \n.
-    expect(noteBlock.text!.ops![0]!.insert).toBe("Hello world\n\n");
+    expect(must(noteBlock.text?.ops?.[0]).insert).toBe("Hello world\n\n");
   });
 
   it("inserts text at a specific position via retain + insert", () => {
@@ -164,8 +165,8 @@ describe("applyOp – rich-text subtype", () => {
       },
     ]);
 
-    const noteBlock = next.itinerary.sections[dayIdx]!.blocks[blockIdx] as NoteBlock;
-    expect(noteBlock.text!.ops![0]!.insert).toContain("sunscreen! SPF 50");
+    const noteBlock = must(next.itinerary.sections[dayIdx]).blocks[blockIdx] as NoteBlock;
+    expect(must(noteBlock.text?.ops?.[0]).insert).toContain("sunscreen! SPF 50");
   });
 
   it("handles delete in rich-text op", () => {
@@ -182,8 +183,8 @@ describe("applyOp – rich-text subtype", () => {
       },
     ]);
 
-    const noteBlock = next.itinerary.sections[dayIdx]!.blocks[blockIdx] as NoteBlock;
-    expect(noteBlock.text!.ops![0]!.insert).toBe("sunscreen!\n");
+    const noteBlock = must(next.itinerary.sections[dayIdx]).blocks[blockIdx] as NoteBlock;
+    expect(must(noteBlock.text?.ops?.[0]).insert).toBe("sunscreen!\n");
   });
 
   it("unknown subtype ops are silently skipped", () => {
@@ -196,8 +197,8 @@ describe("applyOp – rich-text subtype", () => {
       },
     ]);
     // Doc should be unchanged
-    const noteBlock = next.itinerary.sections[2]!.blocks[1] as NoteBlock;
-    expect(noteBlock.text!.ops![0]!.insert).toBe("Don't forget the sunscreen!\n");
+    const noteBlock = must(next.itinerary.sections[2]).blocks[1] as NoteBlock;
+    expect(must(noteBlock.text?.ops?.[0]).insert).toBe("Don't forget the sunscreen!\n");
   });
 });
 
@@ -212,11 +213,11 @@ describe("applyOp – checklist block li", () => {
     const dayIdx = 3; // empty day
     const ops: Json0Op[] = [{ p: ["itinerary", "sections", dayIdx, "blocks", 0], li: block }];
     const next = applyOp(doc, ops);
-    const inserted = next.itinerary.sections[dayIdx]!.blocks[0] as ChecklistBlock;
+    const inserted = must(next.itinerary.sections[dayIdx]).blocks[0] as ChecklistBlock;
     expect(inserted.type).toBe("checklist");
     expect(inserted.title).toBe("My list");
     expect(inserted.items).toHaveLength(2);
-    expect(inserted.items[0]!.text!.ops![0]!.insert).toBe("item one\n");
+    expect(must(inserted.items[0]?.text?.ops?.[0]).insert).toBe("item one\n");
   });
 });
 
@@ -235,7 +236,7 @@ describe("formatBlockLine – checklist", () => {
         { id: 3, checked: false, text: { ops: [{ insert: "adapter\n" }] } },
       ],
     };
-    const result = formatBlockLine(block, "concise")!;
+    const result = must(formatBlockLine(block, "concise"));
     expect(result).toContain("☑");
     expect(result).toContain("Packing list");
     expect(result).toContain("[x] passport");
@@ -253,7 +254,7 @@ describe("formatBlockLine – checklist", () => {
         { id: 3, checked: true, text: { ops: [{ insert: "reserve hotel\n" }] } },
       ],
     };
-    const result = formatBlockLine(block, "detailed")!;
+    const result = must(formatBlockLine(block, "detailed"));
     expect(result).toContain("☑ Tasks:");
     expect(result).toContain("[1/2]");
     expect(result).toContain("[ ] book flights");
@@ -274,10 +275,10 @@ describe("formatBlockLine – checklist", () => {
     const items = Array.from({ length: 8 }, (_, i) => ({
       id: i,
       checked: false,
-      text: { ops: [{ insert: `item ${i}\n` }] },
+      text: { ops: [{ insert: `item ${String(i)}\n` }] },
     }));
     const block: ChecklistBlock = { id: 1, type: "checklist", items };
-    const result = formatBlockLine(block, "concise")!;
+    const result = must(formatBlockLine(block, "concise"));
     expect(result).toContain("(+3 more)");
   });
 
@@ -288,7 +289,7 @@ describe("formatBlockLine – checklist", () => {
       title: "test",
       items: [{ id: 2, checked: false, text: { ops: [{ insert: "\n" }] } }],
     };
-    const result = formatBlockLine(block, "concise")!;
+    const result = must(formatBlockLine(block, "concise"));
     expect(result).toContain("(empty)");
   });
 });
@@ -302,7 +303,7 @@ describe("formatBlockLine – note with addedBy", () => {
       addedBy: { type: "user", userId: 42 },
       attachments: [],
     };
-    const result = formatBlockLine(block, "concise")!;
+    const result = must(formatBlockLine(block, "concise"));
     expect(result).toContain("📝");
     expect(result).toContain("Remember to check opening hours");
   });

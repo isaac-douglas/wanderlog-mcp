@@ -4,6 +4,7 @@ import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { moveBlock, moveBlockInputSchema } from "../../src/tools/move-block.ts";
 import type { PlaceBlock, TripPlan } from "../../src/types.ts";
+import { must } from "../support/lint-a.js";
 
 function place(id: number, name: string): PlaceBlock {
   return {
@@ -11,13 +12,13 @@ function place(id: number, name: string): PlaceBlock {
     type: "place",
     place: {
       name,
-      place_id: `ChIJ_${id}`,
-      photo_urls: [`https://example.com/${id}.jpg`],
+      place_id: `ChIJ_${String(id)}`,
+      photo_urls: [`https://example.com/${String(id)}.jpg`],
     },
     text: { ops: [{ insert: `Notes for ${name}\n` }] },
     startTime: "09:00",
     endTime: "10:00",
-    imageKeys: [`image-${id}`],
+    imageKeys: [`image-${String(id)}`],
   };
 }
 
@@ -97,15 +98,16 @@ function makeFakeContext(
   const client = {
     isSubscribed: true,
     version: 1,
-    async submit(ops: Json0Op[]) {
+    submit(ops: Json0Op[]) {
       submittedOps.push(ops);
       this.version += 1;
+      return Promise.resolve();
     },
   };
   const ctx = {
     pool: { get: () => client },
     tripCache: {
-      getEntry: async () => entry,
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_tripKey: string, ops: Json0Op[]) => {
         if (options.applyLocally !== false) {
           entry.snapshot = applyOp(entry.snapshot, ops);
@@ -125,7 +127,7 @@ function makeFakeContext(
 }
 
 function dayIds(trip: TripPlan): number[] {
-  return trip.itinerary.sections[1]!.blocks.map((block) => block.id);
+  return must(trip.itinerary.sections[1]).blocks.map((block) => block.id);
 }
 
 describe("moveBlockInputSchema", () => {
@@ -154,7 +156,7 @@ describe("moveBlockInputSchema", () => {
 describe("moveBlock absolute positions", () => {
   it("counts notes in the complete displayed block order", async () => {
     const fake = makeFakeContext(fixture());
-    const original = structuredClone(fake.currentTrip().itinerary.sections[1]!.blocks[2]);
+    const original = structuredClone(must(fake.currentTrip().itinerary.sections[1]).blocks[2]);
 
     const result = await moveBlock(fake.ctx, {
       trip_key: "trip",
@@ -172,7 +174,7 @@ describe("moveBlock absolute positions", () => {
       ],
     ]);
     expect(dayIds(fake.currentTrip())).toEqual([103, 101, 102, 104]);
-    expect(fake.currentTrip().itinerary.sections[1]!.blocks[0]).toEqual(original);
+    expect(must(fake.currentTrip().itinerary.sections[1]).blocks[0]).toEqual(original);
   });
 
   it("moves a block forward to the final position", async () => {
@@ -185,7 +187,7 @@ describe("moveBlock absolute positions", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(fake.submittedOps[0]![0]).toMatchObject({
+    expect(must(fake.submittedOps[0])[0]).toMatchObject({
       p: ["itinerary", "sections", 1, "blocks", 0],
       lm: 3,
     });
@@ -202,7 +204,7 @@ describe("moveBlock absolute positions", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("No changes made");
+    expect(must(result.content[0]).text).toContain("No changes made");
     expect(fake.submittedOps).toHaveLength(0);
     expect(dayIds(fake.currentTrip())).toEqual([101, 102, 103, 104]);
   });
@@ -217,7 +219,7 @@ describe("moveBlock absolute positions", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("has 4 blocks");
+    expect(must(result.content[0]).text).toContain("has 4 blocks");
     expect(fake.submittedOps).toHaveLength(0);
   });
 });
@@ -265,7 +267,7 @@ describe("moveBlock relative index calculations", () => {
       });
 
       expect(result.isError).toBeUndefined();
-      expect(fake.submittedOps[0]![0]).toMatchObject({
+      expect(must(fake.submittedOps[0])[0]).toMatchObject({
         p: ["itinerary", "sections", 1, "blocks", testCase.op.source],
         lm: testCase.op.destination,
       });
@@ -311,13 +313,13 @@ describe("moveBlock reference and safety errors", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("No itinerary block matching");
+    expect(must(result.content[0]).text).toContain("No itinerary block matching");
     expect(fake.submittedOps).toHaveLength(0);
   });
 
   it("returns candidates for an ambiguous source", async () => {
     const trip = fixture();
-    trip.itinerary.sections[1]!.blocks.push(place(105, "Alpha Museum"));
+    must(trip.itinerary.sections[1]).blocks.push(place(105, "Alpha Museum"));
     const fake = makeFakeContext(trip);
 
     const result = await moveBlock(fake.ctx, {
@@ -327,14 +329,14 @@ describe("moveBlock reference and safety errors", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("is ambiguous");
-    expect(result.content[0]!.text).toContain("1st Alpha Museum");
+    expect(must(result.content[0]).text).toContain("is ambiguous");
+    expect(must(result.content[0]).text).toContain("1st Alpha Museum");
     expect(fake.submittedOps).toHaveLength(0);
   });
 
   it("returns candidates for an ambiguous relative target", async () => {
     const trip = fixture();
-    trip.itinerary.sections[1]!.blocks.push(place(105, "Bravo Cafe"));
+    must(trip.itinerary.sections[1]).blocks.push(place(105, "Bravo Cafe"));
     const fake = makeFakeContext(trip);
 
     const result = await moveBlock(fake.ctx, {
@@ -344,8 +346,8 @@ describe("moveBlock reference and safety errors", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("before target");
-    expect(result.content[0]!.text).toContain("is ambiguous");
+    expect(must(result.content[0]).text).toContain("before target");
+    expect(must(result.content[0]).text).toContain("is ambiguous");
     expect(fake.submittedOps).toHaveLength(0);
   });
 
@@ -359,7 +361,7 @@ describe("moveBlock reference and safety errors", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("different sections");
+    expect(must(result.content[0]).text).toContain("different sections");
     expect(fake.submittedOps).toHaveLength(0);
   });
 
@@ -373,7 +375,7 @@ describe("moveBlock reference and safety errors", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("before itself");
+    expect(must(result.content[0]).text).toContain("before itself");
     expect(fake.submittedOps).toHaveLength(0);
   });
 
@@ -387,7 +389,7 @@ describe("moveBlock reference and safety errors", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("may have been applied");
+    expect(must(result.content[0]).text).toContain("may have been applied");
     expect(fake.submittedOps).toHaveLength(1);
     expect(fake.invalidations()).toBe(1);
   });

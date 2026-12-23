@@ -5,6 +5,7 @@ import { WanderlogError } from "../../src/errors.ts";
 import { addNote, addNoteInputSchema } from "../../src/tools/add-note.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
+import { must } from "../support/lint-a.js";
 
 function makeFakeContext(trip: TripPlan): {
   ctx: AppContext;
@@ -18,18 +19,19 @@ function makeFakeContext(trip: TripPlan): {
       get: () => ({
         isSubscribed: true,
         version: 1,
-        async submit(ops: Json0Op[]) {
+        submit(ops: Json0Op[]) {
           submittedOps.push(ops);
+          return Promise.resolve();
         },
       }),
     },
     tripCache: {
-      getEntry: async () => entry,
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
       },
-      invalidate: () => {},
+      invalidate: () => undefined,
     },
   } as unknown as AppContext;
   return { ctx, submittedOps };
@@ -62,8 +64,8 @@ describe("addNote section targeting", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("places to visit");
-    expect(submittedOps[0]![0]!.p).toEqual(["itinerary", "sections", 1, "blocks", 1]);
+    expect(must(result.content[0]).text).toContain("places to visit");
+    expect(must(submittedOps[0]?.[0]).p).toEqual(["itinerary", "sections", 1, "blocks", 1]);
   });
 
   it("lets section override day when both targets are provided", async () => {
@@ -76,8 +78,8 @@ describe("addNote section targeting", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain('section "Notes"');
-    expect(submittedOps[0]![0]!.p).toEqual(["itinerary", "sections", 0, "blocks", 0]);
+    expect(must(result.content[0]).text).toContain('section "Notes"');
+    expect(must(submittedOps[0]?.[0]).p).toEqual(["itinerary", "sections", 0, "blocks", 0]);
   });
 
   it("adds a note to a named undated section case-insensitively", async () => {
@@ -89,10 +91,10 @@ describe("addNote section targeting", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain('section "Notes"');
+    expect(must(result.content[0]).text).toContain('section "Notes"');
     expect(submittedOps).toHaveLength(1);
     expect(submittedOps[0]).toHaveLength(1);
-    expect(submittedOps[0]![0]).toMatchObject({
+    expect(must(submittedOps[0])[0]).toMatchObject({
       p: ["itinerary", "sections", 0, "blocks", 0],
       li: { type: "note", text: { ops: [{ insert: "Keep passport copies here\n" }] } },
     });
@@ -116,7 +118,7 @@ describe("addNote section targeting", () => {
 
     expect(result.isError).toBeUndefined();
     const entry = await ctx.tripCache.getEntry("T");
-    const note = entry.snapshot.itinerary.sections[2]!.blocks.at(-1)!;
+    const note = must(entry.snapshot.itinerary.sections[2]?.blocks.at(-1));
     expect(note).toMatchObject({ type: "note", text: { ops: [{ insert: "Bring cash\n" }] } });
   });
 
@@ -129,8 +131,8 @@ describe("addNote section targeting", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain('section "Places to visit"');
-    expect(submittedOps[0]![0]!.p).toEqual(["itinerary", "sections", 1, "blocks", 1]);
+    expect(must(result.content[0]).text).toContain('section "Places to visit"');
+    expect(must(submittedOps[0]?.[0]).p).toEqual(["itinerary", "sections", 1, "blocks", 1]);
   });
 
   it("rejects an unknown section without submitting operations", async () => {
@@ -142,13 +144,13 @@ describe("addNote section targeting", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain('Section "Does not exist" not found');
+    expect(must(result.content[0]).text).toContain('Section "Does not exist" not found');
     expect(submittedOps).toHaveLength(0);
   });
 
   it("allows a non-dayPlan section even when it has a date", async () => {
     const trip = structuredClone(checklistTrip);
-    trip.itinerary.sections[0]!.date = "2026-06-01";
+    must(trip.itinerary.sections[0]).date = "2026-06-01";
     const { ctx, submittedOps } = makeFakeContext(trip);
     const result = await addNote(ctx, {
       trip_key: "T",
@@ -157,13 +159,13 @@ describe("addNote section targeting", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain('section "Notes"');
-    expect(submittedOps[0]![0]!.p).toEqual(["itinerary", "sections", 0, "blocks", 0]);
+    expect(must(result.content[0]).text).toContain('section "Notes"');
+    expect(must(submittedOps[0]?.[0]).p).toEqual(["itinerary", "sections", 0, "blocks", 0]);
   });
 
   it("rejects a dayPlan section even when it has no date", async () => {
     const trip = structuredClone(checklistTrip);
-    trip.itinerary.sections[2]!.date = null;
+    must(trip.itinerary.sections[2]).date = null;
     const { ctx, submittedOps } = makeFakeContext(trip);
     const result = await addNote(ctx, {
       trip_key: "T",
@@ -172,8 +174,8 @@ describe("addNote section targeting", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("is a dated section");
-    expect(result.content[0]!.text).toContain('"day" parameter');
+    expect(must(result.content[0]).text).toContain("is a dated section");
+    expect(must(result.content[0]).text).toContain('"day" parameter');
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -186,7 +188,7 @@ describe("addNote section targeting", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("day 2026-06-01");
-    expect(submittedOps[0]![0]!.p).toEqual(["itinerary", "sections", 2, "blocks", 3]);
+    expect(must(result.content[0]).text).toContain("day 2026-06-01");
+    expect(must(submittedOps[0]?.[0]).p).toEqual(["itinerary", "sections", 2, "blocks", 3]);
   });
 });

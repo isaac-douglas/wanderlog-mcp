@@ -5,6 +5,7 @@ import type { TripPlan } from "../../src/types.ts";
 import { editNote, findEditTargets } from "../../src/tools/edit-note.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
+import { must } from "../support/lint-a.js";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);
@@ -24,14 +25,15 @@ function makeFakeContext(trip: TripPlan): {
       get: () => ({
         isSubscribed: true,
         version: 1,
-        async submit(ops: Json0Op[]) {
+        submit(ops: Json0Op[]) {
           submittedOps.push(ops);
+          return Promise.resolve();
         },
       }),
     },
     tripCache: {
-      get: async () => entry.snapshot,
-      getEntry: async () => entry,
+      get: () => Promise.resolve(entry.snapshot),
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
@@ -54,9 +56,9 @@ describe("findEditTargets — note blocks", () => {
     const trip = fresh(mixedBlocksTrip);
     const results = findEditTargets(trip, "nakamise");
     expect(results).toHaveLength(1);
-    expect(results[0]!.kind).toBe("rich-text");
-    expect(results[0]!.preview).toContain("Note:");
-    expect(results[0]!.preview).toContain("Nakamise");
+    expect(must(results[0]).kind).toBe("rich-text");
+    expect(must(results[0]).preview).toContain("Note:");
+    expect(must(results[0]).preview).toContain("Nakamise");
   });
 
   it("is case-insensitive", () => {
@@ -74,7 +76,7 @@ describe("findEditTargets — note blocks", () => {
     const trip = fresh(checklistTrip);
     const results = findEditTargets(trip, "sunscreen");
     expect(results).toHaveLength(1);
-    const target = results[0]!;
+    const target = must(results[0]);
     expect(target.fieldPath).toContain("text");
     expect(target.fieldPath).toContain("blocks");
   });
@@ -83,7 +85,7 @@ describe("findEditTargets — note blocks", () => {
     const trip = fresh(mixedBlocksTrip);
     const results = findEditTargets(trip, "Check out the");
     expect(results).toHaveLength(1);
-    const target = results[0]!;
+    const target = must(results[0]);
     expect(target.offset).toBe(0);
     expect(target.matchedLen).toBe("Check out the".length);
   });
@@ -93,7 +95,7 @@ describe("findEditTargets — note blocks", () => {
     // "Check out the Nakamise" spans op[0] ("Check out the ") and op[1] ("Nakamise...")
     const results = findEditTargets(trip, "Check out the Nakamise");
     expect(results).toHaveLength(1);
-    const target = results[0]!;
+    const target = must(results[0]);
     if (target.kind !== "rich-text") throw new Error("expected rich-text");
     expect(target.crossesBoundary).toBe(true);
   });
@@ -102,7 +104,7 @@ describe("findEditTargets — note blocks", () => {
     const trip = fresh(mixedBlocksTrip);
     const results = findEditTargets(trip, "Nakamise shopping street");
     expect(results).toHaveLength(1);
-    const target = results[0]!;
+    const target = must(results[0]);
     if (target.kind !== "rich-text") throw new Error("expected rich-text");
     expect(target.crossesBoundary).toBe(false);
   });
@@ -150,9 +152,9 @@ describe("findEditTargets — place annotations", () => {
     };
     const results = findEditTargets(trip, "avoid crowds");
     expect(results).toHaveLength(1);
-    expect(results[0]!.kind).toBe("rich-text");
-    expect(results[0]!.preview).toContain("Sensō-ji");
-    expect(results[0]!.label).toContain("Sensō-ji");
+    expect(must(results[0]).kind).toBe("rich-text");
+    expect(must(results[0]).preview).toContain("Sensō-ji");
+    expect(must(results[0]).label).toContain("Sensō-ji");
   });
 
   it("skips place blocks with no text annotation", () => {
@@ -172,17 +174,17 @@ describe("findEditTargets — checklist blocks", () => {
     const trip = fresh(checklistTrip);
     const results = findEditTargets(trip, "Packing list");
     expect(results).toHaveLength(1);
-    expect(results[0]!.kind).toBe("plain");
-    expect(results[0]!.label).toBe("checklist title");
-    expect(results[0]!.preview).toContain("Packing list");
+    expect(must(results[0]).kind).toBe("plain");
+    expect(must(results[0]).label).toBe("checklist title");
+    expect(must(results[0]).preview).toContain("Packing list");
   });
 
   it("finds checklist item text", () => {
     const trip = fresh(checklistTrip);
     const results = findEditTargets(trip, "Book tickets online");
     expect(results).toHaveLength(1);
-    expect(results[0]!.kind).toBe("rich-text");
-    expect(results[0]!.label).toBe("checklist item");
+    expect(must(results[0]).kind).toBe("rich-text");
+    expect(must(results[0]).label).toBe("checklist item");
   });
 
   it("finds checklist item case-insensitively", () => {
@@ -194,7 +196,7 @@ describe("findEditTargets — checklist blocks", () => {
     const trip = fresh(checklistTrip);
     const results = findEditTargets(trip, "Packing");
     expect(results).toHaveLength(1);
-    const target = results[0]!;
+    const target = must(results[0]);
     if (target.kind !== "plain") throw new Error("expected plain");
     expect(target.oldValue).toBe("Packing list");
     expect(target.offset).toBe(0);
@@ -215,7 +217,7 @@ describe("editNote", () => {
       new_text: "replacement",
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("not found");
+    expect(must(result.content[0]).text).toContain("not found");
   });
 
   it("returns ambiguous list when multiple matches", async () => {
@@ -244,7 +246,7 @@ describe("editNote", () => {
       new_text: "reserve",
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("matches 2 notes");
+    expect(must(result.content[0]).text).toContain("matches 2 notes");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -256,15 +258,15 @@ describe("editNote", () => {
       new_text: "Neutrogena SPF 50",
     });
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("Updated note");
-    expect(result.content[0]!.text).toContain("sunscreen");
-    expect(result.content[0]!.text).toContain("Neutrogena SPF 50");
+    expect(must(result.content[0]).text).toContain("Updated note");
+    expect(must(result.content[0]).text).toContain("sunscreen");
+    expect(must(result.content[0]).text).toContain("Neutrogena SPF 50");
     expect(submittedOps).toHaveLength(1);
-    const op = submittedOps[0]![0] as { t: string; o: unknown[] };
+    const op = must(submittedOps[0])[0] as { t: string; o: unknown[] };
     expect(op.t).toBe("rich-text");
-    const deltaOps = op.o as Array<Record<string, unknown>>;
+    const deltaOps = op.o as Record<string, unknown>[];
     expect(deltaOps.some((d) => "delete" in d)).toBe(true);
-    expect(deltaOps.some((d) => d.insert === "Neutrogena SPF 50")).toBe(true);
+    expect(deltaOps.some((d) => d["insert"] === "Neutrogena SPF 50")).toBe(true);
   });
 
   it("edits a checklist title with plain oi/od op", async () => {
@@ -275,9 +277,9 @@ describe("editNote", () => {
       new_text: "Pre-trip checklist",
     });
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("checklist title");
+    expect(must(result.content[0]).text).toContain("checklist title");
     expect(submittedOps).toHaveLength(1);
-    const op = submittedOps[0]![0] as { od: unknown; oi: unknown };
+    const op = must(submittedOps[0])[0] as { od: unknown; oi: unknown };
     expect(op.od).toBe("Packing list");
     expect(op.oi).toBe("Pre-trip checklist");
   });
@@ -290,9 +292,9 @@ describe("editNote", () => {
       new_text: "Buy tickets at the gate",
     });
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("checklist item");
+    expect(must(result.content[0]).text).toContain("checklist item");
     expect(submittedOps).toHaveLength(1);
-    const op = submittedOps[0]![0] as { t: string };
+    const op = must(submittedOps[0])[0] as { t: string };
     expect(op.t).toBe("rich-text");
   });
 
@@ -305,7 +307,7 @@ describe("editNote", () => {
       new_text: "Visit the",
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("formatting boundary");
+    expect(must(result.content[0]).text).toContain("formatting boundary");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -318,7 +320,7 @@ describe("editNote", () => {
       day: "day 2",
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("not found");
+    expect(must(result.content[0]).text).toContain("not found");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -345,10 +347,10 @@ describe("editNote", () => {
       new_text: "reserve",
     });
     expect(submittedOps).toHaveLength(1);
-    const deltaOps = (submittedOps[0]![0] as { o: Array<Record<string, unknown>> }).o;
+    const deltaOps = (must(submittedOps[0])[0] as { o: Record<string, unknown>[] }).o;
     // Should have a retain for "Please " prefix
     expect(deltaOps[0]).toMatchObject({ retain: "Please ".length });
-    expect(deltaOps.some((d) => d.insert === "reserve")).toBe(true);
+    expect(deltaOps.some((d) => d["insert"] === "reserve")).toBe(true);
   });
 });
 

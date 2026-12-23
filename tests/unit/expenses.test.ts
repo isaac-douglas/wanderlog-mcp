@@ -7,6 +7,7 @@ import { listExpenses } from "../../src/tools/list-expenses.ts";
 import { removeExpense } from "../../src/tools/remove-expense.ts";
 import { editExpense } from "../../src/tools/edit-expense.ts";
 import { budgetTrip } from "../fixtures/budget-trip.ts";
+import { must } from "../support/lint-a.js";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);
@@ -26,14 +27,15 @@ function makeFakeContext(trip: TripPlan): {
       get: () => ({
         isSubscribed: true,
         version: 1,
-        async submit(ops: Json0Op[]) {
+        submit(ops: Json0Op[]) {
           submittedOps.push(ops);
+          return Promise.resolve();
         },
       }),
     },
     tripCache: {
-      get: async () => entry.snapshot,
-      getEntry: async () => entry,
+      get: () => Promise.resolve(entry.snapshot),
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
@@ -55,8 +57,8 @@ describe("getExpenses", () => {
   it("returns indexed expenses from the budget", () => {
     const result = getExpenses(fresh(budgetTrip));
     expect(result).toHaveLength(4);
-    expect(result[0]!.index).toBe(0);
-    expect(result[0]!.expense.description).toBe("Lunch at Ichiran Ramen");
+    expect(must(result[0]).index).toBe(0);
+    expect(must(result[0]).expense.description).toBe("Lunch at Ichiran Ramen");
   });
 
   it("returns an empty array when the trip has no budget", () => {
@@ -68,7 +70,7 @@ describe("getExpenses", () => {
 
 describe("formatExpense", () => {
   it("renders amount, currency, description, category and date", () => {
-    const expense = fresh(budgetTrip).itinerary.budget!.expenses![0]!;
+    const expense = must(fresh(budgetTrip).itinerary.budget?.expenses?.[0]);
     expect(formatExpense(expense)).toBe("USD 12.5 — Lunch at Ichiran Ramen (food, 2026-06-01)");
   });
 });
@@ -81,7 +83,7 @@ describe("findExpenseMatches", () => {
   it("matches a description substring case-insensitively", () => {
     const matches = findExpenseMatches(fresh(budgetTrip), { description: "SUBWAY" });
     expect(matches).toHaveLength(1);
-    expect(matches[0]!.expense.description).toBe("Subway day pass");
+    expect(must(matches[0]).expense.description).toBe("Subway day pass");
   });
 
   it("returns no matches for an unknown description", () => {
@@ -99,13 +101,13 @@ describe("findExpenseMatches", () => {
       date: "2026-06-02",
     });
     expect(matches).toHaveLength(1);
-    expect(matches[0]!.expense.description).toBe("Dinner at Ichiran Ramen");
+    expect(must(matches[0]).expense.description).toBe("Dinner at Ichiran Ramen");
   });
 
   it("narrows duplicates with an amount filter", () => {
     const matches = findExpenseMatches(fresh(budgetTrip), { description: "ichiran", amount: 12.5 });
     expect(matches).toHaveLength(1);
-    expect(matches[0]!.expense.date).toBe("2026-06-01");
+    expect(must(matches[0]).expense.date).toBe("2026-06-01");
   });
 
   it("narrows duplicates with a case-insensitive currency filter", () => {
@@ -114,7 +116,7 @@ describe("findExpenseMatches", () => {
       currency: "jpy",
     });
     expect(matches).toHaveLength(1);
-    expect(matches[0]!.expense.amount.currencyCode).toBe("JPY");
+    expect(must(matches[0]).expense.amount.currencyCode).toBe("JPY");
   });
 
   it("matches everything when no description is given", () => {
@@ -131,7 +133,7 @@ describe("listExpenses", () => {
     const { ctx } = makeFakeContext(budgetTrip);
     const result = await listExpenses(ctx, { trip_key: "budgettripkey" });
     expect(result.isError).toBeUndefined();
-    const text = result.content[0]!.text;
+    const text = must(result.content[0]).text;
     expect(text).toContain("4 expenses");
     expect(text).toContain("Lunch at Ichiran Ramen");
     expect(text).toContain("Museum entry");
@@ -140,7 +142,7 @@ describe("listExpenses", () => {
   it("applies filters to the listing", async () => {
     const { ctx } = makeFakeContext(budgetTrip);
     const result = await listExpenses(ctx, { trip_key: "budgettripkey", currency: "EUR" });
-    const text = result.content[0]!.text;
+    const text = must(result.content[0]).text;
     expect(text).toContain("1 expense");
     expect(text).toContain("Museum entry");
     expect(text).not.toContain("Subway");
@@ -148,11 +150,11 @@ describe("listExpenses", () => {
 
   it("returns a friendly message when there are no expenses", async () => {
     const trip = fresh(budgetTrip);
-    trip.itinerary.budget!.expenses = [];
+    must(trip.itinerary.budget).expenses = [];
     const { ctx } = makeFakeContext(trip);
     const result = await listExpenses(ctx, { trip_key: "budgettripkey" });
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("No expenses logged");
+    expect(must(result.content[0]).text).toContain("No expenses logged");
   });
 });
 
@@ -168,7 +170,7 @@ describe("removeExpense", () => {
       description: "nope_nothing",
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("not found");
+    expect(must(result.content[0]).text).toContain("not found");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -179,9 +181,9 @@ describe("removeExpense", () => {
       description: "ichiran",
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("matches 2 expenses");
-    expect(result.content[0]!.text).toContain("Lunch at Ichiran Ramen");
-    expect(result.content[0]!.text).toContain("Dinner at Ichiran Ramen");
+    expect(must(result.content[0]).text).toContain("matches 2 expenses");
+    expect(must(result.content[0]).text).toContain("Lunch at Ichiran Ramen");
+    expect(must(result.content[0]).text).toContain("Dinner at Ichiran Ramen");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -192,9 +194,9 @@ describe("removeExpense", () => {
       description: "subway",
     });
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("Removed expense");
+    expect(must(result.content[0]).text).toContain("Removed expense");
     expect(submittedOps).toHaveLength(1);
-    const op = submittedOps[0]![0] as { p: (string | number)[]; ld: { id: number } };
+    const op = must(submittedOps[0])[0] as { p: (string | number)[]; ld: { id: number } };
     expect(op.p).toEqual(["itinerary", "budget", "expenses", 1]);
     expect(op.ld.id).toBe(90002);
   });
@@ -207,7 +209,7 @@ describe("removeExpense", () => {
       currency: "JPY",
     });
     expect(result.isError).toBeUndefined();
-    const op = submittedOps[0]![0] as { p: (string | number)[]; ld: { id: number } };
+    const op = must(submittedOps[0])[0] as { p: (string | number)[]; ld: { id: number } };
     expect(op.p).toEqual(["itinerary", "budget", "expenses", 2]);
     expect(op.ld.id).toBe(90003);
   });
@@ -222,7 +224,7 @@ describe("editExpense", () => {
     const { ctx, submittedOps } = makeFakeContext(budgetTrip);
     const result = await editExpense(ctx, { trip_key: "budgettripkey", description: "subway" });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("Nothing to edit");
+    expect(must(result.content[0]).text).toContain("Nothing to edit");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -234,7 +236,7 @@ describe("editExpense", () => {
       new_amount: 5,
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("not found");
+    expect(must(result.content[0]).text).toContain("not found");
   });
 
   it("returns a candidate list and does not mutate when ambiguous", async () => {
@@ -245,7 +247,7 @@ describe("editExpense", () => {
       new_amount: 20,
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("matches 2 expenses");
+    expect(must(result.content[0]).text).toContain("matches 2 expenses");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -259,7 +261,7 @@ describe("editExpense", () => {
     expect(result.isError).toBeUndefined();
     expect(submittedOps).toHaveLength(1);
     expect(submittedOps[0]).toHaveLength(1);
-    expect(submittedOps[0]![0]).toEqual({
+    expect(must(submittedOps[0])[0]).toEqual({
       p: ["itinerary", "budget", "expenses", 1, "description"],
       od: "Subway day pass",
       oi: "Metro 72h pass",
@@ -275,7 +277,7 @@ describe("editExpense", () => {
       new_currency: "eur",
     });
     expect(result.isError).toBeUndefined();
-    const ops = submittedOps[0]!;
+    const ops = must(submittedOps[0]);
     expect(ops).toContainEqual({
       p: ["itinerary", "budget", "expenses", 1, "amount", "amount"],
       od: 8,
@@ -296,7 +298,7 @@ describe("editExpense", () => {
       description: "subway",
       new_category: "carRental",
     });
-    expect(submittedOps[0]![0]).toEqual({
+    expect(must(submittedOps[0])[0]).toEqual({
       p: ["itinerary", "budget", "expenses", 1, "category"],
       od: "publicTransit",
       oi: "carRental",
@@ -311,7 +313,7 @@ describe("editExpense", () => {
       new_date: "2026-06-09",
     });
     expect(res.isError).toBeUndefined();
-    const ops = submittedOps[0]!;
+    const ops = must(submittedOps[0]);
     expect(ops).toContainEqual({
       p: ["itinerary", "budget", "expenses", 1, "date"],
       od: "2026-06-01",
@@ -327,7 +329,7 @@ describe("editExpense", () => {
   it("syncs associatedDate even when the date field already matches (UI shows associatedDate)", async () => {
     const trip = fresh(budgetTrip);
     // Real-world mismatch: date is correct but associatedDate is a day ahead.
-    trip.itinerary.budget!.expenses![1]!.associatedDate = "2026-06-02";
+    must(trip.itinerary.budget?.expenses?.[1]).associatedDate = "2026-06-02";
     const { ctx, submittedOps } = makeFakeContext(trip);
     const res = await editExpense(ctx, {
       trip_key: "budgettripkey",
@@ -335,7 +337,7 @@ describe("editExpense", () => {
       new_date: "2026-06-01", // already the `date` value
     });
     expect(res.isError).toBeUndefined();
-    const ops = submittedOps[0]!;
+    const ops = must(submittedOps[0]);
     expect(ops).toHaveLength(1); // only associatedDate needs changing
     expect(ops[0]).toEqual({
       p: ["itinerary", "budget", "expenses", 1, "associatedDate"],
@@ -353,7 +355,7 @@ describe("editExpense", () => {
       new_currency: "USD", // unchanged
       new_description: "Subway 1-day pass", // changed
     });
-    const ops = submittedOps[0]!;
+    const ops = must(submittedOps[0]);
     expect(ops).toHaveLength(1);
     expect((ops[0] as { p: (string | number)[] }).p).toEqual([
       "itinerary",
@@ -373,7 +375,7 @@ describe("editExpense", () => {
       new_currency: "usd",
     });
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toContain("No changes");
+    expect(must(result.content[0]).text).toContain("No changes");
     expect(submittedOps).toHaveLength(0);
   });
 });
@@ -388,8 +390,8 @@ describe("expense ops apply via applyOp", () => {
   it("remove deletes only the matched expense", async () => {
     const { ctx, submittedOps } = makeFakeContext(budgetTrip);
     await removeExpense(ctx, { trip_key: "budgettripkey", description: "subway" });
-    const next = applyOp(fresh(budgetTrip), submittedOps[0]!);
-    const descriptions = next.itinerary.budget!.expenses!.map((e) => e.description);
+    const next = applyOp(fresh(budgetTrip), must(submittedOps[0]));
+    const descriptions = must(next.itinerary.budget?.expenses).map((e) => e.description);
     expect(descriptions).toEqual([
       "Lunch at Ichiran Ramen",
       "Dinner at Ichiran Ramen",
@@ -407,15 +409,15 @@ describe("expense ops apply via applyOp", () => {
       new_description: "Metro pass",
       new_category: "carRental",
     });
-    const next = applyOp(fresh(budgetTrip), submittedOps[0]!);
-    const edited = next.itinerary.budget!.expenses![1]!;
+    const next = applyOp(fresh(budgetTrip), must(submittedOps[0]));
+    const edited = must(next.itinerary.budget?.expenses?.[1]);
     expect(edited.description).toBe("Metro pass");
     expect(edited.category).toBe("carRental");
     expect(edited.amount).toEqual({ amount: 9.5, currencyCode: "EUR" });
     // Fields we never touched are still intact.
     expect(edited.id).toBe(90002);
-    expect(edited.blockId).toBe(50001);
-    expect(edited.paidByUserId).toBe(3656632);
+    expect(edited["blockId"]).toBe(50001);
+    expect(edited["paidByUserId"]).toBe(3656632);
     expect(edited.associatedDate).toBe("2026-06-01");
   });
 });

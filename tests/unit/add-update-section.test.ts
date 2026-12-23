@@ -5,8 +5,9 @@ import { buildSectionObject, findSectionByRef } from "../../src/tools/shared.ts"
 import { addSection } from "../../src/tools/add-section.ts";
 import { deleteSection } from "../../src/tools/delete-section.ts";
 import { updateSection } from "../../src/tools/update-section.ts";
-import type { Section, TripPlan } from "../../src/types.ts";
+import type { TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
+import { must } from "../support/lint-a.js";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);
@@ -24,18 +25,19 @@ function makeFakeContext(trip: TripPlan): {
       get: () => ({
         isSubscribed: true,
         version: 1,
-        async submit(ops: Json0Op[]) {
+        submit(ops: Json0Op[]) {
           submittedOps.push(ops);
+          return Promise.resolve();
         },
       }),
     },
     tripCache: {
-      getEntry: async () => entry,
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
       },
-      invalidate: () => {},
+      invalidate: () => undefined,
     },
   } as unknown as AppContext;
   return { ctx, submittedOps };
@@ -81,29 +83,29 @@ describe("findSectionByRef", () => {
     const trip = fresh(checklistTrip);
     const result = findSectionByRef(trip, "places to visit");
     expect(result).not.toBeNull();
-    expect(result!.section.heading).toBe("Places to visit");
+    expect(must(result).section.heading).toBe("Places to visit");
   });
 
   it("finds 'places' alias (short form)", () => {
     const trip = fresh(checklistTrip);
     const result = findSectionByRef(trip, "places");
     expect(result).not.toBeNull();
-    expect(result!.section.heading).toBe("Places to visit");
+    expect(must(result).section.heading).toBe("Places to visit");
   });
 
   it("finds a section by its exact heading", () => {
     const trip = fresh(checklistTrip);
     const result = findSectionByRef(trip, "Notes");
     expect(result).not.toBeNull();
-    expect(result!.section.heading).toBe("Notes");
-    expect(result!.index).toBe(0);
+    expect(must(result).section.heading).toBe("Notes");
+    expect(must(result).index).toBe(0);
   });
 
   it("matches heading case-insensitively", () => {
     const trip = fresh(checklistTrip);
     const result = findSectionByRef(trip, "notes");
     expect(result).not.toBeNull();
-    expect(result!.index).toBe(0);
+    expect(must(result).index).toBe(0);
   });
 
   it("returns null for an unknown reference", () => {
@@ -137,7 +139,7 @@ describe("applyOp – section li", () => {
     const ops: Json0Op[] = [{ p: ["itinerary", "sections", insertIndex], li: section }];
     const next = applyOp(doc, ops);
     expect(next.itinerary.sections).toHaveLength(insertIndex + 1);
-    const inserted = next.itinerary.sections[insertIndex]! as Section;
+    const inserted = must(next.itinerary.sections[insertIndex]);
     expect(inserted.heading).toBe("Day Trips");
     expect(inserted.type).toBe("normal");
     expect(inserted.mode).toBe("placeList");
@@ -149,9 +151,9 @@ describe("applyOp – section li", () => {
     const section = buildSectionObject("Must-See");
     const ops: Json0Op[] = [{ p: ["itinerary", "sections", 1], li: section }];
     const next = applyOp(doc, ops);
-    expect((next.itinerary.sections[1]! as Section).heading).toBe("Must-See");
+    expect(must(next.itinerary.sections[1]).heading).toBe("Must-See");
     // Existing section at index 1 is shifted to index 2
-    expect((next.itinerary.sections[2]! as Section).heading).toBe("Places to visit");
+    expect(must(next.itinerary.sections[2]).heading).toBe("Places to visit");
   });
 });
 
@@ -171,9 +173,9 @@ describe("applyOp – section heading od+oi", () => {
       },
     ];
     const next = applyOp(doc, ops);
-    expect((next.itinerary.sections[0]! as Section).heading).toBe("Trip Notes");
+    expect(must(next.itinerary.sections[0]).heading).toBe("Trip Notes");
     // Other fields on the section should be unchanged
-    expect(next.itinerary.sections[0]!.id).toBe(doc.itinerary.sections[0]!.id);
+    expect(must(next.itinerary.sections[0]).id).toBe(must(doc.itinerary.sections[0]).id);
   });
 
   it("clears a heading to empty string", () => {
@@ -186,7 +188,7 @@ describe("applyOp – section heading od+oi", () => {
       },
     ];
     const next = applyOp(doc, ops);
-    expect((next.itinerary.sections[0]! as Section).heading).toBe("");
+    expect(must(next.itinerary.sections[0]).heading).toBe("");
   });
 
   it("does not affect sibling sections", () => {
@@ -200,9 +202,7 @@ describe("applyOp – section heading od+oi", () => {
     ];
     const next = applyOp(doc, ops);
     // Section at index 1 ("Places to visit") must be untouched
-    expect((next.itinerary.sections[1]! as Section).heading).toBe(
-      doc.itinerary.sections[1]!.heading,
-    );
+    expect(must(next.itinerary.sections[1]).heading).toBe(must(doc.itinerary.sections[1]).heading);
   });
 });
 
@@ -215,17 +215,17 @@ describe("applyOp – section ld", () => {
     const doc = fresh(checklistTrip);
     const sectionCount = doc.itinerary.sections.length;
     // Delete the section at index 0 ("Notes")
-    const target = doc.itinerary.sections[0]!;
+    const target = must(doc.itinerary.sections[0]);
     const ops: Json0Op[] = [{ p: ["itinerary", "sections", 0], ld: target }];
     const next = applyOp(doc, ops);
     expect(next.itinerary.sections).toHaveLength(sectionCount - 1);
     // Former index 1 ("Places to visit") is now at index 0
-    expect((next.itinerary.sections[0]! as Section).heading).toBe("Places to visit");
+    expect(must(next.itinerary.sections[0]).heading).toBe("Places to visit");
   });
 
   it("throws when ld value does not match the existing section", () => {
     const doc = fresh(checklistTrip);
-    const staleSection = { ...doc.itinerary.sections[0]!, heading: "Wrong heading" };
+    const staleSection = { ...must(doc.itinerary.sections[0]), heading: "Wrong heading" };
     const ops: Json0Op[] = [{ p: ["itinerary", "sections", 0], ld: staleSection }];
     expect(() => applyOp(doc, ops)).toThrow();
   });
@@ -246,7 +246,7 @@ describe("updateSection guards", () => {
       heading: "Renamed day",
     });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain("rename_day");
+    expect(must(res.content[0]).text).toContain("rename_day");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -258,7 +258,7 @@ describe("updateSection guards", () => {
       heading: "My places",
     });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain("default place list");
+    expect(must(res.content[0]).text).toContain("default place list");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -271,7 +271,7 @@ describe("updateSection guards", () => {
     });
     expect(res.isError).toBeUndefined();
     expect(submittedOps).toHaveLength(1);
-    expect(submittedOps[0]![0]!).toMatchObject({
+    expect(must(submittedOps[0]?.[0])).toMatchObject({
       od: "Notes",
       oi: "Trip Notes",
     });
@@ -332,7 +332,7 @@ describe("custom section lifecycle safety", () => {
       section: "Notes",
     });
     expect(ambiguousResult.isError).toBe(true);
-    expect(ambiguousResult.content[0]!.text).toContain("ambiguous");
+    expect(must(ambiguousResult.content[0]).text).toContain("ambiguous");
     expect(ambiguous.submittedOps).toHaveLength(0);
 
     const day = makeFakeContext(checklistTrip);
