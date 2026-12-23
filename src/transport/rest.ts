@@ -26,6 +26,15 @@ interface RequestOptions {
   missing?: () => WanderlogError;
 }
 
+/**
+ * How an error names a request. The text of errors reaches logs, and a trip or view key is enough
+ * to read a trip, so the key is left out, with the query.
+ */
+function endpoint(method: string, path: string): string {
+  const bare = path.replace(/\?.*/, "");
+  return `${method} ${bare.replace(/(\/api\/tripPlans\/)(?!home$|browse\/)[^/]+/, "$1{key}")}`;
+}
+
 export class RestClient {
   /** True from a sign-in check that found no session until one that finds it. */
   sessionExpired = false;
@@ -82,7 +91,7 @@ export class RestClient {
     const failure = await this.sessionCheck;
     if (failure instanceof WanderlogAuthError) return new WanderlogAuthError();
 
-    const refused = `Wanderlog refused ${method} ${path.replace(/\?.*/, "")}`;
+    const refused = `Wanderlog refused ${endpoint(method, path)}`;
     if (failure !== undefined) {
       return new WanderlogError(
         `${refused}, and whether the login is still valid could not be checked`,
@@ -104,6 +113,7 @@ export class RestClient {
     opts: RequestOptions = {},
   ): Promise<Envelope<T>> {
     const url = `${this.config.baseUrl}${path}`;
+    const named = endpoint(method, path);
     const init: Parameters<typeof fetch>[1] = {
       method,
       headers: this.headers(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
@@ -115,7 +125,7 @@ export class RestClient {
     try {
       response = await fetch(url, init);
     } catch (err) {
-      throw new WanderlogNetworkError(`Request to ${method} ${path} failed${codeSuffix(err)}`);
+      throw new WanderlogNetworkError(`Request to ${named} failed${codeSuffix(err)}`);
     }
 
     if (response.status === 401) {
@@ -125,18 +135,18 @@ export class RestClient {
     // is checked before the cookie is blamed. On that check itself it means signed out
     if (response.status === 403) return { success: false } as Envelope<T>;
     if (response.status === 404) {
-      throw opts.missing?.() ?? new WanderlogNotFoundError("Resource", path);
+      throw opts.missing?.() ?? new WanderlogNotFoundError("Resource", named);
     }
     if (response.status >= 500) {
       throw new WanderlogError(
-        `Wanderlog server error ${String(response.status)} on ${path}`,
+        `Wanderlog server error ${String(response.status)} on ${named}`,
         "upstream_error",
         "This is a Wanderlog server issue; try again in a moment.",
       );
     }
     if (!response.ok) {
       throw new WanderlogError(
-        `Unexpected response ${String(response.status)} on ${method} ${path}`,
+        `Unexpected response ${String(response.status)} on ${named}`,
         "unexpected_status",
       );
     }
@@ -145,7 +155,7 @@ export class RestClient {
     try {
       text = await response.text();
     } catch (err) {
-      throw new WanderlogNetworkError(`Request to ${method} ${path} failed${codeSuffix(err)}`);
+      throw new WanderlogNetworkError(`Request to ${named} failed${codeSuffix(err)}`);
     }
     let reply: unknown;
     try {
@@ -154,7 +164,7 @@ export class RestClient {
       // JSON.parse quotes the body, which might echo our headers, so its error is dropped
     }
     if (typeof reply !== "object" || reply === null) {
-      throw new WanderlogError(`Failed to parse JSON from ${path}`, "parse_error");
+      throw new WanderlogError(`Failed to parse JSON from ${named}`, "parse_error");
     }
     return reply as Envelope<T>;
   }
