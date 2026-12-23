@@ -509,6 +509,17 @@ describe("editNote through the server", () => {
     expect(result.text).toContain(`  1. Note: "${preview}"\n  2. Note: "zz"`);
   });
 
+  it.each([
+    [500, "x".repeat(500)],
+    [501, `${"x".repeat(250)}…${"x".repeat(250)}`],
+  ])("quotes a text of %d characters within a limit", async (length, quoted) => {
+    const w = await toolWorld();
+
+    expect(await edit(w, "tram 15", "x".repeat(length))).toEqual(
+      updated("note", "tram 15", quoted),
+    );
+  });
+
   it("leaves an embed out of a preview", async () => {
     const trip = lisbonTrip();
     const day = must(trip.itinerary.sections[S.day2]);
@@ -521,15 +532,38 @@ describe("editNote through the server", () => {
     expect((await edit(w, "zz", "x")).text).toContain('  1. Note: "zz"\n');
   });
 
-  it.each<[string, string, string, string]>([
-    ["the same words", "tram 15", "tram 15", "note"],
-    ["the same words in another case than asked for", "TRAM 15", "tram 15", "note"],
-    ["the same checklist title", "one", "one", "checklist title"],
-  ])("says nothing changed, and sends nothing, for %s", async (_what, from, to, label) => {
+  const plainKeeps = "Plain new_text keeps the formatting and links that are there";
+  const rewriteNote = `${plainKeeps}; to remove them, rewrite it with wanderlog_remove_note and then wanderlog_add_note. To change a link's target, pass [text](url).`;
+
+  it.each<[string, string, string, string, string]>([
+    ["the same words", "tram 15", "tram 15", "note", ` ${rewriteNote}`],
+    [
+      "the same words in another case than asked for",
+      "TRAM 15",
+      "tram 15",
+      "note",
+      ` ${rewriteNote}`,
+    ],
+    [
+      "the same annotation",
+      "Buy tickets",
+      "Buy tickets",
+      '"Belem Tower" annotation',
+      ` ${plainKeeps}; to remove them, rewrite it with wanderlog_annotate_place. To change a link's target, pass [text](url).`,
+    ],
+    [
+      "the same checklist item",
+      "transit",
+      "transit",
+      "checklist item",
+      ` ${plainKeeps}, and no tool can remove them from a checklist item. To change a link's target, pass [text](url).`,
+    ],
+    ["the same checklist title", "one", "one", "checklist title", ""],
+  ])("says nothing changed, and sends nothing, for %s", async (_what, from, to, label, advice) => {
     const w = await toolWorld();
 
     expect(await edit(w, from, to)).toEqual(
-      ok(`Nothing changed: the ${label} in "Lisbon Getaway" already reads that way.`),
+      ok(`Nothing changed: the ${label} in "Lisbon Getaway" already reads that way.${advice}`),
     );
     expect(sentOps(w)).toEqual([]);
   });

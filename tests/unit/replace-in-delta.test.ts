@@ -249,3 +249,125 @@ describe("replaceInDelta – a bare URL", () => {
     ]);
   });
 });
+
+describe("replaceInDelta – punctuation and partial edits around a bare URL", () => {
+  const a = "https://a.example/tram";
+  const menu = "http://foo.com/menu";
+
+  it.each<[string, DeltaOp[], string, string, DeltaOp[]]>([
+    ["a full stop after it", [url(a), t("\n")], a, `${a}.`, [url(a), t(".\n")]],
+    ["a full stop quoted with its end", [url(a), t("\n")], "tram", "tram.", [url(a), t(".\n")]],
+    [
+      "a comma before the next word",
+      [url(a), t(" x\n")],
+      `${a} x`,
+      `${a}, x`,
+      [url(a), t(", x\n")],
+    ],
+    [
+      "a bracket closing the text around it",
+      [t("("), url(a), t("\n")],
+      a,
+      `${a})`,
+      [t("("), url(a), t(")\n")],
+    ],
+    [
+      "a new scheme on part of it",
+      [url(menu), t("\n")],
+      "http://foo.com",
+      "https://foo.com",
+      [url("https://foo.com/menu"), t("\n")],
+    ],
+    [
+      "a new scheme quoted with the words before",
+      [t("at "), url(menu), t("\n")],
+      "at http://foo.com",
+      "at https://foo.com",
+      [t("at "), url("https://foo.com/menu"), t("\n")],
+    ],
+    [
+      "words replacing its end",
+      [url(a), t("\n")],
+      "tram",
+      "bus (closed)",
+      [url("https://a.example/bus"), t(" (closed)\n")],
+    ],
+    [
+      "a change starting before it",
+      [t("at "), url(menu), t("\n")],
+      "at http:",
+      "on https:",
+      [t("on "), url("https://foo.com/menu"), t("\n")],
+    ],
+    ["words replacing its start", [url(a), t("\n")], "https:", "see", [t("see//a.example/tram\n")]],
+    ["words before it", [url(a), t("\n")], a, `see ${a}`, [t("see "), url(a), t("\n")]],
+    ["text glued on after it", [url(a), t(" x\n")], " x", "/x", [url(`${a}/x`), t("\n")]],
+    [
+      "a second URL",
+      [url(a), t("\n")],
+      a,
+      `${a} and https://b.example.`,
+      [url(a), t(" and "), url("https://b.example"), t(".\n")],
+    ],
+    [
+      "the words between two of them",
+      [url(a), t(" or "), url(menu), t("\n")],
+      "tram or http",
+      "bus, https",
+      [url("https://a.example/bus"), t(", "), url("https://foo.com/menu"), t("\n")],
+    ],
+    [
+      "a labelled link typed into it",
+      [url(a), t("\n")],
+      "tram",
+      "[x](https://b.example)",
+      [url("https://a.example/"), link("x", "https://b.example"), t("\n")],
+    ],
+    [
+      "another label, when its target ends in a slash",
+      [link("https://a.io", "https://a.io/"), t("\n")],
+      "a.io",
+      "b.io",
+      [url("https://b.io"), t("\n")],
+    ],
+    [
+      "words after it, when its target ends in a slash",
+      [link("https://a.io", "https://a.io/"), t("\n")],
+      "https://a.io",
+      "https://a.io, then",
+      [link("https://a.io", "https://a.io/"), t(", then\n")],
+    ],
+    [
+      "a label given to it that ends as it did",
+      [url(a), t("\n")],
+      a,
+      `[tram](${a})`,
+      [link("tram", a), t("\n")],
+    ],
+    [
+      "a label given to it that starts as it did",
+      [url(a), t("\n")],
+      a,
+      `[https](${a})`,
+      [link("https", a), t("\n")],
+    ],
+  ])("links only the URL after %s", (_what, document, old, markdown, expected) => {
+    expect(edit(document, old, markdown)).toEqual(expected);
+  });
+
+  it("changes nothing for the same URL whose target ends in a slash", () => {
+    const document = [link("https://a.io", "https://a.io/")];
+    expect(replaceInDelta(document, 0, 12, "https://a.io")).toEqual([]);
+  });
+});
+
+describe("replaceInDelta – which line a new line break ends like", () => {
+  const items = [t("a"), bullet, t("b\n")];
+
+  it.each<[string, string, DeltaOp[]]>([
+    ["the first changed line's", "x\ny", [t("x"), bullet, t("y\n")]],
+    ["not an unchanged earlier one's", "a\nx\ny", [t("a"), bullet, t("x\ny\n")]],
+  ])("is %s", (_what, markdown, expected) => {
+    expect(edit(items, "a\nb", markdown)).toEqual(expected);
+  });
+});

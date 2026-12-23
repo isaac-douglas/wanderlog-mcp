@@ -481,7 +481,12 @@ export function quillText(ops: DeltaOp[]): string {
 /** Whether keeping `old` gives the character every format `next` asks for. */
 function keeps(old: Unit | undefined, next: Unit | undefined): boolean {
   if (!next || old?.text !== next.text) return false;
-  return Object.entries(next.attributes).every(([key, value]) => old.attributes[key] === value);
+  return Object.entries(next.attributes).every(
+    // A bare URL as typed asks for no more than a target that differs by a slash
+    ([key, value]) =>
+      old.attributes[key] === value ||
+      (key === "link" && old.attributes[key] === `${String(value)}/`),
+  );
 }
 
 /** The index of the unit at `offset` of the text. */
@@ -491,12 +496,65 @@ function unitAt(list: Unit[], offset: number): number {
   return index;
 }
 
+/** A link written as its own URL, give or take a closing slash on the target. */
+interface UrlRun {
+  start: number;
+  end: number;
+  text: string;
+  link: string;
+}
+
+function urlRuns(list: Unit[]): UrlRun[] {
+  const runs: UrlRun[] = [];
+  let start = 0;
+  list.forEach((unit, index) => {
+    const { link } = unit.attributes;
+    if (list[index + 1]?.attributes["link"] === link) return;
+    const end = index + 1;
+    const text = textOf(list.slice(start, end));
+    if (
+      typeof link === "string" &&
+      (link === text || link === `${text}/`) &&
+      BARE_URL.exec(text)?.[0] === text
+    ) {
+      runs.push({ start, end, text, link });
+    }
+    start = end;
+  });
+  return runs;
+}
+
+// Where markdownToDelta would link one: at the start, or after a space or "("
+const URL_IN_TEXT = /(?<![^\s(])https?:\/\/[^\s<>]+/g;
+
+/** The formats each unit of `segment` should have so that exactly its URLs are linked. */
+function linkUrls(segment: Unit[], fixed: Set<Unit>, runs: UrlRun[]): Attributes[] {
+  // Text under a link of its own is no part of a URL around it
+  const text = segment.map((unit) => (fixed.has(unit) ? " ".repeat(unit.text.length) : unit.text));
+  const found = Array.from(text.join("").matchAll(URL_IN_TEXT), (match) => {
+    const url = trimUrl(match[0]);
+    // A URL the edit left as it was keeps its target, closing slash and all
+    const link = runs.find((run) => run.text === url)?.link ?? url;
+    return { start: match.index, end: match.index + url.length, link };
+  });
+  let at = 0;
+  return segment.map((unit) => {
+    const offset = at;
+    at += unit.text.length;
+    if (fixed.has(unit)) return unit.attributes;
+    const rest = { ...unit.attributes };
+    delete rest["link"];
+    const url = found.find((each) => offset >= each.start && offset < each.end);
+    return url ? { ...rest, link: url.link } : rest;
+  });
+}
+
 /**
  * The change that replaces `length` units at `start` with `markdown`. Words
  * left unchanged at either end are not touched, so they keep their formatting;
  * what differs takes the formatting of the text where it starts, under any of
- * its own. A link written as its own URL follows the edited URL. Returns no ops
- * when nothing would change.
+ * its own. Where a link written as its own URL is edited, what is then a URL is
+ * linked and the rest is not. Returns no ops when nothing would change.
  */
 export function replaceInDelta(
   document: DeltaOp[],
@@ -517,31 +575,74 @@ export function replaceInDelta(
 
   const from = first + head;
   const to = first + old.length - tail;
-  const added = next.slice(head, next.length - tail);
-  if (from === to && added.length === 0) return [];
+  const replacement = next.slice(head, next.length - tail);
+  if (from === to && replacement.length === 0) return [];
+
+  // The URLs of which the edit leaves a part before it, and after it
+  const runs = urlRuns(all);
+  const before = runs.find((run) => run.start < from && from <= run.end);
+  const after = runs.find((run) => run.start < to && to < run.end);
 
   // A pure insertion has nothing it replaces, so it continues what is before it
   const source = from === to && from > first ? from - 1 : from;
   const inherited = inheritedFormats(all, source, first, from);
-  const relinked = followUrl(all, source, from, to, textOf(added), inherited);
-
-  const change: DeltaOp[] = [];
-  const retain = (begin: number, end: number, link?: string) => {
-    const count = textOf(all.slice(begin, end)).length;
-    if (count === 0) return;
-    change.push(link ? { retain: count, attributes: { link } } : { retain: count });
-  };
-  retain(0, relinked?.start ?? from);
-  if (relinked) retain(relinked.start, from, relinked.link);
-  if (to > from) change.push({ delete: textOf(all.slice(from, to)).length });
+  if (runs.some((run) => run.start <= source && source < run.end)) delete inherited["link"];
 
   // A new line break ends a line like the one it splits, as Enter does in the editor
   const lineFormats = all.slice(from).find((unit) => unit.text === "\n")?.attributes ?? {};
-  for (const unit of added) {
-    const attributes = unit.text === "\n" ? lineFormats : { ...inherited, ...unit.attributes };
-    pushInsert(change, unit.text, attributes);
-  }
-  if (relinked) retain(to, relinked.end, relinked.link);
+  // Added text whose link was asked for by label, which no URL rule overrides
+  const labelled = new Set<Unit>();
+  const typed = new Set(urlRuns(next).flatMap((run) => next.slice(run.start, run.end)));
+  const asked = (unit: Unit | undefined) => !!unit && "link" in unit.attributes && !typed.has(unit);
+  old.forEach((unit, index) => {
+    const fromEnd = old.length - index;
+    if (index < head && asked(next[index])) labelled.add(unit);
+    if (fromEnd <= tail && asked(next[next.length - fromEnd])) labelled.add(unit);
+  });
+  const added = replacement.map((unit) => {
+    if (unit.text === "\n") return { text: unit.text, attributes: lineFormats };
+    const merged = { text: unit.text, attributes: { ...inherited, ...unit.attributes } };
+    if (asked(unit)) labelled.add(merged);
+    return merged;
+  });
+
+  // The kept text to read along with the new: what is left of those URLs, and the
+  // rest of the match, so that what was quoted after the change can join them
+  const headStart = before?.start ?? from;
+  const tailEnd = before || after ? Math.max(after?.end ?? to, first + old.length) : to;
+  const inUrl = (index: number) => runs.some((run) => run.start <= index && index < run.end);
+  const kept = all.slice(to, tailEnd);
+  kept.forEach((unit, index) => {
+    if ("link" in unit.attributes && !inUrl(to + index)) labelled.add(unit);
+  });
+  const segment = [...all.slice(headStart, from), ...added, ...kept];
+  const linked =
+    before || after ? linkUrls(segment, labelled, runs) : segment.map((unit) => unit.attributes);
+
+  const change: DeltaOp[] = [];
+  // Retains text, changing its link where `link` is given: null removes it
+  const retain = (count: number, link?: unknown) => {
+    const last = change.at(-1);
+    if (count === 0) return;
+    if (last?.retain !== undefined && last.attributes?.["link"] === link) last.retain += count;
+    else
+      change.push(link === undefined ? { retain: count } : { retain: count, attributes: { link } });
+  };
+  const keep = (unit: Unit, attributes: Attributes | undefined) => {
+    const link = attributes?.["link"] ?? null;
+    retain(unit.text.length, link === (unit.attributes["link"] ?? null) ? undefined : link);
+  };
+  retain(textOf(all.slice(0, headStart)).length);
+  all.slice(headStart, from).forEach((unit, index) => {
+    keep(unit, linked[index]);
+  });
+  if (to > from) change.push({ delete: textOf(all.slice(from, to)).length });
+  added.forEach((unit, index) => {
+    pushInsert(change, unit.text, defined(linked[from - headStart + index]));
+  });
+  kept.forEach((unit, index) => {
+    keep(unit, linked[from - headStart + added.length + index]);
+  });
   return change;
 }
 
@@ -556,34 +657,4 @@ function inheritedFormats(all: Unit[], source: number, first: number, from: numb
     delete inherited["link"];
   }
   return inherited;
-}
-
-/**
- * For an edit starting in a link whose text is its URL: drops the link from the
- * new text when what results is no longer a URL, and otherwise returns
- * the URL's extent and its new target, so that the two stay the same.
- */
-function followUrl(
-  all: Unit[],
-  source: number,
-  from: number,
-  to: number,
-  added: string,
-  inherited: Attributes,
-): { start: number; end: number; link: string } | undefined {
-  const link = all[source]?.attributes["link"];
-  if (typeof link !== "string") return undefined;
-  let start = source;
-  while (all[start - 1]?.attributes["link"] === link) start--;
-  let end = source + 1;
-  while (all[end]?.attributes["link"] === link) end++;
-  if (textOf(all.slice(start, end)) !== link) return undefined;
-
-  const url = textOf(all.slice(start, from)) + added + textOf(all.slice(to, end));
-  if (BARE_URL.exec(url)?.[0] !== url) {
-    delete inherited["link"];
-    return undefined;
-  }
-  inherited["link"] = url;
-  return { start, end, link: url };
 }

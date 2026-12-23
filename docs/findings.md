@@ -21,6 +21,8 @@ Still open:
 - #2 exact renamed heading works; hyphen for en dash "not found"; default/"Places to visit" adds silently go to the other, untitled list (tools/shared.ts:176,306)
 - #3 notes and checklists can't move: "No itinerary block matching" (resolvers/place-ref.ts:202)
 - #4 no position parameter on add_note/add_place
+- edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
+- edit_note line breaks all end like the first changed line, so replacing across a list of mixed kinds (bulleted, then numbered) gives later new lines the first kind (rich-text.ts `replaceInDelta`)
 - #8 no custom places
 - #9 lists OK; no way to write a section's own note
 - #11 concise cuts notes and shows 5 checklist items (formatters/trip-summary.ts:199,223,250); detailed is complete

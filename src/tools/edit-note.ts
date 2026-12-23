@@ -21,7 +21,7 @@ export const editNoteInputSchema = {
   new_text: z
     .string()
     .describe(
-      "Replacement text. Supports inline Markdown: **bold**, _italic_, ~~strike~~, <u>underline</u> and [label](https://…) links. Formatting is kept: what you change takes the formatting of the text it replaces, so plain text cannot remove formatting. To change list formatting, rewrite the whole note instead.",
+      "Replacement text. Supports inline Markdown: **bold**, _italic_, ~~strike~~, <u>underline</u> and [label](https://…) links. New text takes the formatting where the change starts, so plain text never removes formatting: to do that, or to change list formatting, rewrite the note (wanderlog_remove_note then wanderlog_add_note; wanderlog_annotate_place for a place). To change a link's target, pass [text](url). Added text continues bold or italic just before it, and joins a link only if old_text starts in that link: quote the plain text before it to stay out.",
     ),
   day: z
     .string()
@@ -240,6 +240,27 @@ function editOps(target: EditTarget, newText: string): Json0Op[] {
   return newValue === oldValue ? [] : [{ p: fieldPath, od: oldValue, oi: newValue }];
 }
 
+/** What to do when the caller meant to change formatting and nothing changed. */
+function formattingAdvice(target: EditTarget): string {
+  if (target.kind === "plain") return "";
+  const kept = " Plain new_text keeps the formatting and links that are there";
+  const retarget = " To change a link's target, pass [text](url).";
+  if (target.label === "checklist item") {
+    return `${kept}, and no tool can remove them from a checklist item.${retarget}`;
+  }
+  const tool =
+    target.label === "note"
+      ? "wanderlog_remove_note and then wanderlog_add_note"
+      : "wanderlog_annotate_place";
+  return `${kept}; to remove them, rewrite it with ${tool}.${retarget}`;
+}
+
+/** A text as quoted back: on one line, and only its two ends when very long. */
+function quoted(text: string): string {
+  const flat = flatten(text);
+  return flat.length > 500 ? `${flat.slice(0, 250)}…${flat.slice(-250)}` : flat;
+}
+
 export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
@@ -272,7 +293,7 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
       if (ops.length === 0) {
         return {
           response: textResult(
-            `Nothing changed: the ${target.label} in "${trip.title}" already reads that way.`,
+            `Nothing changed: the ${target.label} in "${trip.title}" already reads that way.${formattingAdvice(target)}`,
           ),
         };
       }
@@ -281,9 +302,9 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
     });
     if ("response" in result) return result.response;
 
-    // Whole: cut short, a change near the end would read as no change
-    const oldPreview = flatten(args.old_text);
-    const newPreview = flatten(args.new_text || "(empty)");
+    // Nearly always whole: cut short, a change near the end would read as no change
+    const oldPreview = quoted(args.old_text);
+    const newPreview = quoted(args.new_text || "(empty)");
     return textResult(
       `Updated ${result.targetLabel} in "${result.tripTitle}". Changed "${oldPreview}" → "${newPreview}".`,
     );
