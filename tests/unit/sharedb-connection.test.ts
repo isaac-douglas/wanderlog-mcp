@@ -382,6 +382,38 @@ describe("ShareDBClient remote ops", () => {
     client.close();
   });
 
+  it("holds back a new snapshot while a write is waiting for its ack", async () => {
+    const { client } = await listening();
+    const write = client.submit(remoteOp);
+    write.catch(() => undefined);
+
+    latestSocket().receive(browserOp(8));
+
+    expect(client.needsRefetch).toBe(false);
+    client.close();
+  });
+
+  it("does not hold it back for a write that was never sent", async () => {
+    const { client } = await listening();
+    latestSocket().readyState = 3;
+    await settlesAtOnce(expect(client.submit(remoteOp)).rejects.toThrow("not open"));
+
+    latestSocket().receive(browserOp(8));
+
+    expect(client.needsRefetch).toBe(true);
+    client.close();
+  });
+
+  it("ignores frames that are not ops", async () => {
+    const { client, listener } = await listening();
+
+    for (const frame of [null, 5, HS, { a: "pp", d: "tripA" }]) latestSocket().receive(frame);
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(client.needsRefetch).toBe(false);
+    client.close();
+  });
+
   it("is current again after a new subscription", async () => {
     const client = await subscribedClient();
     latestSocket().receive(browserOp(9));
