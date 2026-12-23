@@ -67,6 +67,11 @@ interface Args {
   end_time?: string | undefined;
 }
 
+/** The text `note` is stored as: its last line is a list item only when newline-terminated. */
+function writtenText(note: string): string {
+  return deltaPlainText(markdownToDelta(`${normalizeNote(note)}\n`));
+}
+
 export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     validateTimeInputs(args.start_time, args.end_time);
@@ -170,7 +175,7 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       // Equality, not `includes`: an appended note still contains the new text.
       const noteText = normalizeNote(extractDeltaText(record.text));
       if (
-        (args.note && noteText !== normalizeNote(deltaPlainText(markdownToDelta(args.note)))) ||
+        (args.note && noteText !== normalizeNote(writtenText(args.note))) ||
         (args.start_time && record.startTime !== args.start_time) ||
         (args.end_time && record.endTime !== args.end_time)
       ) {

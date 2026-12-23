@@ -108,9 +108,7 @@ describe("repeated edits never duplicate text", () => {
     w.expectTrip(w.before, change);
   });
 
-  // BUG: annotate-place.ts verifies against markdownToDelta(note) without the trailing newline,
-  // so a note ending in a list item is saved and then reported as a failure.
-  it.fails("annotate_place accepts a note that ends in a list", async () => {
+  it("annotate_place accepts a note that ends in a list", async () => {
     const w = await world();
 
     await ok(w, "wanderlog_annotate_place", { place: "Belem", note: "- water\n- hat" });
