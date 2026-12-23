@@ -32,7 +32,7 @@ export function resolveOrganizationTarget(
     return { ...found, label: `day ${found.section.date}` };
   }
 
-  const ref = defined(args.section, "section");
+  const ref = defined(args.section);
   const resolved = resolveSectionRef(trip, ref);
   if (resolved.kind === "none") {
     throw new WanderlogValidationError(
@@ -102,8 +102,8 @@ export function placeInsertionIndex(
   oneBasedPlacePosition: number,
 ): number {
   let seen = 0;
-  for (let index = 0; index < blocks.length; index++) {
-    if (!isPlaceBlock(defined(blocks[index], "block"))) continue;
+  for (const [index, block] of blocks.entries()) {
+    if (!isPlaceBlock(block)) continue;
     seen += 1;
     if (seen === oneBasedPlacePosition) return index;
   }

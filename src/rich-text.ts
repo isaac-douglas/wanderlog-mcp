@@ -55,7 +55,7 @@ export function markdownToDelta(markdown: string, options: { blocks?: boolean } 
     const format: Attributes = {};
     if (match) {
       format["list"] = match[2] ? "ordered" : "bullet";
-      const indent = defined(match[1], "list indent").length / 2;
+      const indent = defined(match[1]).length / 2;
       if (indent > 0) format["indent"] = indent;
     }
     parseInline(match ? line.slice(match[0].length) : line, {}, ops);
@@ -94,7 +94,7 @@ function parseInline(src: string, attrs: Attributes, ops: DeltaOp[]): void {
       const match = MARKDOWN_LINK.exec(rest);
       if (match) {
         flush();
-        parseInline(defined(match[1], "link label"), { ...attrs, link: match[2] }, ops);
+        parseInline(defined(match[1]), { ...attrs, link: match[2] }, ops);
         i += match[0].length;
         continue;
       }
@@ -239,10 +239,10 @@ export function deltaToMarkdown(delta: QuillDelta | undefined): string {
     const attributes = op.attributes ?? {};
     op.insert.split("\n").forEach((part, index) => {
       if (index > 0) {
-        defined(lines.at(-1), "line").format = attributes;
+        defined(lines.at(-1)).format = attributes;
         lines.push({ segments: [] });
       }
-      if (part) defined(lines.at(-1), "line").segments.push({ text: part, attributes });
+      if (part) defined(lines.at(-1)).segments.push({ text: part, attributes });
     });
   }
 
@@ -281,7 +281,7 @@ function renderInline(segments: Segment[], level: number): string {
   const inners = groups.map((group) => renderInline(group.segments, level + 1));
   return groups
     .map((group, index) => {
-      const inner = defined(inners[index], "rendered group");
+      const inner = defined(inners[index]);
       if (!group.on) return inner;
       // `_` doesn't open or close next to a letter (snake_case), `*` does.
       const touchesWord =
@@ -343,7 +343,7 @@ class InsertIterator {
   }
 
   next(max: number): DeltaOp {
-    const op = defined(this.ops[this.index], "insert op");
+    const op = defined(this.ops[this.index]);
     const remaining = opLength(op) - this.offset;
     const take = Math.min(remaining, max);
     let piece: DeltaOp;

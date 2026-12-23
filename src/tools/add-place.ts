@@ -123,14 +123,15 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
           "This trip has no associated geo and no existing places. Add a place via the Wanderlog UI first.",
         );
       }
-      const query = defined(args.place, "place");
+      const query = defined(args.place);
       const predictions = await ctx.rest.searchPlacesAutocomplete({
         input: query,
         sessionToken: crypto.randomUUID(),
         location: { latitude: center.lat, longitude: center.lng },
         radius: 15000,
       });
-      if (predictions.length === 0) {
+      const [topPrediction] = predictions;
+      if (topPrediction === undefined) {
         throw new WanderlogError(
           `No place found matching "${query}" near ${entry.snapshot.title}`,
           "place_not_found",
@@ -143,7 +144,6 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
           },
         );
       }
-      const topPrediction = defined(predictions[0], "prediction");
       detail = await ctx.rest.getPlaceDetails(topPrediction.place_id);
     }
     const imageKeys = await ctx.rest.getPlacePhotos(detail);
@@ -192,7 +192,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         if (sectionIndex < 0) {
           throw new WanderlogError("Target section moved or was removed", "stale_target");
         }
-        const section = defined(lockedEntry.snapshot.itinerary.sections[sectionIndex], "section");
+        const section = defined(lockedEntry.snapshot.itinerary.sections[sectionIndex]);
         const block = buildPlaceBlock(detail, userId);
         const blockPath = ["itinerary", "sections", sectionIndex, "blocks", section.blocks.length];
         const insertOps: Json0Op[] = [{ p: blockPath, li: block }];

@@ -224,7 +224,7 @@ export function findBlockById(
         sectionIndex,
         blockIndex,
         section,
-        block: defined(section.blocks[blockIndex], "block"),
+        block: defined(section.blocks[blockIndex]),
       };
     }
   }
@@ -551,13 +551,7 @@ export function sectionInsertOp(
   const index = sections.findIndex((s) => s.type === sectionType);
   if (index >= 0) {
     return {
-      p: [
-        "itinerary",
-        "sections",
-        index,
-        "blocks",
-        defined(sections[index], "section").blocks.length,
-      ],
+      p: ["itinerary", "sections", index, "blocks", defined(sections[index]).blocks.length],
       li: block,
     };
   }
@@ -629,14 +623,15 @@ export async function resolveEndpointPlace(
     location: { latitude: center.lat, longitude: center.lng },
     radius: 15000,
   });
-  if (predictions.length === 0) {
+  const [prediction] = predictions;
+  if (prediction === undefined) {
     throw new WanderlogError(
       `No place found matching "${query}" near ${trip.title}`,
       "place_not_found",
       "Try a more specific name or check the spelling.",
     );
   }
-  return ctx.rest.getPlaceDetails(defined(predictions[0], "prediction").place_id);
+  return ctx.rest.getPlaceDetails(prediction.place_id);
 }
 
 /** Build a checklist block with pre-populated items. */
@@ -736,7 +731,7 @@ export function buildNoteReplaceDelta(existing: QuillDelta | undefined, note: st
   if (deleteLen > 0) ops.unshift({ delete: deleteLen });
   if (!keepsTerminator) return ops;
 
-  const terminator = defined(ops.pop(), "note terminator");
+  const terminator = defined(ops.pop());
   const text = terminator.insert as string;
   if (text.length > 1) ops.push({ ...terminator, insert: text.slice(0, -1) });
 

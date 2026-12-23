@@ -49,7 +49,7 @@ export async function removeJournal(ctx: AppContext, args: Args): Promise<ToolRe
           ),
         };
       }
-      const { index, stop } = defined(matches[0], "journal match");
+      const { index, stop } = defined(matches[0]);
       const stopId = stop.id;
       const ops: Json0Op[] = [{ p: ["itinerary", "journal", "stops", index], ld: stop }];
       await submit(ops);

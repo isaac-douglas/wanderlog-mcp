@@ -55,7 +55,7 @@ export interface NoteBlock {
 
 export interface ChecklistItem {
   id: number;
-  checked: boolean;
+  checked?: boolean | null;
   text?: QuillDelta;
 }
 

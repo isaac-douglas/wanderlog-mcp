@@ -277,10 +277,11 @@ function inc(map: Record<string, number>, key: string | undefined): void {
 }
 
 function quartileBuckets(prices: number[]): HotelPriceBucket[] {
-  if (prices.length === 0) return [];
   const sorted = [...prices].sort((a, b) => a - b);
   const n = sorted.length;
-  const min = defined(sorted[0], "price");
+  // An amount may be null on the wire, which the buckets pass through
+  const [min] = sorted;
+  if (min === undefined) return [];
   const q1 = sorted[Math.floor(n * 0.25)] ?? min;
   const q2 = sorted[Math.floor(n * 0.5)] ?? min;
   const q3 = sorted[Math.floor(n * 0.75)] ?? min;
@@ -365,9 +366,11 @@ export async function resolveGeo(
       alternative_geos: [],
     };
   }
-  const destination = defined(args.destination, "destination");
+  const destination = defined(args.destination);
   const candidates = await ctx.rest.geoAutocomplete(destination);
-  if (candidates.length === 0) {
+  const ranked = [...candidates].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+  const [top] = ranked;
+  if (top === undefined) {
     throw new WanderlogError(`No geo found matching "${destination}"`, "destination_not_found", {
       hint: "Try a more specific name (include the country) or pass an explicit geo_id from a prior search.",
       followUps: [
@@ -375,8 +378,6 @@ export async function resolveGeo(
       ],
     });
   }
-  const ranked = [...candidates].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
-  const top = defined(ranked[0], "geo");
   const alternatives = ranked.slice(1, 3).map((c) => ({
     geo_id: c.id,
     name: c.name,
@@ -441,6 +442,13 @@ function applied(args: SearchHotelsArgs): Record<string, unknown> {
   return out;
 }
 
+/** An offer without its metadata fields, to keep concise output small. */
+function conciseOffer(offer: HotelOffer) {
+  const { name, url, rating, rating_count, price_min, price_max, currency, location, deals } =
+    offer;
+  return { name, url, rating, rating_count, price_min, price_max, currency, location, deals };
+}
+
 export async function searchHotels(ctx: AppContext, args: SearchHotelsArgs): Promise<ToolResult> {
   return runTool(async () => {
     const norm = validateArgs(args);
@@ -470,19 +478,7 @@ export async function searchHotels(ctx: AppContext, args: SearchHotelsArgs): Pro
     const currency = norm.currency ?? projected[0]?.currency ?? ctx.config.defaultCurrency ?? "USD";
 
     const format = norm.response_format ?? "concise";
-    const offersForWire =
-      format === "concise"
-        ? sliced.map(
-            ({
-              amenities: _a,
-              hotel_class: _hc,
-              lodging_type: _lt,
-              accommodation_type: _at,
-              thumbnail: _t,
-              ...rest
-            }) => rest,
-          )
-        : sliced;
+    const offersForWire = format === "concise" ? sliced.map(conciseOffer) : sliced;
 
     const result: HotelSearchResult = {
       geo,

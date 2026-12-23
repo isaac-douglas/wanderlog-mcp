@@ -123,6 +123,40 @@ describe("setChecklistItem", () => {
     expect(submittedOps).toEqual([]);
   });
 
+  // Real items can hold null, or nothing, where the types once promised a boolean
+  function tripWithRawChecked(raw: null | undefined): TripPlan {
+    const trip = structuredClone(checklistTrip);
+    const block = must(must(trip.itinerary.sections[2]).blocks[2]);
+    if (!isChecklistBlock(block)) throw new Error("not a checklist");
+    const item = must(block.items[1]);
+    if (raw === null) item.checked = null;
+    else delete item.checked;
+    return trip;
+  }
+  const rawPath = ["itinerary", "sections", 2, "blocks", 2, "items", 1, "checked"];
+
+  it("treats a null checked as already unticked", async () => {
+    const { ctx, submittedOps } = makeContext(tripWithRawChecked(null));
+    const args = { trip_key: "k", item: "comfortable shoes", checked: false };
+    const res = await setChecklistItem(ctx, args);
+    expect(must(res.content[0]).text).toContain("already unticked");
+    expect(submittedOps).toEqual([]);
+  });
+
+  it("ticks a null checked, sending the stored null as od", async () => {
+    const { ctx, entry, submittedOps } = makeContext(tripWithRawChecked(null));
+    await setChecklistItem(ctx, { trip_key: "k", item: "comfortable shoes", checked: true });
+    expect(submittedOps).toStrictEqual([[{ p: rawPath, od: null, oi: true }]]);
+    expect(itemChecked(entry.snapshot, 2, 2, 1)).toBe(true);
+  });
+
+  it("writes a missing checked without an od", async () => {
+    const { ctx, entry, submittedOps } = makeContext(tripWithRawChecked(undefined));
+    await setChecklistItem(ctx, { trip_key: "k", item: "comfortable shoes", checked: false });
+    expect(submittedOps).toStrictEqual([[{ p: rawPath, oi: false }]]);
+    expect(itemChecked(entry.snapshot, 2, 2, 1)).toBe(false);
+  });
+
   it("returns numbered previews and does not mutate when ambiguous", async () => {
     const { ctx, submittedOps } = makeContext(tripWithSecondChecklist());
     const res = await setChecklistItem(ctx, { trip_key: "k", item: "pack" });

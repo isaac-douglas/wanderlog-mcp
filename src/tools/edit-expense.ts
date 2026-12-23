@@ -188,7 +188,7 @@ export async function editExpense(ctx: AppContext, args: Args): Promise<ToolResu
           ),
         };
       }
-      const { index, expense } = defined(matches[0], "expense match");
+      const { index, expense } = defined(matches[0]);
       const { ops, changes } = buildEditOps(expense, index, args);
       if (ops.length === 0) {
         return {

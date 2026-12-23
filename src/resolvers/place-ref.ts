@@ -65,15 +65,15 @@ export function parseOrdinal(ref: string): ParsedOrdinal | null {
 
   const numMatch = /^(\d+)(?:st|nd|rd|th)\s+(.+)$/.exec(ref);
   if (numMatch) {
-    const n = Number.parseInt(defined(numMatch[1], "ordinal"), 10);
-    if (n >= 1) return { position: n, rest: defined(numMatch[2], "ref").trim() };
+    const n = Number.parseInt(defined(numMatch[1]), 10);
+    if (n >= 1) return { position: n, rest: defined(numMatch[2]).trim() };
   }
 
   const wordMatch = /^([a-z]+)\s+(.+)$/.exec(ref);
   if (wordMatch) {
-    const word = defined(wordMatch[1], "ordinal word");
+    const word = defined(wordMatch[1]);
     const n = WORD_ORDINALS[word];
-    if (n !== undefined) return { position: n, rest: defined(wordMatch[2], "ref").trim() };
+    if (n !== undefined) return { position: n, rest: defined(wordMatch[2]).trim() };
   }
 
   return null;
@@ -124,7 +124,7 @@ export function resolvePlaceRef(trip: TripPlan, ref: string): PlaceRefResult {
     if (index < 0 || index >= candidates.length) {
       return { kind: "none" };
     }
-    return { kind: "unique", match: defined(candidates[index], "candidate") };
+    return { kind: "unique", match: defined(candidates[index]) };
   }
 
   return finalize(candidates);

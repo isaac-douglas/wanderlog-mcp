@@ -3,18 +3,18 @@ import { defined, nonEmpty } from "../../src/guards.js";
 
 describe("defined", () => {
   it("returns any value that is there, falsy ones included", () => {
-    expect(defined(0, "count")).toBe(0);
-    expect(defined("", "text")).toBe("");
-    expect(defined(false, "flag")).toBe(false);
+    expect(defined(0)).toBe(0);
+    expect(defined("")).toBe("");
+    expect(defined(false)).toBe(false);
   });
 
-  it("names what is missing", () => {
+  it("throws when there is no value", () => {
     expect(() => {
-      defined(undefined, "day section");
-    }).toThrow("Missing day section");
+      defined(undefined);
+    }).toThrow("Missing a value the code relies on");
     expect(() => {
-      defined(null, "day section");
-    }).toThrow("Missing day section");
+      defined(null);
+    }).toThrow("Missing a value the code relies on");
   });
 });
 
