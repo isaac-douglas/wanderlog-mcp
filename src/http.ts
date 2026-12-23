@@ -2,13 +2,14 @@
 import { createHash } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
-import type { Request, Response } from "express";
+import { hostHeaderValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
+import type { NextFunction, Request, Response } from "express";
 import { normalizeCookie, type Config } from "./config.js";
 import { RestClient } from "./transport/rest.js";
 import { ShareDBPool } from "./transport/sharedb.js";
 import { TripCache } from "./cache/trip-cache.js";
 import type { AppContext } from "./context.js";
-import { WanderlogError, loginFailureStatus } from "./errors.js";
+import { WanderlogAuthError, WanderlogError, loginFailureStatus } from "./errors.js";
 import { buildServer } from "./server.js";
 import { nonEmpty } from "./guards.js";
 import { writesSettled } from "./lifecycle.js";
@@ -23,6 +24,21 @@ interface CachedContext {
 const CTX_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const ctxCache = new Map<string, CachedContext>();
 const ctxPending = new Map<string, Promise<AppContext>>();
+const MAX_CONTEXTS = 100;
+
+/** Cookies Wanderlog lately refused, so that repeating one does not ask it again. */
+const refusedLogins = new Map<string, { until: number; error: WanderlogAuthError }>();
+const REFUSED_TTL_MS = 60_000;
+const MAX_REFUSED = 1000;
+
+/** Forgets the oldest entries until no more than `max` are left. */
+function trim<Value>(map: Map<string, Value>, max: number, dropped?: (value: Value) => void) {
+  for (const [key, value] of map) {
+    if (map.size <= max) return;
+    map.delete(key);
+    dropped?.(value);
+  }
+}
 
 function hashCookie(cookie: string): string {
   return createHash("sha256").update(cookie).digest("hex").slice(0, 16);
@@ -48,8 +64,15 @@ async function getOrCreateContext(cookieRaw: string): Promise<AppContext> {
   const cached = ctxCache.get(key);
   if (cached) {
     cached.lastUsed = Date.now();
+    // Keeps the map in the order of last use
+    ctxCache.delete(key);
+    ctxCache.set(key, cached);
     return cached.ctx;
   }
+
+  const refused = refusedLogins.get(key);
+  if (refused && Date.now() < refused.until) throw refused.error;
+  refusedLogins.delete(key);
 
   // Deduplicate concurrent requests for the same cookie
   const pending = ctxPending.get(key);
@@ -68,10 +91,20 @@ async function getOrCreateContext(cookieRaw: string): Promise<AppContext> {
     const pool = new ShareDBPool(config);
     const tripCache = new TripCache(rest, pool);
 
-    const user = await rest.getUser();
+    const user = await rest.getUser().catch((err: unknown) => {
+      // Only a refusal: an outage says nothing about the cookie
+      if (err instanceof WanderlogAuthError) {
+        refusedLogins.set(key, { until: Date.now() + REFUSED_TTL_MS, error: err });
+        trim(refusedLogins, MAX_REFUSED);
+      }
+      throw err;
+    });
     const ctx: AppContext = { config, rest, pool, tripCache, userId: user.id, authenticated: true };
 
     ctxCache.set(key, { ctx, lastUsed: Date.now() });
+    trim(ctxCache, MAX_CONTEXTS, (entry) => {
+      entry.ctx.pool.closeAll();
+    });
     return ctx;
   })();
 
@@ -96,10 +129,71 @@ function extractCookie(req: Pick<Request, "headers" | "url">): string | null {
   return nonEmpty(new URL(req.url, "http://localhost").searchParams.get("token")) ?? null;
 }
 
+// --- what a request must pass before it is served ---
+
+// Time to receive a request, not to answer it
+const HEADERS_TIMEOUT_MS = 15_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+const LOCAL_HOSTNAMES = ["localhost", "127.0.0.1", "[::1]"];
+
+/** A comma-separated environment variable. */
+function listed(name: string): string[] {
+  return (process.env[name] ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Browsers name the page a request comes from. Other sites are refused, as the MCP spec asks,
+ * against DNS rebinding. Clients that are not browsers send no Origin.
+ */
+function checkOrigin(allowed: string[]) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const { origin } = req.headers;
+    if (
+      origin === undefined ||
+      allowed.includes(origin) ||
+      (URL.canParse(origin) && LOCAL_HOSTNAMES.includes(new URL(origin).hostname))
+    ) {
+      next();
+      return;
+    }
+    sendError(res, 403, "Requests from this Origin are not allowed");
+  };
+}
+
+function sendError(res: Response, status: number, message: string, code = -32000): void {
+  res.status(status).json({ jsonrpc: "2.0", error: { code, message }, id: null });
+}
+
+const BODY_ERRORS = new Map([
+  [400, "Request body is not valid JSON"],
+  [413, "Request body is too large"],
+]);
+
+/** In place of Express's own error page, which carries the stack trace. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express tells an error handler by its four parameters
+function answerError(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
+  const { status } = err as { status?: unknown };
+  const message = typeof status === "number" ? BODY_ERRORS.get(status) : undefined;
+  if (typeof status === "number" && message !== undefined) {
+    sendError(res, status, message);
+    return;
+  }
+  console.error("[wanderdog] error handling request:", err);
+  sendError(res, 500, "Internal server error", -32603);
+}
+
 // --- HTTP server ---
 
 function main() {
-  const app = createMcpExpressApp({ host: "0.0.0.0" });
+  // Every interface by default, as a container must
+  const host = process.env["HOST"] ?? "0.0.0.0";
+  const app = createMcpExpressApp({ host });
+  app.use("/mcp", checkOrigin(listed("WANDERLOG_ALLOWED_ORIGINS")));
+  const hosts = listed("WANDERLOG_ALLOWED_HOSTS");
+  if (hosts.length > 0) app.use("/mcp", hostHeaderValidation(hosts));
 
   // All MCP methods (POST, GET, DELETE) go through auth + transport so
   // the transport itself decides what's allowed per the spec.
@@ -138,6 +232,14 @@ function main() {
     // No sessionIdGenerator: stateless, one transport per request
     const transport = new StreamableHTTPServerTransport({});
 
+    // Before handling: a GET stream is only handled once it has closed
+    res.on("close", () => {
+      // An unhandled rejection here would take down every user's session
+      Promise.all([transport.close(), server.close()]).catch((error: unknown) => {
+        console.error("[wanderdog] error closing request:", error);
+      });
+    });
+
     try {
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
@@ -151,13 +253,6 @@ function main() {
         });
       }
     }
-
-    res.on("close", () => {
-      // An unhandled rejection here would take down every user's session
-      Promise.all([transport.close(), server.close()]).catch((error: unknown) => {
-        console.error("[wanderdog] error closing request:", error);
-      });
-    });
   };
 
   app.post("/mcp", handleMcp);
@@ -169,10 +264,21 @@ function main() {
     res.status(200).json({ status: "ok" });
   });
 
+  app.use(answerError);
+
   const port = parseInt(process.env["PORT"] ?? "3000", 10);
-  app.listen(port, "0.0.0.0", () => {
-    console.log(`[wanderdog] HTTP server listening on 0.0.0.0:${String(port)}`);
+  const address = `${host}:${String(port)}`;
+  const server = app.listen(port, host, (error?: Error) => {
+    // Express hands a failure to listen to this callback
+    if (error) {
+      console.error(`[wanderdog] fatal: cannot listen on ${address}: ${error.message}`);
+      process.exit(1);
+    } else {
+      console.log(`[wanderdog] HTTP server listening on ${address}`);
+    }
   });
+  server.headersTimeout = HEADERS_TIMEOUT_MS;
+  server.requestTimeout = REQUEST_TIMEOUT_MS;
 
   const shutdown = async (signal: string) => {
     console.log(`[wanderdog] ${signal} received, shutting down`);

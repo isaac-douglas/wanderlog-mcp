@@ -221,8 +221,7 @@ describe("HTTP server startup", () => {
     expect(logs.error).toEqual(["[wanderdog] fatal: bare"]);
   });
 
-  // Express 5 hands listen errors to the callback, which ignores them
-  it.fails("exits 1 instead of claiming to listen when the port is taken", async () => {
+  it("exits 1 instead of claiming to listen when the port is taken", async () => {
     const holder = createServer();
     await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));
     forcedPort = (holder.address() as AddressInfo).port;
@@ -232,6 +231,11 @@ describe("HTTP server startup", () => {
 
       expect(exits).toEqual([1]);
       expect(logs.log).toEqual([]);
+      expect(logs.error).toEqual([
+        expect.stringMatching(
+          /^\[wanderdog\] fatal: cannot listen on 0\.0\.0\.0:\d+: .*EADDRINUSE/,
+        ),
+      ]);
     } finally {
       holder.close();
     }
@@ -569,8 +573,7 @@ describe("HTTP MCP requests", () => {
     expect(logs.error[0]).toMatch(/^\[wanderdog\] error closing request: Error: stuck/);
   });
 
-  // handleRequest only returns once the stream ends, after "close" has already fired
-  it.fails("closes the server of a GET stream the client drops", async () => {
+  it("closes the server of a GET stream the client drops", async () => {
     const closeServer = vi.spyOn(McpServer.prototype, "close");
     const dropped = new Promise((resolve) => {
       must(server).once("request", (_req, res: ServerResponse) => res.once("close", resolve));
@@ -584,8 +587,174 @@ describe("HTTP MCP requests", () => {
 
     abort.abort();
     await dropped;
-    await new Promise((resolve) => setImmediate(resolve));
-
-    expect(closeServer).toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(closeServer).toHaveBeenCalled();
+    });
   });
+});
+
+/** Sends a request whose Host and Origin fetch would not let us choose. */
+function raw(
+  path: string,
+  headers: Record<string, string>,
+  body = callTool("wanderlog_list_trips"),
+): Promise<{ status: number | undefined; text: string }> {
+  return new Promise((resolve) => {
+    const request = httpRequest(
+      `${base}${path}`,
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/json, text/event-stream",
+          Authorization: `Bearer ${SESSION_SECRET}`,
+          "Content-Type": "application/json",
+          ...headers,
+        },
+      },
+      (res) => {
+        let text = "";
+        res.on("data", (chunk: Buffer) => (text += chunk.toString()));
+        res.on("end", () => {
+          resolve({ status: res.statusCode, text });
+        });
+      },
+    );
+    request.end(body);
+  });
+}
+
+const refusal = (message: string) => JSON.stringify(failure(message));
+
+describe("HTTP hardening", () => {
+  it.each(["https://evil.example", "null", "http://localhost.evil.example"])(
+    "refuses a request from the web page at %s, before signing in",
+    async (origin) => {
+      await start();
+
+      await expect(raw("/mcp", { Origin: origin })).resolves.toEqual({
+        status: 403,
+        text: refusal("Requests from this Origin are not allowed"),
+      });
+      expect(logins()).toBe(0);
+    },
+  );
+
+  it.each([
+    "http://localhost:6274",
+    "http://127.0.0.1",
+    "https://[::1]:8443",
+    "https://app.example",
+    "https://other.example",
+  ])("accepts a request from %s", async (origin) => {
+    vi.stubEnv("WANDERLOG_ALLOWED_ORIGINS", " https://app.example, https://other.example ,");
+    await start();
+
+    await expect(raw("/mcp", { Origin: origin })).resolves.toMatchObject({ status: 200 });
+  });
+
+  it("answers only the named hosts when some are named, but its health check to all", async () => {
+    vi.stubEnv("WANDERLOG_ALLOWED_HOSTS", "mcp.example,127.0.0.1");
+    await start();
+
+    await expect(raw("/mcp", { Host: "rebound.example" })).resolves.toMatchObject({ status: 403 });
+    await expect(raw("/mcp", { Host: "mcp.example" })).resolves.toMatchObject({ status: 200 });
+    await expect(raw("/health", { Host: "anything.example" })).resolves.toMatchObject({
+      status: 404,
+    });
+    const health = await fetch(`${base}/health`);
+    expect(health.status).toBe(200);
+  });
+
+  it("binds the address asked for", async () => {
+    vi.stubEnv("HOST", "127.0.0.1");
+    await start();
+
+    expect(listenArgs).toEqual([3000, "127.0.0.1"]);
+    expect(logs.log).toEqual(["[wanderdog] HTTP server listening on 127.0.0.1:3000"]);
+  });
+
+  it.each([
+    ["not JSON", "{nope", 400, "Request body is not valid JSON"],
+    ["too large", JSON.stringify("x".repeat(200_000)), 413, "Request body is too large"],
+  ])("says, and nothing more, that a body is %s", async (_case, body, status, message) => {
+    await start();
+
+    await expect(raw("/mcp", {}, body)).resolves.toEqual({ status, text: refusal(message) });
+    expect(logs.error).toEqual([]);
+  });
+
+  it("shows no stack when a request fails before it is handled", async () => {
+    await start();
+    vi.spyOn(McpServer.prototype, "registerTool").mockImplementation(() => {
+      throw new Error("kaput");
+    });
+
+    await expect(raw("/mcp", {})).resolves.toEqual({
+      status: 500,
+      text: JSON.stringify(internalError),
+    });
+    expect(logs.error).toEqual([
+      expect.stringMatching(/^\[wanderdog\] error handling request: Error: kaput/),
+    ]);
+  });
+
+  it("limits how long a request may take to arrive", async () => {
+    await start();
+
+    expect([must(server).headersTimeout, must(server).requestTimeout]).toEqual([15_000, 30_000]);
+  });
+
+  const remove = (cookie: string) =>
+    send("/mcp", { method: "DELETE", auth: `Bearer s%3A${cookie}` });
+
+  it("asks Wanderlog about a refused cookie once a minute", async () => {
+    await start();
+
+    const first = await remove("stale");
+    await vi.advanceTimersByTimeAsync(59_999);
+    await expect(remove("stale")).resolves.toEqual(first);
+    expect([first.status, logins()]).toEqual([403, 1]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await remove("stale");
+    expect(logins()).toBe(2);
+  });
+
+  it("remembers no more than a thousand refused cookies", async () => {
+    const { RestClient } = await import("../../src/transport/rest.js");
+    const { WanderlogAuthError } = await import("../../src/errors.js");
+    const getUser = vi
+      .spyOn(RestClient.prototype, "getUser")
+      .mockRejectedValue(new WanderlogAuthError());
+    await start();
+
+    for (let i = 0; i <= 1000; i++) await remove(String(i));
+    getUser.mockClear();
+    await remove("1");
+    expect(getUser).not.toHaveBeenCalled();
+    await remove("0");
+    expect(getUser).toHaveBeenCalledOnce();
+  }, 60_000);
+
+  it("keeps at most a hundred sessions, dropping the one unused longest", async () => {
+    const { RestClient } = await import("../../src/transport/rest.js");
+    const { ShareDBPool } = await import("../../src/transport/sharedb.js");
+    const getUser = vi
+      .spyOn(RestClient.prototype, "getUser")
+      .mockResolvedValue({ id: 1, username: "u" });
+    const closeAll = vi.spyOn(ShareDBPool.prototype, "closeAll");
+    await start();
+
+    for (let i = 0; i < 100; i++) await remove(String(i));
+    await remove("0");
+    expect(closeAll).not.toHaveBeenCalled();
+    await remove("100");
+    expect(closeAll).toHaveBeenCalledOnce();
+
+    getUser.mockClear();
+    await remove("0");
+    expect(getUser).not.toHaveBeenCalled();
+    await remove("1");
+    expect(getUser).toHaveBeenCalledOnce();
+  }, 60_000);
 });

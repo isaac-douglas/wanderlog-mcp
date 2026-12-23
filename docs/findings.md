@@ -8,7 +8,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes, in this order: `{ops}` rich text ignored; duplicate and conflicting ops; write verification; the rest.
 4. Remaining gaps (#2-#5, #8, #9, #11-#15).
-5. MCP: HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
+5. MCP: shorter instructions, `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
 
@@ -85,8 +85,14 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 ## Bugs found while covering entry points (marked `it.fails`)
 
-- http.ts:169 port in use logs "listening" instead of failing; http.ts:151 dropped GET stream never closes its server/transport
 - stored note containing `retain` renders {insert: undefined}
+
+## HTTP mode: decisions before it is hosted
+
+- It binds every interface unless `HOST` says otherwise, and takes any `Host` unless `WANDERLOG_ALLOWED_HOSTS` names them.
+- A cookie is accepted as `?token=`, which proxies and access logs record.
+- No limit on failed logins per client: each new cookie costs one request to Wanderlog. A limit needs to know which proxy header to trust.
+- No limit on requests or open GET streams per login. The server never writes to such a stream, so it could answer 405.
 
 ## Refusals, 2026-12-23
 

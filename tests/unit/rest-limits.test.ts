@@ -301,6 +301,19 @@ describe("cancellation", () => {
     },
   );
 
+  it("does not wait to retry a call cancelled as the reply came in", async () => {
+    const caller = new AbortController();
+    fetchSpy.mockImplementation(() => {
+      caller.abort();
+      return answers(503)();
+    });
+    const seen = watch(under(caller.signal, () => client.listTrips()));
+    await pass(0);
+
+    expect([sent(), seen.error?.code]).toEqual([1, "cancelled"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("ends the wait before a retry", async () => {
     fetchSpy.mockImplementation(answers(503));
     const caller = new AbortController();
