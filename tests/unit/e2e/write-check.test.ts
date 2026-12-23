@@ -1,0 +1,370 @@
+// What a write tool says, and what ends up in the trip, when the service misbehaves.
+import { describe, expect, it, vi } from "vitest";
+import { startWorld, until } from "../../support/harness.ts";
+import type { FetchMode } from "../../support/fake-wanderlog.ts";
+import { must } from "../../support/must.ts";
+import {
+  addedNote,
+  blocksOf,
+  CATALOG,
+  KEY,
+  lisbonTrip,
+  newPlaceBlock,
+  noteBlock,
+  S,
+} from "../../support/trips.ts";
+import type { TripPlan } from "../../../src/types.ts";
+
+const trip_key = KEY;
+const untouched = lisbonTrip();
+
+async function world() {
+  const w = await startWorld(lisbonTrip());
+  w.fake.places = CATALOG;
+  // Warm, so that what a test injects meets the write and not the first subscribe
+  await w.call("wanderlog_get_trip", { trip_key });
+  return w;
+}
+
+type W = Awaited<ReturnType<typeof world>>;
+
+const addNote = (w: W) => w.call("wanderlog_add_note", { trip_key, text: "Ours", day: "day 2" });
+const added = { isError: false, text: 'Added note "Ours" to day 2026-05-04 in "Lisbon Getaway".' };
+const look =
+  "\n\nLook at the trip with wanderlog_get_trip before trying again, so the change is not made twice.";
+const unconfirmed = {
+  isError: true,
+  text: `Could not confirm that Wanderlog saved this change.${look}`,
+};
+const notSaved = {
+  isError: true,
+  text: "Wanderlog did not save this change.\n\nIt is safe to try again.",
+};
+const twice = {
+  isError: true,
+  text: "Wanderlog seems to have saved this change twice.\n\nCheck the trip with wanderlog_get_trip and remove the extra copy.",
+};
+
+const ourNote = (t: TripPlan) => void blocksOf(t, S.day2).push(addedNote("Ours"));
+const theirNote = (section: number) => [
+  { p: ["itinerary", "sections", section, "blocks", 0], li: noteBlock(900, "Theirs\n") },
+];
+const withTheirs = (section: number) => (t: TripPlan) =>
+  void blocksOf(t, section).unshift(noteBlock(900, "Theirs\n"));
+
+/** Another editor commits something we have not been told of, so our write races it. */
+const unheard = (w: W, section: number = S.food) => {
+  w.fake.editAsOtherClient(KEY, theirNote(section), 0);
+};
+
+/** Shortens the fetch timeout, and lets the test fire the ack timeout itself. */
+function holdTimeouts(): { expire: () => void } {
+  const real = globalThis.setTimeout;
+  let fire: (() => void) | undefined;
+  // Extra arguments are passed on: fetch's own timers depend on them
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(
+    (fn: () => void, ms?: number, ...args: []) => {
+      if (ms === 10_000) fire ??= fn;
+      return real(fn, ms === 3_000 ? 20 : ms, ...args);
+    },
+  );
+  return {
+    expire: () => {
+      must(fire)();
+    },
+  };
+}
+
+describe("an ordinary write", () => {
+  it("is checked against the op log alone: one fetch, no new snapshot", async () => {
+    const w = await world();
+
+    expect(await addNote(w)).toEqual(added);
+
+    expect([w.fake.fetchCount, w.fake.subscribeCount, w.fake.ops.length]).toEqual([1, 1, 1]);
+  });
+});
+
+describe("a write the server answers wrongly", () => {
+  it("is made again when an ack hid its loss and another editor was writing", async () => {
+    const w = await world();
+    unheard(w);
+    w.fake.loseNextOp("snapshot");
+
+    expect(await addNote(w)).toEqual(added);
+
+    w.expectTrip(untouched, (t) => {
+      withTheirs(S.food)(t);
+      ourNote(t);
+    });
+    expect(w.fake.ops.map((op) => op.seq)).toEqual([1, 1]);
+    await w.expectInSync(KEY);
+  });
+
+  // Known limit: the log has it, nobody else was writing, and only reading the whole trip
+  // after every write would show that the trip does not
+  it.fails("notices a write lost from the trip but not from the log", async () => {
+    const w = await world();
+    w.fake.loseNextOp("snapshot");
+
+    await addNote(w);
+
+    w.expectTrip(untouched, ourNote);
+  });
+
+  it("is not made again when only the log lost it", async () => {
+    const w = await world();
+    w.fake.loseNextOp("log");
+
+    expect(await addNote(w)).toEqual(added);
+
+    w.expectTrip(untouched, ourNote);
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  it.each<[string, (w: W) => void]>([
+    [
+      "the log has it twice",
+      (w) => {
+        w.fake.storeNextOpTwice({ inLog: true });
+      },
+    ],
+    [
+      "the trip has it twice and another editor was writing",
+      (w) => {
+        unheard(w);
+        w.fake.storeNextOpTwice();
+      },
+    ],
+  ])("says so when %s", async (_case, arrange) => {
+    const w = await world();
+    arrange(w);
+
+    expect(await addNote(w)).toEqual(twice);
+  });
+
+  it("claims nothing when a lost write is followed by another editor's", async () => {
+    const w = await world();
+    unheard(w);
+    w.fake.loseNextOp("snapshot");
+    const real = w.ctx.tripCache.refresh.bind(w.ctx.tripCache);
+    vi.spyOn(w.ctx.tripCache, "refresh").mockImplementation((key, entry) => {
+      unheard(w, S.sights);
+      return real(key, entry);
+    });
+
+    expect(await addNote(w)).toEqual(unconfirmed);
+
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  it("gives up after sending twice", async () => {
+    const w = await world();
+    w.fake.dropOnNextOp({ applied: false });
+    w.fake.dropOnNextOp({ applied: false });
+
+    expect(await addNote(w)).toEqual(notSaved);
+
+    expect(w.fake.ops).toHaveLength(2);
+    w.expectTrip(untouched);
+  });
+
+  it("does not send again when what it would change has changed", async () => {
+    const w = await world();
+    w.fake.editAsOtherClient(
+      KEY,
+      [{ p: ["itinerary", "sections", S.places, "blocks", 2], li: noteBlock(900, "Theirs\n") }],
+      0,
+    );
+    w.fake.dropOnNextOp({ applied: false });
+
+    expect(
+      await w.call("wanderlog_reorder_places", {
+        trip_key,
+        place_ref: "Aquarium",
+        section: "Places to visit",
+        position: 1,
+      }),
+    ).toEqual(notSaved);
+
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  it("claims nothing when the very field was changed by someone else", async () => {
+    const w = await world();
+    w.fake.editAsOtherClient(
+      KEY,
+      [{ p: ["itinerary", "sections", S.day2, "heading"], od: "", oi: "Theirs" }],
+      0,
+    );
+    w.fake.dropOnNextOp({ applied: false });
+
+    expect(
+      await w.call("wanderlog_rename_day", { trip_key, day: "day 2", heading: "Ours" }),
+    ).toEqual(unconfirmed);
+
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  it("claims nothing when the trip cannot be read after a cut connection", async () => {
+    const w = await world();
+    vi.spyOn(w.ctx.tripCache, "refresh").mockRejectedValue(new Error("socket details"));
+    w.fake.dropOnNextOp({ applied: false });
+
+    expect(await addNote(w)).toEqual(unconfirmed);
+  });
+
+  it("repeats a rejection that stands after a second try among other writers", async () => {
+    const w = await world();
+    unheard(w);
+    w.fake.rejectNextOp("Nope");
+    w.fake.rejectNextOp("Nope again");
+
+    expect(await addNote(w)).toEqual({ isError: true, text: "Nope again" });
+
+    expect(w.fake.ops).toHaveLength(2);
+    w.expectTrip(untouched, withTheirs(S.food));
+  });
+
+  it("says only part was saved when a later step of the same call fails", async () => {
+    const w = await world();
+    w.fake.beforeNextOp(() => undefined);
+    w.fake.rejectNextOp("Nope");
+
+    expect(
+      await w.call("wanderlog_add_place", { trip_key, place: "market", day: "day 2", note: "x" }),
+    ).toEqual({
+      isError: true,
+      text: "Only part of the change was saved: Nope\n\nCheck the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.",
+    });
+    w.expectTrip(untouched, (t) => void blocksOf(t, S.day2).push(newPlaceBlock("Time Out Market")));
+  });
+});
+
+describe("a server that does not answer the fetch", () => {
+  const modes: FetchMode[] = ["silent", "error", "bare", "close", "snapshot"];
+
+  it.each(modes)("never makes a good write fail (%s)", async (mode) => {
+    holdTimeouts();
+    const w = await world();
+    w.fake.fetchMode = mode;
+
+    for (let i = 0; i < 4; i++) expect(await addNote(w)).toEqual(added);
+
+    expect(w.fake.ops).toHaveLength(4);
+    expect(w.fake.fetchCount).toBe(3);
+    expect(blocksOf(w.fake.trip(KEY), S.day2)).toHaveLength(4);
+  });
+
+  it("still reads the trip after trouble, and reports what is there", async () => {
+    const w = await world();
+    w.fake.fetchMode = "error";
+    unheard(w);
+
+    expect(await addNote(w)).toEqual(added);
+
+    expect(w.fake.subscribeCount).toBe(2);
+    await w.expectInSync(KEY);
+  });
+
+  it("claims nothing when an acked write among others' is not there", async () => {
+    const w = await world();
+    w.fake.fetchMode = "error";
+    unheard(w);
+    w.fake.loseNextOp();
+
+    expect(await addNote(w)).toEqual(unconfirmed);
+
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  it("sends again after a lost ack once the trip shows the write is missing", async () => {
+    const w = await world();
+    w.fake.fetchMode = "error";
+    const timers = holdTimeouts();
+    w.fake.ignoreNextOp({ applied: false });
+
+    const pending = addNote(w);
+    await until(() => w.fake.ops.length === 1);
+    timers.expire();
+
+    expect(await pending).toEqual(added);
+    w.expectTrip(untouched, ourNote);
+  });
+});
+
+// Each of these tools checks its own result, which another editor's change must not upset
+describe("moving and reordering while someone else edits the same list", () => {
+  it.each<[string, Record<string, unknown>, number]>([
+    ["wanderlog_move_block", { block: "Jeronimos", before: "Belem Tower" }, S.day1],
+    ["wanderlog_move_place", { place_ref: "Belem Tower", target_section: "Food" }, S.food],
+    [
+      "wanderlog_reorder_places",
+      { place_ref: "Aquarium", section: "Places to visit", position: 1 },
+      S.places,
+    ],
+    ["wanderlog_sort_day", { day: "day 1" }, S.day1],
+    ["wanderlog_remove_place", { place_ref: "Aquarium" }, S.places],
+    [
+      "wanderlog_annotate_place",
+      { place: "Belem Tower", note: "Closed Mondays", start_time: "16:00" },
+      S.day1,
+    ],
+  ])("%s succeeds", async (tool, args, section) => {
+    const w = await world();
+    unheard(w, section);
+
+    const result = await w.call(tool, { trip_key, ...args });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(blocksOf(w.fake.trip(KEY), section)).toContainEqual(noteBlock(900, "Theirs\n"));
+    await w.expectInSync(KEY);
+  });
+
+  it("wanderlog_reorder_sections succeeds", async () => {
+    const w = await world();
+    w.fake.editAsOtherClient(
+      KEY,
+      [
+        {
+          p: ["itinerary", "sections", S.food],
+          li: { id: 900, type: "normal", mode: "placeList", heading: "Theirs", blocks: [] },
+        },
+      ],
+      0,
+    );
+
+    const result = await w.call("wanderlog_reorder_sections", {
+      trip_key,
+      section: "Sights",
+      position: 2,
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    await w.expectInSync(KEY);
+  });
+
+  it("annotate_place keeps what another editor added to the same note", async () => {
+    const w = await world();
+    w.fake.editAsOtherClient(
+      KEY,
+      [
+        {
+          p: ["itinerary", "sections", S.day1, "blocks", 0, "text"],
+          t: "rich-text",
+          o: [{ insert: "Sam: " }],
+        },
+      ],
+      0,
+    );
+
+    const result = await w.call("wanderlog_annotate_place", {
+      trip_key,
+      place: "Belem Tower",
+      note: "Closed Mondays",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(JSON.stringify(blocksOf(w.fake.trip(KEY), S.day1)[0])).toContain("Sam: ");
+  });
+});

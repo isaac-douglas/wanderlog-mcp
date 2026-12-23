@@ -36,8 +36,8 @@ const rename = (to: string) => [{ p: ["title"], od: fake.trip(KEY).title, oi: to
 /** Fires the client's fetch timeout at once. */
 function expireFetches(): void {
   const real = globalThis.setTimeout;
-  vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) =>
-    real(fn, ms === 3_000 ? 20 : ms),
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(
+    (fn: () => void, ms?: number, ...args: []) => real(fn, ms === 3_000 ? 20 : ms, ...args),
   );
 }
 

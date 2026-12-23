@@ -62,6 +62,7 @@ interface Commit {
 export interface ReceivedOp {
   tripKey: string;
   sentVersion: number;
+  seq: number;
   ops: Component[];
   accepted: boolean;
   error?: string;
@@ -431,7 +432,7 @@ export class FakeWanderlog {
       send({ ...frame, c: "TripPlans", error: { code: "ERR_OT_OP_NOT_APPLIED", message } });
       return;
     }
-    const record: ReceivedOp = { tripKey, sentVersion, ops: sentOps, accepted: false };
+    const record: ReceivedOp = { tripKey, sentVersion, seq, ops: sentOps, accepted: false };
     this.ops.push(record);
     const fault = this.opFaults.shift();
     const header = { a: "op", c: "TripPlans", d: tripKey };
