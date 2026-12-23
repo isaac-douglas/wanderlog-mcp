@@ -1,8 +1,10 @@
 import { McpServer, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
+import { requestSignal } from "./cancellation.js";
 import type { AppContext } from "./context.js";
 import { loginFailureStatus, WanderlogAuthError, WanderlogError } from "./errors.js";
+import { trackCall, trackRead, trackWrite } from "./lifecycle.js";
 import { errorResult, type ToolResult } from "./tools/tool-result.js";
 import { VERSION } from "./version.js";
 import {
@@ -147,6 +149,13 @@ function authFailure(err: unknown): ToolResult {
 
 /** Undefined when signed in; else the reply to give instead of running the tool. */
 function checkAuth(ctx: AppContext): Promise<ToolResult | undefined> {
+  if (ctx.setupProblem !== undefined) {
+    return Promise.resolve(
+      errorResult(
+        `Wanderlog is not set up, so nothing was done. ${ctx.setupProblem}\n\nThen restart Claude (or your MCP app).`,
+      ),
+    );
+  }
   // Only success is remembered: a failure may be a passing network fault
   if (ctx.authenticated && !ctx.rest.sessionExpired) return Promise.resolve(undefined);
 
@@ -202,8 +211,12 @@ export function toolRegistrar(server: McpServer, ctx: AppContext) {
     handler: Handler & NoExtraArgs<Handler, NoInfer<Schema>>,
   ): void => {
     const guarded = requireAuth(ctx, (args: ToolArgs<Schema>) => handler(ctx, args));
+    const track = config.annotations.readOnlyHint ? trackRead : trackWrite;
+    const counted = (args: ToolArgs<Schema>) => trackCall(ctx, track(guarded(args)));
+    const cancellable = (args: ToolArgs<Schema>, extra: { signal: AbortSignal }) =>
+      requestSignal.run(extra.signal, () => counted(args));
     // The SDK's callback type is conditional on the schema, which TS cannot resolve while generic.
-    server.registerTool(name, config, guarded as ToolCallback<Schema>);
+    server.registerTool(name, config, cancellable as ToolCallback<Schema>);
   };
 }
 
