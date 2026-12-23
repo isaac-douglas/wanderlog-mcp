@@ -18,7 +18,17 @@ function hostOf([first, second]: unknown[]): string | undefined {
   return host === undefined || host === "" ? "localhost" : host;
 }
 
+// Node then tunnels through the proxy, which may be local, so no socket shows where it leads
+if (
+  process.env["NODE_USE_ENV_PROXY"] === "1" ||
+  [...process.execArgv, process.env["NODE_OPTIONS"]].join(" ").includes("--use-env-proxy")
+) {
+  throw new Error("unset NODE_USE_ENV_PROXY (or --use-env-proxy) to run the unit tests");
+}
+
 function guard(): void {
+  // Tests fake the timers, which would hold back the refusal
+  const later = setImmediate;
   // Under http, tls, the `ws` package, the global WebSocket and fetch alike
   const connect = Reflect.get(Socket.prototype, "connect") as (...args: unknown[]) => Socket;
   Reflect.set(Socket.prototype, "connect", function (this: Socket, ...args: unknown[]): Socket {
@@ -26,17 +36,9 @@ function guard(): void {
     if (host === undefined || isLocal(host)) return Reflect.apply(connect, this, args);
     // Still "connecting", so writes wait for the error instead of failing first
     Reflect.set(this, "connecting", true);
-    setImmediate(() => this.destroy(refusal(host)));
+    later(() => this.destroy(refusal(host)));
     return this;
   });
-
-  // With NODE_USE_ENV_PROXY set, fetch only opens a socket to the proxy, which may be local
-  const fetch = globalThis.fetch;
-  globalThis.fetch = async (input, init) => {
-    const { protocol, hostname } = new URL(input instanceof Request ? input.url : input);
-    if (/^https?:$/.test(protocol) && !isLocal(hostname)) throw refusal(hostname);
-    return fetch(input, init);
-  };
 }
 
 // Setup files run again for every test file a reused worker takes
