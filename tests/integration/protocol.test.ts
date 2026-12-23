@@ -275,7 +275,10 @@ describe("Protocol facts the fake server relies on (live)", () => {
     const first = await subscribe();
     const second = await subscribe();
     const v = first.version;
-    const before = await noteIds();
+    // The note from the test above, which a lagging read may not show yet
+    const before = await readBack(noteIds, (ids) => {
+      expect(ids).toContain(101);
+    });
 
     await first.submit(v, insertNote(first.trip, 201));
     const theirs = (f: Frame) => f.a === "op" && f.src === first.id && f.v === v;
@@ -295,7 +298,12 @@ describe("Protocol facts the fake server relies on (live)", () => {
     const socket = await subscribe();
     const reply = await socket.submit(socket.version + 100, insertNote(socket.trip, 301));
     expect(JSON.stringify(reply.error)).toContain("ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT");
-    expect(await noteIds()).not.toContain(301);
+    // Seen on the same read as a later edit, so a lagging copy cannot hide it
+    await socket.submit(socket.version, insertNote(socket.trip, 302));
+    await readBack(noteIds, (ids) => {
+      expect(ids).toContain(302);
+      expect(ids).not.toContain(301);
+    });
   });
 
   it("refuses a list move from an index that is not there", async () => {

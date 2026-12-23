@@ -2,6 +2,7 @@ import type { AppContext } from "../context.js";
 import type { CacheEntry } from "../cache/trip-cache.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import type { SentOp, ShareDBClient } from "../transport/sharedb.js";
 import { type DaySection, resolveDay } from "../resolvers/day.js";
 import { defined } from "../guards.js";
 import { type DeltaOp, LINE_FORMATS, markdownToDelta } from "../rich-text.js";
@@ -118,30 +119,39 @@ const VERSION_AHEAD_RETRY_MS = 750;
 
 // A rate-limited op (code 4001) is rejected before the server processes it —
 // it never acks and never applies — so resubmitting the same ops at the same
-// version is safe. Burst mutations (e.g. an LLM building a full itinerary)
+// version is safe. Every retry goes out under the first send's `src` and `seq`, so
+// that a server which did apply it says so rather than applying it again. Burst mutations (e.g. an LLM building a full itinerary)
 // hit the limit routinely; waiting out the window beats surfacing an error.
 async function submitWithRateLimitRetry(
-  client: { version: number; submit(ops: Json0Op[], atVersion: number): Promise<void> },
+  client: Pick<ShareDBClient, "version" | "submit" | "lastSent">,
   ops: Json0Op[],
 ): Promise<void> {
   // Edits that arrive during a backoff move the client on, but not the paths in these ops
   const writtenFor = client.version;
   let attempt = 0;
   let caughtUp = false;
+  let resend: SentOp | undefined;
   for (;;) {
     try {
-      await client.submit(ops, writtenFor);
+      await client.submit(ops, writtenFor, resend);
       return;
     } catch (err) {
       const code = err instanceof WanderlogError ? err.code : undefined;
-      // The server gave us this version, so whatever it checked against was behind: nothing
-      // was applied, and a moment later it may not be
+      resend = client.lastSent;
+      // The server gave us this version, so whatever it checked against was behind, and a
+      // moment later it may not be. ShareDB applies nothing before refusing this way
       if (code === "version_ahead" && !caughtUp) {
         caughtUp = true;
         await new Promise((r) => setTimeout(r, VERSION_AHEAD_RETRY_MS));
       } else if (code === "rate_limited" && attempt < RATE_LIMIT_RETRY_DELAYS_MS.length) {
         await new Promise((r) => setTimeout(r, RATE_LIMIT_RETRY_DELAYS_MS[attempt]));
         attempt += 1;
+      } else if (code === "version_ahead") {
+        throw new WanderlogError(
+          (err as WanderlogError).message,
+          code,
+          "Check the trip with wanderlog_get_trip, and try again if the change is not there.",
+        );
       } else {
         throw err;
       }

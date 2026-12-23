@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { addPlace } from "../../src/tools/add-place.ts";
+import { addNote } from "../../src/tools/add-note.ts";
 import { addJournal } from "../../src/tools/add-journal.ts";
 import { listJournal } from "../../src/tools/list-journal.ts";
 import { editJournal } from "../../src/tools/edit-journal.ts";
@@ -72,10 +73,13 @@ describe("Journal tools (live round-trip)", () => {
     const res = await addJournal(ctx, { trip_key: must(tripKey), place: "Senso-ji" });
     expect(res.isError).toBe(true);
     expect(must(res.content[0]).text).toContain("isn't a place in");
-    // unchanged: still exactly the one Tokyo Tower stop
+    // unchanged: still exactly the one Tokyo Tower stop, on a read that shows a later edit
+    const marker = await addNote(ctx, { trip_key: must(tripKey), text: "after the prompt" });
+    expect(marker.isError).toBeUndefined();
     await readBack(
       () => ctx.rest.getTrip(must(tripKey)),
       (trip) => {
+        expect(JSON.stringify(trip.itinerary.sections)).toContain("after the prompt");
         expect(trip.itinerary.journal?.stops ?? []).toHaveLength(1);
       },
     );
