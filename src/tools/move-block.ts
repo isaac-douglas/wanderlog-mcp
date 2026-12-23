@@ -96,12 +96,7 @@ export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult
       }
 
       await submit(prepared.ops);
-      try {
-        return prepared.afterApply(entry.snapshot);
-      } catch (err) {
-        ctx.tripCache.invalidate(parsed.data.trip_key);
-        throw err;
-      }
+      return prepared.afterApply(entry.snapshot);
     });
 
     const text = outcome.moved

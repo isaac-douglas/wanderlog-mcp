@@ -52,7 +52,9 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
  *   it, or a new snapshot if anything else was committed around the batch.
  * - Server rejections, ambiguous submit failures and local apply failures invalidate the cache:
  *   Wanderlog can report an op as rejected and have applied it.
- * - Failures before the op was processed and callback errors leave the cache intact.
+ * - A callback that throws after a submit succeeded invalidates it too: whatever it noticed, the
+ *   cached copy is not to be trusted.
+ * - Failures before the op was processed, and callback errors before any write, leave it intact.
  */
 export async function submitOp<T>(
   ctx: AppContext,
@@ -62,6 +64,7 @@ export async function submitOp<T>(
   return withSubmitLock(tripKey, async () => {
     const entry = await ctx.tripCache.getEntry(tripKey);
     let client = ctx.pool.get(tripKey);
+    const sent = { landed: false };
     const submit = async (ops: Json0Op[]): Promise<void> => {
       try {
         if (!client.isSubscribed) {
@@ -81,6 +84,7 @@ export async function submitOp<T>(
         ctx.tripCache.invalidate(tripKey);
         throw err;
       }
+      sent.landed = true;
       if (!entry.outOfDate) return;
 
       try {
@@ -96,7 +100,12 @@ export async function submitOp<T>(
       client = entry.client;
     };
 
-    return mutate(entry, submit);
+    try {
+      return await mutate(entry, submit);
+    } catch (err) {
+      if (sent.landed) ctx.tripCache.invalidate(tripKey);
+      throw err;
+    }
   });
 }
 

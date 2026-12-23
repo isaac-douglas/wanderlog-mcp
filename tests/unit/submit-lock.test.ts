@@ -197,6 +197,18 @@ describe("submitOp per-trip mutation transaction", () => {
     expect(fake.counts()).toMatchObject({ invalidateCount: 1, applyLocalOpCount: 0 });
   });
 
+  // A tool's own check of the result failing says the cached copy is not to be trusted
+  it("invalidates when the callback throws after a successful submit", async () => {
+    const fake = makeFakeContext();
+    await expect(
+      submitOp(fake.ctx, "tripA", async (entry, submit) => {
+        await increment(entry, submit);
+        throw new Error("check failed");
+      }),
+    ).rejects.toThrow("check failed");
+    expect(fake.counts()).toMatchObject({ applyLocalOpCount: 1, invalidateCount: 1 });
+  });
+
   it("does not invalidate on callback validation errors", async () => {
     const fake = makeFakeContext();
     await expect(
