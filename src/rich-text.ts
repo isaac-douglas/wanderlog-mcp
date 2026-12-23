@@ -413,10 +413,9 @@ function wrap(text: string, open: string, close: string): string {
   );
 }
 
+/** The length of an insert: an embed counts as one. */
 function opLength(op: DeltaOp): number {
-  if (typeof op.insert === "string") return op.insert.length;
-  if (op.insert !== undefined) return 1;
-  return op.retain ?? op.delete ?? 0;
+  return typeof op.insert === "string" ? op.insert.length : 1;
 }
 
 /** Walks a document's insert ops, handing out pieces of at most `max` units. */

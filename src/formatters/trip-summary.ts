@@ -273,7 +273,7 @@ function shorten(text: string, limit: number, omitted: Omitted): string {
   if (text.length <= limit) return text;
   omitted.notes++;
   const at = limit - 3;
-  const boundary = new Intl.Segmenter().segment(text).containing(at)?.index ?? at;
+  const boundary = defined(new Intl.Segmenter().segment(text).containing(at)).index;
   return `${text.slice(0, boundary)}…`;
 }
 
