@@ -74,7 +74,7 @@ Tool descriptions, parameter docs and error messages are prompts for other agent
 - A version from the future is refused with `ERR_OP_VERSION_NEWER_THAN_CURRENT_SNAPSHOT`.
 
 - A refused session or unknown trip gets HTTP **200** `{success: false, error}`, so `RestClient`'s status checks see neither, and it never checks `success`: a lapsed login reads as "No trips found" or "not found", and (assumed: no refused delete has been seen) a refused delete as done. `GET /api/user` with a bad cookie gets 200 `{success: true, user: null}`.
-- The WebSocket **accepts** a made-up cookie at upgrade. What a subscribe then returns is unknown.
+- The WebSocket **accepts** a made-up cookie at upgrade, and a subscribe then returned the whole document of our own throwaway trip: for that trip the key alone was enough to read it. Treat trip keys as secrets.
 - A new trip has two default lists, the second headed `""`. The server updates `placeCount` itself; our cached trip does not follow (1 on the server, 0 cached after `add_place`).
 - A transformed rich-text op arrives as `{o: {ops: [...]}}`, not a bare array. `ot/apply.ts` ignores that form.
 
