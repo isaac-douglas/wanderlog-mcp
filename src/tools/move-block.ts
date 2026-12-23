@@ -96,7 +96,7 @@ export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult
       }
 
       await submit(prepared.ops);
-      return prepared.afterApply(entry.snapshot);
+      return entry.othersChanged ? prepared.outcome : prepared.afterApply(entry.snapshot);
     });
 
     const text = outcome.moved
@@ -111,6 +111,7 @@ function buildMove(
   args: Args,
 ): {
   ops: Json0Op[];
+  outcome: MoveOutcome;
   afterApply: (snapshot: TripPlan) => MoveOutcome;
 } {
   const source = resolveUniqueBlock(trip, args.block, "block");
@@ -171,6 +172,7 @@ function buildMove(
 
   return {
     ops,
+    outcome,
     afterApply: (snapshot) => {
       const section = snapshot.itinerary.sections.find(
         (candidate) => candidate.id === source.section.id,

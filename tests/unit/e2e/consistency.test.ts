@@ -215,17 +215,16 @@ describe("dropped connections", () => {
   });
 
   it.each([
-    ["before the op lands", false, []],
-    ["after the op lands but before the ack", true, ["Maybe"]],
-  ])("cut %s: reports an error and then shows the truth", async (_when, applied, stored) => {
+    ["before the op lands", false, 2],
+    ["after the op lands but before the ack", true, 1],
+  ])("cut %s: finds out, and writes it exactly once", async (_when, applied, sends) => {
     const w = await world();
     w.fake.dropOnNextOp({ applied });
 
-    const result = await addNote(w, "Maybe");
+    expect(await addNote(w, "Maybe")).toEqual(added("Maybe"));
 
-    expect(result).toEqual({ isError: true, text: "WebSocket closed" });
-    w.expectTrip(untouched, day2Notes(...stored));
-    expect((await readTrip(w)).includes("📝 Maybe")).toBe(applied);
+    w.expectTrip(untouched, day2Notes("Maybe"));
+    expect(w.fake.ops).toHaveLength(sends);
     await w.expectInSync(KEY);
   });
 });
@@ -422,16 +421,16 @@ describe("rejected writes", () => {
   });
 
   it.each([
-    ["had not applied", false, []],
-    ["had applied", true, ["Silent"]],
-  ])("shows the truth after an op that was never answered %s", async (_when, applied, stored) => {
+    ["had not applied", false, 2],
+    ["had applied", true, 1],
+  ])("writes exactly once an op that was never answered %s", async (_when, applied, sends) => {
     const w = await world();
     await readTrip(w);
     const real = globalThis.setTimeout;
     let expire: (() => void) | undefined;
     vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
       // Holds back the client's ack timeout so the test can fire it.
-      if (ms === 10_000) expire = fn;
+      if (ms === 10_000) expire ??= fn;
       return real(fn, ms);
     });
     w.fake.ignoreNextOp({ applied });
@@ -440,9 +439,9 @@ describe("rejected writes", () => {
     await until(() => w.fake.ops.length === 1);
     must(expire)();
 
-    expect(await pending).toEqual({ isError: true, text: "Submit op timeout" });
-    w.expectTrip(untouched, day2Notes(...stored));
-    expect((await readTrip(w)).includes("📝 Silent")).toBe(applied);
+    expect(await pending).toEqual(added("Silent"));
+    w.expectTrip(untouched, day2Notes("Silent"));
+    expect(w.fake.ops).toHaveLength(sends);
     await w.expectInSync(KEY);
   });
 
@@ -450,22 +449,27 @@ describe("rejected writes", () => {
   it("reads the truth after a conflict that had applied", async () => {
     const w = await world();
     w.fake.conflictNextOp({ applied: true });
-    expect(await addNote(w, "Landed")).toEqual(conflict);
+    expect(await addNote(w, "Landed")).toEqual(added("Landed"));
 
     expect(await readTrip(w)).toContain("📝 Landed");
+    expect(w.fake.ops).toHaveLength(1);
   });
 
   const theirs = insertNote(S.food, "Theirs");
   const withTheirs = (t: TripPlan) => void list(t, S.food).push(noteBlock(900, "Theirs\n"));
 
-  it("keeps the winner's edit after losing a simultaneous commit", async () => {
+  it("writes again after losing a simultaneous commit, keeping the winner's edit", async () => {
     const w = await world();
     w.fake.conflictNextOp({ applied: false, winner: theirs });
 
-    expect(await addNote(w, "Lost")).toEqual(conflict);
+    expect(await addNote(w, "Lost")).toEqual(added("Lost"));
 
-    w.expectTrip(untouched, withTheirs);
-    await expectReadable(w);
+    w.expectTrip(untouched, (t) => {
+      withTheirs(t);
+      day2Notes("Lost")(t);
+    });
+    expect(w.fake.ops).toHaveLength(2);
+    await w.expectInSync(KEY);
   });
 
   it("reads both edits after a conflict that applied during a race", async () => {
@@ -479,55 +483,57 @@ describe("rejected writes", () => {
     expect(read).toContain("📝 Landed");
   });
 
-  // Neither is detectable from the ack; what must hold is that a fresh subscribe recovers.
-  it.each<[string, (w: W) => void, string[]]>([
-    [
-      "lost",
-      (w) => {
-        w.fake.loseNextOp();
-      },
-      [],
-    ],
-    [
-      "stored twice",
-      (w) => {
-        w.fake.storeNextOpTwice();
-      },
-      ["Acked", "Acked"],
-    ],
-  ])("shows the server's truth after reconnecting when an acked write was %s", async (...row) => {
-    const [, arrange, stored] = row;
+  it("writes again an acked write that the server lost", async () => {
     const w = await world();
-    arrange(w);
+    w.fake.loseNextOp();
+
     expect(await addNote(w, "Acked")).toEqual(added("Acked"));
-    // Not expectTrip: the server storing a write twice duplicates its id.
-    expect(list(w.fake.trip(KEY), S.day2)).toEqual(stored.map(addedNote));
 
-    await w.dropConnections();
-
-    expect((await readTrip(w)).split("📝 Acked").length - 1).toBe(stored.length);
+    w.expectTrip(untouched, day2Notes("Acked"));
+    expect(w.fake.ops).toHaveLength(2);
     await w.expectInSync(KEY);
   });
 
-  // BUG: add-place.ts submits insert, note and times separately; a failure after the first
-  // leaves a bare place behind while telling the model that the whole call failed.
-  it.fails.each<[string, (w: W) => void]>([
-    [
-      "cut off",
-      (w) => {
-        w.fake.dropOnNextOp({ applied: false });
-      },
-    ],
-    [
-      "rejected",
-      (w) => {
-        w.fake.rejectNextOp();
-      },
-    ],
-  ])("add_place with its second op %s writes all of the place or none", async (_how, fault) => {
+  // With nothing amiss in the log there is no reason to read the trip itself
+  it("shows the server's truth after reconnecting when an acked write was stored twice", async () => {
+    const w = await world();
+    w.fake.storeNextOpTwice();
+    expect(await addNote(w, "Acked")).toEqual(added("Acked"));
+    // Not expectTrip: the server storing a write twice duplicates its id.
+    expect(list(w.fake.trip(KEY), S.day2)).toEqual(["Acked", "Acked"].map(addedNote));
+
+    await w.dropConnections();
+
+    expect((await readTrip(w)).split("📝 Acked")).toHaveLength(3);
+    await w.expectInSync(KEY);
+  });
+
+  it("adds a whole place when the connection is cut at its second op", async () => {
     const w = await world();
     w.fake.beforeNextOp(() => undefined);
-    fault(w);
+    w.fake.dropOnNextOp({ applied: false });
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      day: "day 2",
+      note: "Go hungry",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    // The doubled newline is a separate bug
+    const note = { ops: [{ insert: "Go hungry\n\n" }] };
+    w.expectTrip(untouched, (t) => {
+      list(t, S.day2).push(newPlaceBlock("Time Out Market", { text: note }));
+    });
+  });
+
+  // BUG: add-place.ts submits insert, note and times separately; a refusal after the first
+  // leaves a bare place behind
+  it.fails("add_place with its second op rejected writes all of the place or none", async () => {
+    const w = await world();
+    w.fake.beforeNextOp(() => undefined);
+    w.fake.rejectNextOp();
 
     const result = await w.call("wanderlog_add_place", {
       trip_key,

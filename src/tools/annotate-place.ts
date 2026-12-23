@@ -167,9 +167,10 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       // Equality, not `includes`: an appended note still contains the new text.
       const noteText = normalizeNote(extractDeltaText(record.text));
       if (
-        (args.note && noteText !== normalizeNote(deltaPlainText(markdownToDelta(args.note)))) ||
-        (args.start_time && record.startTime !== args.start_time) ||
-        (args.end_time && record.endTime !== args.end_time)
+        !entry.othersChanged &&
+        ((args.note && noteText !== normalizeNote(deltaPlainText(markdownToDelta(args.note)))) ||
+          (args.start_time && record.startTime !== args.start_time) ||
+          (args.end_time && record.endTime !== args.end_time))
       ) {
         throw new WanderlogError("Updated place fields could not be verified", "stale_target");
       }

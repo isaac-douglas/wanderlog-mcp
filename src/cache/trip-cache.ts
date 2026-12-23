@@ -14,6 +14,8 @@ export interface CacheEntry {
   client: ShareDBClient;
   /** `snapshot` no longer follows the server; whoever still holds the entry must `refresh` it. */
   outOfDate?: boolean;
+  /** The last write was checked against a snapshot that had other people's changes in it. */
+  othersChanged?: boolean;
   remoteOpListener: (ops: Json0Op[], version: number) => void;
   closedListener: (code: number) => void;
 }
