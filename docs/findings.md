@@ -72,7 +72,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - ot/apply.ts:28 errors expose internal ShareDB paths.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
 - Cosmetic: "1 items", "1 days".
-- Raw IDs/paths reach the LLM: `block #<id>` (annotate-place.ts:89,103; add-expense.ts:88), ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
+- Raw IDs/paths reach the LLM: `block #<id>` (annotate-place.ts:89,103), ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
 - RestClient never checks `success`: a 200 with success:false passes for delete and currency calls.
 - Bare `{code}` frames fail all pending ops without checking seq (invariant 10).
 - probe.mjs sends WANDERLOG_COOKIE unnormalized (no connect.sid= prefix for the .env.example form).
@@ -127,6 +127,13 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
 - tools/create-trip.ts: a geo with a state but no country is labelled "Town, State, null" (or "undefined").
 - formatters/trip-summary.ts: a hotel with no check-out prints "null" (the "out null" bug above).
+
+## Bugs found while covering bookings, budget and journal tools (marked `it.fails`)
+
+- tools/journal-shared.ts `findTripPlaces` matches by substring only: with "Castle" and "Castle Cafe" in a trip, `add_journal` can never pick "Castle" (it has no other filter)
+- tools/edit-expense.ts `new_amount` / `new_currency` on an expense with no `amount` object fails: the op reaches into the missing object (hypothetical data, `types.ts` says it is optional)
+- tools/edit-flight.ts a stored `depart` / `arrive` that is a string is spread into `{"0": …}` and written back, both by an edit that leaves it alone and by one that changes that endpoint (hypothetical data)
+- tools/add-journal.ts, edit-journal.ts, add-expense.ts, edit-expense.ts accept impossible dates (2026-02-30), and the journal tools impossible times (99:99, 25:61); each reports success
 
 ## Bugs found while covering search, section and ordering tools (marked `it.fails`)
 

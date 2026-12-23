@@ -1,10 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import type { Expense, TripPlan } from "../../src/types.ts";
 import { addExpense } from "../../src/tools/add-expense.ts";
 import { budgetTrip } from "../fixtures/budget-trip.ts";
 import { must } from "../support/must.ts";
+import {
+  failure,
+  success,
+  toolContext,
+  type ContextOptions,
+  reply,
+} from "../support/tool-context.ts";
+import { anyId, blocksOf, KEY, lisbonTrip, placeBlock, S } from "../support/trips.ts";
 
 function makeFakeContext(trip: TripPlan): { ctx: AppContext; submittedOps: Json0Op[][] } {
   const submittedOps: Json0Op[][] = [];
@@ -89,5 +97,105 @@ describe("addExpense — linked (place given)", () => {
     expect(res.isError).toBe(true);
     expect(must(res.content[0]).text).toContain("No place matching");
     expect(submittedOps).toHaveLength(0);
+  });
+});
+
+const EXPENSE = {
+  trip_key: KEY,
+  amount: 12.5,
+  currency: "eur",
+  category: "food",
+  description: "Lunch",
+};
+
+const add = async (args: object = {}, trip = lisbonTrip(), options: ContextOptions = {}) => {
+  const made = toolContext(trip, options);
+  const result = await addExpense(made.ctx, { ...EXPENSE, ...args });
+  return { result, sent: made.submitted };
+};
+
+const written = (extra: object) => ({
+  id: anyId,
+  amount: { amount: 12.5, currencyCode: "EUR" },
+  category: "food",
+  description: "Lunch",
+  paidByUserId: 4242,
+  paidByUser: { type: "registered", id: 4242 },
+  splitWith: { type: "individuals", users: [] },
+  ...extra,
+});
+
+const added = (link = "") =>
+  success(`Added expense: EUR 12.5 for "Lunch"${link} in "Lisbon Getaway".`);
+const at = (index: number) => ["itinerary", "budget", "expenses", index];
+
+describe("addExpense: what is sent and said", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("dates an unlinked expense today", async () => {
+    vi.useFakeTimers({ now: new Date("2027-03-09T23:59:59Z"), toFake: ["Date"] });
+
+    const { result, sent } = await add();
+
+    expect(reply(result)).toEqual(added());
+    expect(sent).toStrictEqual([
+      [
+        {
+          p: at(1),
+          li: written({ date: "2027-03-09", associatedDate: "2027-03-09", blockId: null }),
+        },
+      ],
+    ]);
+  });
+
+  it.each<[string, number, string]>([
+    ["Belem Tower", 211, "2026-05-03"],
+    // Not scheduled on a day, so it is grouped under the date it was paid
+    ["Castle", 131, "2026-05-06"],
+  ])("links %s", async (place, blockId, associatedDate) => {
+    const { result, sent } = await add({ place, date: "2026-05-06" });
+
+    expect(reply(result)).toEqual(added(` (linked to ${place})`));
+    expect(sent).toStrictEqual([
+      [{ p: at(1), li: written({ date: "2026-05-06", associatedDate, blockId }) }],
+    ]);
+  });
+
+  it("says where each candidate of an ambiguous place is", async () => {
+    const trip = lisbonTrip();
+    blocksOf(trip, S.places).splice(0, 2, placeBlock(1, "Museum One"));
+    blocksOf(trip, S.food).push(placeBlock(2, "Museum Two"));
+    blocksOf(trip, S.day2).push(placeBlock(3, "Museum Three"));
+    must(trip.itinerary.sections[S.food]).heading = "";
+
+    const { result, sent } = await add({ place: "Museum" }, trip);
+
+    // Whether it is flagged as an error is left open: it should be (a listed bug)
+    expect(reply(result).text).toBe(
+      success(
+        'Multiple places match "Museum":\n  1. Museum One (Places to visit)\n  2. Museum Two (unscheduled)\n  3. Museum Three (day 2026-05-04)\n\nRetry with a more specific reference.',
+      ).text,
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it("says how to go on when no place matches", async () => {
+    const { result, sent } = await add({ place: "Louvre" });
+
+    expect(reply(result)).toEqual(
+      failure(
+        `No place matching "Louvre" found in "Lisbon Getaway"\n\nAdd the place to the trip first with wanderlog_add_place, or omit 'place' to log an unlinked expense.\n\nNext steps:\n• Call wanderlog_get_trip with trip_key "${KEY}" to see existing places.`,
+      ),
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it("needs a signed-in user", async () => {
+    const { result, sent } = await add({}, lisbonTrip(), { signedIn: false });
+
+    expect(reply(result)).toEqual(failure("User ID not available — auth probe has not completed"));
+    expect(sent).toEqual([]);
   });
 });
