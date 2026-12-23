@@ -4,10 +4,11 @@ import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { findChecklistItemTargets, setChecklistItem } from "../../src/tools/set-checklist-item.ts";
 import { isChecklistBlock, type TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
+import { must } from "../support/must.ts";
 
 function tripWithSecondChecklist(): TripPlan {
   const trip = structuredClone(checklistTrip);
-  trip.itinerary.sections[0]!.blocks.push({
+  must(trip.itinerary.sections[0]).blocks.push({
     id: 80001,
     type: "checklist",
     title: "Before departure",
@@ -29,13 +30,14 @@ function makeContext(trip: TripPlan) {
       get: () => ({
         isSubscribed: true,
         version: 1,
-        async submit(ops: Json0Op[]) {
+        submit(ops: Json0Op[]) {
           submittedOps.push(ops);
+          return Promise.resolve();
         },
       }),
     },
     tripCache: {
-      getEntry: async () => entry,
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
@@ -49,9 +51,9 @@ function makeContext(trip: TripPlan) {
 }
 
 function itemChecked(trip: TripPlan, sectionIndex: number, blockIndex: number, itemIndex: number) {
-  const block = trip.itinerary.sections[sectionIndex]!.blocks[blockIndex]!;
+  const block = must(must(trip.itinerary.sections[sectionIndex]).blocks[blockIndex]);
   if (!isChecklistBlock(block)) throw new Error("not a checklist");
-  return block.items[itemIndex]!.checked;
+  return must(block.items[itemIndex]).checked;
 }
 
 describe("findChecklistItemTargets", () => {
@@ -97,13 +99,13 @@ describe("setChecklistItem", () => {
       ],
     ]);
     expect(itemChecked(entry.snapshot, 2, 2, 2)).toBe(true);
-    expect(res.content[0]!.text).toContain("ticked");
+    expect(must(res.content[0]).text).toContain("ticked");
   });
 
   it("unticks an item", async () => {
     const { ctx, entry, submittedOps } = makeContext(checklistTrip);
     await setChecklistItem(ctx, { trip_key: "k", item: "book tickets", checked: false });
-    expect(submittedOps[0]![0]).toMatchObject({ od: true, oi: false });
+    expect(must(submittedOps[0])[0]).toMatchObject({ od: true, oi: false });
     expect(itemChecked(entry.snapshot, 2, 2, 0)).toBe(false);
   });
 
@@ -117,7 +119,7 @@ describe("setChecklistItem", () => {
     const { ctx, submittedOps } = makeContext(checklistTrip);
     const res = await setChecklistItem(ctx, { trip_key: "k", item: "book tickets", checked: true });
     expect(res.isError).toBeUndefined();
-    expect(res.content[0]!.text).toContain("already ticked");
+    expect(must(res.content[0]).text).toContain("already ticked");
     expect(submittedOps).toEqual([]);
   });
 
@@ -125,7 +127,7 @@ describe("setChecklistItem", () => {
     const { ctx, submittedOps } = makeContext(tripWithSecondChecklist());
     const res = await setChecklistItem(ctx, { trip_key: "k", item: "pack" });
     expect(res.isError).toBe(true);
-    const text = res.content[0]!.text;
+    const text = must(res.content[0]).text;
     expect(text).toContain("matches 3 checklist items");
     expect(text).toContain('1. [ ] "Pack passport"');
     expect(text).toContain('"Before departure" checklist');
@@ -138,10 +140,9 @@ describe("setChecklistItem", () => {
       trip_key: "k",
       item: "pack",
       checklist: "before departure",
-      day: undefined,
       section: "Notes",
     });
-    expect(res.content[0]!.text).toContain("matches 2 checklist items");
+    expect(must(res.content[0]).text).toContain("matches 2 checklist items");
     const ok = await setChecklistItem(ctx, {
       trip_key: "k",
       item: "passport",
@@ -174,12 +175,12 @@ describe("setChecklistItem", () => {
 
   it("sets checked with a bare oi when the item has no checked field", async () => {
     const trip = structuredClone(checklistTrip);
-    const block = trip.itinerary.sections[2]!.blocks[2]!;
+    const block = must(must(trip.itinerary.sections[2]).blocks[2]);
     if (!isChecklistBlock(block)) throw new Error("fixture changed");
     delete (block.items[1] as { checked?: boolean }).checked;
     const { ctx, entry, submittedOps } = makeContext(trip);
     await setChecklistItem(ctx, { trip_key: "k", item: "comfortable shoes", checked: false });
-    expect(submittedOps[0]![0]).toEqual({
+    expect(must(submittedOps[0])[0]).toEqual({
       p: ["itinerary", "sections", 2, "blocks", 2, "items", 1, "checked"],
       oi: false,
     });
@@ -191,8 +192,8 @@ describe("setChecklistItem", () => {
     (ctx.pool as unknown as { get: () => unknown }).get = () => ({
       isSubscribed: true,
       version: 1,
-      async submit() {
-        throw new Error("boom");
+      submit() {
+        return Promise.reject(new Error("boom"));
       },
     });
     const res = await setChecklistItem(ctx, { trip_key: "k", item: "offline map" });

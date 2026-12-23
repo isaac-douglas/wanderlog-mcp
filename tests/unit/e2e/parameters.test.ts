@@ -4,6 +4,8 @@ import { KEY, lisbonTrip } from "../../support/trips.ts";
 import type { TripPlan } from "../../../src/types.ts";
 import { OFFERS, PARAM_CASES, type ParamCase } from "./param-cases.ts";
 import { seed, TOOL_CASES } from "./tool-cases.ts";
+import { must } from "../../support/must.ts";
+import type { JsonReply } from "./param-cases.ts";
 
 /** TOOL_CASES (asserted in tools.test.ts) and PARAM_CASES, as one list of successful calls. */
 const CALLS: ParamCase[] = [
@@ -40,7 +42,7 @@ function outcome(c: ParamCase, world: World, result: { text: string; isError: bo
   const text = result.text.replace(/127\.0\.0\.1:\d+/g, "fake");
   return {
     isError: result.isError,
-    reply: c.pick && !result.isError ? c.pick(JSON.parse(text)) : text,
+    reply: c.pick && !result.isError ? c.pick(JSON.parse(text) as JsonReply) : text,
     trips: JSON.stringify(
       [...world.fake.trips.values()].map((trip) => trip.doc),
       (key, value: unknown) => (key === "id" && typeof value === "number" ? 0 : value),
@@ -64,7 +66,7 @@ it.each(rows)("%s does what its parameters say", async (_name, c) => {
   const { world, result } = await run(c, c.args);
 
   expect(result.isError, result.text).toBe(false);
-  expect(c.pick ? c.pick(JSON.parse(result.text)) : result.text).toEqual(c.reply);
+  expect(c.pick ? c.pick(JSON.parse(result.text) as JsonReply) : result.text).toEqual(c.reply);
   if (c.sent) expect(c.sent.read(world)).toEqual(c.sent.expected);
   world.expectTrip(before, c.change);
   if (c.change) await world.expectInSync(KEY);
@@ -75,7 +77,7 @@ describe("leaving an optional argument out changes what is asserted", () => {
   const variants = CALLS.map((c) => [`${c.tool} ${c.name ?? ""}`, c] as const);
 
   it.each(variants)("%s", async (_name, c) => {
-    const { required } = (await inputSchemas()).get(c.tool)!;
+    const { required } = must((await inputSchemas()).get(c.tool));
     const optional = Object.keys(c.args).filter((name) => !required.includes(name));
     if (optional.length === 0) return;
     const full = await run(c, c.args);

@@ -68,7 +68,7 @@ export async function startSeededFake() {
     geo(5, "New York City"),
   ];
   server.places = [
-    ...PLACE_NAMES.map((name, i) => place(name, `pid-${i}`)),
+    ...PLACE_NAMES.map((name, i) => place(name, `pid-${String(i)}`)),
     place("Queenstown Gardens", "ChIJrwm7l7Tj1KkRtwIpvNpNEQs"),
   ];
   server.guides.set(5, {
