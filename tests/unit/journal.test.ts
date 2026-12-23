@@ -9,6 +9,7 @@ import { addJournal } from "../../src/tools/add-journal.ts";
 import { editJournal } from "../../src/tools/edit-journal.ts";
 import { removeJournal } from "../../src/tools/remove-journal.ts";
 import { journalTrip } from "../fixtures/journal-trip.ts";
+import { must } from "../support/lint-a.js";
 
 function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);
@@ -30,27 +31,30 @@ function makeFakeContext(
     userId: 555,
     rest: {
       searchPlacesAutocomplete:
-        rest.searchPlacesAutocomplete ?? (async () => [{ place_id: "ChIJnew", description: "X" }]),
+        rest.searchPlacesAutocomplete ??
+        (() => Promise.resolve([{ place_id: "ChIJnew", description: "X" }])),
       getPlaceDetails:
-        rest.getPlaceDetails ?? (async (id: string) => ({ name: "New Place", place_id: id })),
+        rest.getPlaceDetails ??
+        ((id: string) => Promise.resolve({ name: "New Place", place_id: id })),
     },
     pool: {
       get: () => ({
         isSubscribed: true,
         version: 1,
-        async submit(ops: Json0Op[]) {
+        submit(ops: Json0Op[]) {
           submittedOps.push(ops);
+          return Promise.resolve();
         },
       }),
     },
     tripCache: {
-      get: async () => entry.snapshot,
-      getEntry: async () => entry,
+      get: () => Promise.resolve(entry.snapshot),
+      getEntry: () => Promise.resolve(entry),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
       },
-      invalidate: () => {},
+      invalidate: () => undefined,
     },
   } as unknown as AppContext;
   return { ctx, submittedOps };
@@ -64,7 +68,7 @@ describe("getJournalStops / findStopMatches / formatStop", () => {
   it("returns indexed stops", () => {
     const stops = getJournalStops(fresh(journalTrip));
     expect(stops).toHaveLength(3);
-    expect(stops[0]!.index).toBe(0);
+    expect(must(stops[0]).index).toBe(0);
   });
 
   it("returns empty when there is no journal", () => {
@@ -83,18 +87,18 @@ describe("getJournalStops / findStopMatches / formatStop", () => {
 
   it("matches across diacritics (Senso-ji finds Sensō-ji)", () => {
     const trip = fresh(journalTrip);
-    trip.itinerary.journal!.stops![0]!.title = "Sensō-ji";
+    must(trip.itinerary.journal?.stops?.[0]).title = "Sensō-ji";
     expect(findStopMatches(trip, { title: "senso-ji" })).toHaveLength(1);
   });
 
   it("narrows duplicates with a date filter", () => {
     const m = findStopMatches(fresh(journalTrip), { title: "ganso", date: "2026-05-31" });
     expect(m).toHaveLength(1);
-    expect(m[0]!.index).toBe(2);
+    expect(must(m[0]).index).toBe(2);
   });
 
   it("formats a stop with title, datetime, and text preview", () => {
-    const stop = fresh(journalTrip).itinerary.journal!.stops![0]!;
+    const stop = must(fresh(journalTrip).itinerary.journal?.stops?.[0]);
     expect(formatStop(stop)).toBe(
       'Ganso Hakata Mentaiju — 2026-05-29 09:00 — "Best mentaiko rice in the city."',
     );
@@ -110,7 +114,7 @@ describe("listJournal", () => {
     const { ctx } = makeFakeContext(journalTrip);
     const res = await listJournal(ctx, { trip_key: "journaltripkey" });
     expect(res.isError).toBeUndefined();
-    const text = res.content[0]!.text;
+    const text = must(res.content[0]).text;
     expect(text).toContain("3 journal stops");
     expect(text).toContain("Fushimi Inari Taisha");
     expect(text).toContain("Journal summary:");
@@ -119,17 +123,17 @@ describe("listJournal", () => {
   it("filters by title", async () => {
     const { ctx } = makeFakeContext(journalTrip);
     const res = await listJournal(ctx, { trip_key: "journaltripkey", title: "fushimi" });
-    expect(res.content[0]!.text).toContain("1 journal stop");
-    expect(res.content[0]!.text).not.toContain("Ganso");
+    expect(must(res.content[0]).text).toContain("1 journal stop");
+    expect(must(res.content[0]).text).not.toContain("Ganso");
   });
 
   it("returns a friendly message when there are no stops", async () => {
     const trip = fresh(journalTrip);
-    trip.itinerary.journal!.stops = [];
+    must(trip.itinerary.journal).stops = [];
     const { ctx } = makeFakeContext(trip);
     const res = await listJournal(ctx, { trip_key: "journaltripkey" });
     expect(res.isError).toBeUndefined();
-    expect(res.content[0]!.text).toContain("no journal stops yet");
+    expect(must(res.content[0]).text).toContain("no journal stops yet");
   });
 });
 
@@ -139,8 +143,8 @@ describe("listJournal", () => {
 
 describe("addJournal", () => {
   const noSearch = {
-    searchPlacesAutocomplete: async () => {
-      throw new Error("should not search");
+    searchPlacesAutocomplete: () => {
+      return Promise.reject(new Error("should not search"));
     },
   };
 
@@ -153,9 +157,9 @@ describe("addJournal", () => {
       date: "2026-05-31",
     });
     expect(res.isError).toBeUndefined();
-    expect(res.content[0]!.text).toContain("reused a place already in your trip");
+    expect(must(res.content[0]).text).toContain("reused a place already in your trip");
 
-    const op = submittedOps[0]![0] as { p: (string | number)[]; li: JournalStop };
+    const op = must(submittedOps[0])[0] as { p: (string | number)[]; li: JournalStop };
     expect(op.p).toEqual(["itinerary", "journal", "stops", 3]); // appended after 3 existing
     expect(op.li.type).toBe("confirmed");
     expect(op.li.title).toBe("Ōhori Park"); // defaults to the reused place name
@@ -175,7 +179,7 @@ describe("addJournal", () => {
 
     expect(res.isError).toBeUndefined();
     expect(submittedOps).toHaveLength(1);
-    const op = submittedOps[0]![0] as { li: { place: { place_id: string } } };
+    const op = must(submittedOps[0])[0] as { li: { place: { place_id: string } } };
     expect(op.li.place.place_id).toBe("ChIJohori");
   });
 
@@ -187,7 +191,9 @@ describe("addJournal", () => {
       text: "A quiet temple.",
     });
     expect(res.isError).toBeUndefined();
-    const op = submittedOps[0]![0] as { li: { dateTime: string; place: { place_id: string } } };
+    const op = must(submittedOps[0])[0] as {
+      li: { dateTime: string; place: { place_id: string } };
+    };
     expect(op.li.dateTime).toBe("2026-05-29T09:00+09:00"); // the day it's planned on
     expect(op.li.place.place_id).toBe("ChIJtochoji");
   });
@@ -196,7 +202,7 @@ describe("addJournal", () => {
     const { ctx, submittedOps } = makeFakeContext(journalTrip, noSearch);
     const res = await addJournal(ctx, { trip_key: "journaltripkey", place: "ganso" });
     expect(res.isError).toBeUndefined();
-    const op = submittedOps[0]![0] as { li: { place: { place_id: string } } };
+    const op = must(submittedOps[0])[0] as { li: { place: { place_id: string } } };
     expect(op.li.place.place_id).toBe("ChIJmentaiju");
   });
 
@@ -204,15 +210,16 @@ describe("addJournal", () => {
     const { ctx, submittedOps } = makeFakeContext(journalTrip, noSearch);
     const res = await addJournal(ctx, { trip_key: "journaltripkey", place: "Canal City" });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain("isn't a place in");
-    expect(res.content[0]!.text).toContain("allow_new_place");
+    expect(must(res.content[0]).text).toContain("isn't a place in");
+    expect(must(res.content[0]).text).toContain("allow_new_place");
     expect(submittedOps).toHaveLength(0);
   });
 
   it("adds a new place when allow_new_place is set", async () => {
     const { ctx, submittedOps } = makeFakeContext(journalTrip, {
-      searchPlacesAutocomplete: async () => [{ place_id: "ChIJcanal", description: "Canal City" }],
-      getPlaceDetails: async (id) => ({ name: "Canal City Hakata", place_id: id }),
+      searchPlacesAutocomplete: () =>
+        Promise.resolve([{ place_id: "ChIJcanal", description: "Canal City" }]),
+      getPlaceDetails: (id) => Promise.resolve({ name: "Canal City Hakata", place_id: id }),
     });
     const res = await addJournal(ctx, {
       trip_key: "journaltripkey",
@@ -221,15 +228,15 @@ describe("addJournal", () => {
       date: "2026-05-31",
     });
     expect(res.isError).toBeUndefined();
-    expect(res.content[0]!.text).toContain("new place");
-    const op = submittedOps[0]![0] as { li: { place: PlaceData; dateTime: string } };
+    expect(must(res.content[0]).text).toContain("new place");
+    const op = must(submittedOps[0])[0] as { li: { place: PlaceData; dateTime: string } };
     expect(op.li.place).toEqual({ name: "Canal City Hakata", place_id: "ChIJcanal" });
     expect(op.li.dateTime).toBe("2026-05-31T09:00+09:00");
   });
 
   it("errors when the override search finds nothing", async () => {
     const { ctx, submittedOps } = makeFakeContext(journalTrip, {
-      searchPlacesAutocomplete: async () => [],
+      searchPlacesAutocomplete: () => Promise.resolve([]),
     });
     const res = await addJournal(ctx, {
       trip_key: "journaltripkey",
@@ -237,7 +244,7 @@ describe("addJournal", () => {
       allow_new_place: true,
     });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain("No place found");
+    expect(must(res.content[0]).text).toContain("No place found");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -245,7 +252,7 @@ describe("addJournal", () => {
     const { ctx, submittedOps } = makeFakeContext(journalTrip);
     const res = await addJournal(ctx, { trip_key: "journaltripkey", place: "tai" });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain("matches 2 places");
+    expect(must(res.content[0]).text).toContain("matches 2 places");
     expect(submittedOps).toHaveLength(0);
   });
 });
@@ -259,7 +266,7 @@ describe("removeJournal", () => {
     const { ctx, submittedOps } = makeFakeContext(journalTrip);
     const res = await removeJournal(ctx, { trip_key: "journaltripkey", title: "nope" });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain("not found");
+    expect(must(res.content[0]).text).toContain("not found");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -267,7 +274,7 @@ describe("removeJournal", () => {
     const { ctx, submittedOps } = makeFakeContext(journalTrip);
     const res = await removeJournal(ctx, { trip_key: "journaltripkey", title: "ganso" });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain("matches 2 journal stops");
+    expect(must(res.content[0]).text).toContain("matches 2 journal stops");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -275,12 +282,12 @@ describe("removeJournal", () => {
     const { ctx, submittedOps } = makeFakeContext(journalTrip);
     const res = await removeJournal(ctx, { trip_key: "journaltripkey", title: "fushimi" });
     expect(res.isError).toBeUndefined();
-    const op = submittedOps[0]![0] as { p: (string | number)[]; ld: { id: number } };
+    const op = must(submittedOps[0])[0] as { p: (string | number)[]; ld: { id: number } };
     expect(op.p).toEqual(["itinerary", "journal", "stops", 1]);
     expect(op.ld.id).toBe(571059555);
     // applies cleanly, removing only that stop
-    const next = applyOp(fresh(journalTrip), submittedOps[0]!);
-    expect(next.itinerary.journal!.stops!.map((s) => s.title)).toEqual([
+    const next = applyOp(fresh(journalTrip), must(submittedOps[0]));
+    expect(must(next.itinerary.journal?.stops).map((s) => s.title)).toEqual([
       "Ganso Hakata Mentaiju",
       "Ganso Hakata Mentaiju",
     ]);
@@ -296,7 +303,7 @@ describe("editJournal", () => {
     const { ctx, submittedOps } = makeFakeContext(journalTrip);
     const res = await editJournal(ctx, { trip_key: "journaltripkey", title: "fushimi" });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain("Nothing to edit");
+    expect(must(res.content[0]).text).toContain("Nothing to edit");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -304,7 +311,7 @@ describe("editJournal", () => {
     const { ctx } = makeFakeContext(journalTrip);
     const res = await editJournal(ctx, { trip_key: "journaltripkey", new_text: "x" });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain("Provide 'title'");
+    expect(must(res.content[0]).text).toContain("Provide 'title'");
   });
 
   it("returns a candidate list and does not mutate when ambiguous", async () => {
@@ -315,7 +322,7 @@ describe("editJournal", () => {
       new_text: "x",
     });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain("matches 2 journal stops");
+    expect(must(res.content[0]).text).toContain("matches 2 journal stops");
     expect(submittedOps).toHaveLength(0);
   });
 
@@ -328,7 +335,7 @@ describe("editJournal", () => {
       new_text: "Beat the crowds.",
     });
     expect(res.isError).toBeUndefined();
-    const ops = submittedOps[0]!;
+    const ops = must(submittedOps[0]);
     expect(ops).toContainEqual({
       p: ["itinerary", "journal", "stops", 1, "title"],
       od: "Fushimi Inari Taisha",
@@ -349,7 +356,7 @@ describe("editJournal", () => {
       new_date: "2026-05-28",
     });
     expect(res.isError).toBeUndefined();
-    expect(submittedOps[0]![0]).toEqual({
+    expect(must(submittedOps[0])[0]).toEqual({
       p: ["itinerary", "journal", "stops", 1, "dateTime"],
       od: "2026-05-30T09:00+09:00",
       oi: "2026-05-28T09:00+09:00",
@@ -363,7 +370,7 @@ describe("editJournal", () => {
       new_summary: "Best food trip ever.",
     });
     expect(res.isError).toBeUndefined();
-    expect(submittedOps[0]![0]).toEqual({
+    expect(must(submittedOps[0])[0]).toEqual({
       p: ["itinerary", "journal", "summary"],
       od: "Three days of food in Fukuoka.",
       oi: "Best food trip ever.",
@@ -378,8 +385,8 @@ describe("editJournal", () => {
       new_title: "Fushimi Inari (early)",
       new_text: "Beat the crowds.",
     });
-    const next = applyOp(fresh(journalTrip), submittedOps[0]!);
-    const stop = next.itinerary.journal!.stops![1]!;
+    const next = applyOp(fresh(journalTrip), must(submittedOps[0]));
+    const stop = must(next.itinerary.journal?.stops?.[1]);
     expect(stop.title).toBe("Fushimi Inari (early)");
     expect(stop.place).toEqual({ name: "Fushimi Inari Taisha", place_id: "ChIJfushimi" });
     expect(stop.media).toHaveLength(1);

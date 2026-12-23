@@ -17,22 +17,22 @@ describe("pickKey", () => {
   });
 
   it("view mode falls back to editKey when viewKey is missing", () => {
-    const trip: TripPlan = { ...queenstownTrip, viewKey: undefined };
+    const trip: TripPlan = { ...queenstownTrip };
+    delete trip.viewKey;
     expect(pickKey(trip, "view")).toBe("vzyrsyhgxvonvxcz");
   });
 
   it("suggest mode falls back to editKey when suggestKey is missing", () => {
-    const trip: TripPlan = { ...queenstownTrip, suggestKey: undefined };
+    const trip: TripPlan = { ...queenstownTrip };
+    delete trip.suggestKey;
     expect(pickKey(trip, "suggest")).toBe("vzyrsyhgxvonvxcz");
   });
 
   it("falls back to trip.key when neither editKey nor mode-specific key exists", () => {
-    const trip: TripPlan = {
-      ...queenstownTrip,
-      editKey: undefined,
-      viewKey: undefined,
-      suggestKey: undefined,
-    };
+    const trip: TripPlan = { ...queenstownTrip };
+    delete trip.editKey;
+    delete trip.viewKey;
+    delete trip.suggestKey;
     expect(pickKey(trip, "edit")).toBe("vzyrsyhgxvonvxcz");
     expect(pickKey(trip, "view")).toBe("vzyrsyhgxvonvxcz");
   });

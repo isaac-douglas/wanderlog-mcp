@@ -1,12 +1,14 @@
 import { once } from "node:events";
-import { createServer, request as httpRequest, type Server } from "node:http";
+import { createServer, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type * as ExpressModule from "@modelcontextprotocol/sdk/server/express.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { FakeWanderlog, SESSION_SECRET } from "../support/fake-wanderlog.ts";
+import { must } from "../support/lint-a.js";
 
 // src/http.ts starts on import, so each test imports it afresh. The server it
 // asks for on 0.0.0.0 is bound to an ephemeral 127.0.0.1 port instead.
@@ -15,7 +17,7 @@ const EXPRESS = "@modelcontextprotocol/sdk/server/express.js";
 const TEN_MINUTES = 10 * 60 * 1000;
 
 let fake: FakeWanderlog;
-let server: Server;
+let server: Server | undefined;
 let base: string;
 let logs: { log: string[]; error: string[]; warn: string[] };
 let signals: Map<string, () => void>;
@@ -101,11 +103,20 @@ afterEach(async () => {
 
 async function start(): Promise<void> {
   await import("../../src/http.ts");
-  if (!server.listening) await once(server, "listening");
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const listening = must(server);
+  if (!listening.listening) await once(listening, "listening");
+  base = `http://127.0.0.1:${String((listening.address() as AddressInfo).port)}`;
 }
 
-type Reply = { status: number; body: any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+interface Reply {
+  status: number;
+  body: unknown;
+}
+
+const toolReply = z.object({
+  result: z.object({ content: z.array(z.object({ text: z.string() })) }),
+});
+const errorReply = z.object({ error: z.object({ message: z.string() }) });
 
 async function send(
   path: string,
@@ -115,11 +126,12 @@ async function send(
     Accept: "application/json, text/event-stream",
     "Content-Type": "application/json",
   };
-  if (auth !== null) headers.Authorization = auth;
-  const response = await fetch(base + path, { method, headers, body: body || undefined });
+  if (auth !== null) headers["Authorization"] = auth;
+  const response = await fetch(base + path, { method, headers, body: body || null });
   const text = await response.text();
   const data = /^data: (.*)$/m.exec(text)?.[1] ?? text;
-  return { status: response.status, body: data.startsWith("{") ? JSON.parse(data) : data };
+  const parsed: unknown = data.startsWith("{") ? JSON.parse(data) : data;
+  return { status: response.status, body: parsed };
 }
 
 const rpc = (method: string, params: object = {}) =>
@@ -152,7 +164,7 @@ describe("HTTP server startup", () => {
     await start();
 
     expect(listenArgs).toEqual([expected, "0.0.0.0"]);
-    expect(logs.log).toEqual([`[wanderdog] HTTP server listening on 0.0.0.0:${expected}`]);
+    expect(logs.log).toEqual([`[wanderdog] HTTP server listening on 0.0.0.0:${String(expected)}`]);
     expect([...signals.keys()]).toEqual(["SIGINT", "SIGTERM"]);
     // The eviction timer must not keep the process alive
     expect(unrefs).toBe(1);
@@ -167,8 +179,12 @@ describe("HTTP server startup", () => {
     const status = await new Promise((resolve) => {
       httpRequest(`${base}/health`, { headers: { Host: "wanderdog.fly.dev" } }, (res) => {
         let body = "";
-        res.on("data", (chunk) => (body += chunk));
-        res.on("end", () => resolve([res.statusCode, body]));
+        res.on("data", (chunk: Buffer) => {
+          body += chunk.toString();
+        });
+        res.on("end", () => {
+          resolve([res.statusCode, body]);
+        });
       }).end();
     });
 
@@ -183,7 +199,9 @@ describe("HTTP server startup", () => {
       },
     }));
     await import("../../src/http.ts");
-    await vi.waitFor(() => expect(exits).toEqual([1]));
+    await vi.waitFor(() => {
+      expect(exits).toEqual([1]);
+    });
 
     expect(logs.error[0]).toMatch(/^\[wanderdog\] fatal: Error: no app\n {4}at /);
   });
@@ -191,11 +209,14 @@ describe("HTTP server startup", () => {
   it("reports a fatal value that has no stack", async () => {
     vi.doMock(EXPRESS, () => ({
       createMcpExpressApp: () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- a thrown non-Error is the case under test
         throw { toString: (): string => "bare" };
       },
     }));
     await import("../../src/http.ts");
-    await vi.waitFor(() => expect(exits).toEqual([1]));
+    await vi.waitFor(() => {
+      expect(exits).toEqual([1]);
+    });
 
     expect(logs.error).toEqual(["[wanderdog] fatal: bare"]);
   });
@@ -207,7 +228,7 @@ describe("HTTP server startup", () => {
     forcedPort = (holder.address() as AddressInfo).port;
     try {
       await import("../../src/http.ts");
-      await once(server, "error");
+      await once(must(server), "error");
 
       expect(exits).toEqual([1]);
       expect(logs.log).toEqual([]);
@@ -253,7 +274,7 @@ describe("HTTP authentication", () => {
     const { status, body } = await listTrips({ path, auth });
 
     expect(status).toBe(200);
-    expect(body.result.content[0].text).toContain(queenstownTrip.key);
+    expect(must(toolReply.parse(body).result.content[0]).text).toContain(queenstownTrip.key);
     expect(logs.error).toEqual([]);
     expect(fake.problems).toEqual([]);
   });
@@ -301,7 +322,7 @@ describe("HTTP authentication", () => {
     const reply = await listTrips({ auth });
 
     expect(reply.status).toBe(status);
-    const detail: string = reply.body.error.message.slice(`${label}: `.length);
+    const detail = errorReply.parse(reply.body).error.message.slice(`${label}: `.length);
     expect(detail.startsWith(message)).toBe(true);
     expect(reply.body).toEqual(failure(`${label}: ${detail}`));
     expect(logs.error).toEqual([`[wanderdog] ${logLabel}: ${detail}`]);
@@ -331,7 +352,10 @@ describe("HTTP per-user contexts", () => {
   const readTrip = () =>
     send("/mcp", { body: callTool("wanderlog_get_trip", { trip_key: queenstownTrip.key }) });
   /** Gives the server time to act on a close it has been sent. */
-  const settle = () => vi.waitFor(() => expect(fake.connectionCount).toBe(0));
+  const settle = () =>
+    vi.waitFor(() => {
+      expect(fake.connectionCount).toBe(0);
+    });
 
   beforeEach(start);
 
@@ -354,17 +378,23 @@ describe("HTTP per-user contexts", () => {
   it("logs in once for requests that arrive together", async () => {
     const { RestClient } = await import("../../src/transport/rest.js");
     let finish!: () => void;
-    const getUser = vi
-      .spyOn(RestClient.prototype, "getUser")
-      .mockImplementation(
-        () => new Promise((resolve) => (finish = () => resolve({ id: 1, username: "u" }))),
-      );
+    const getUser = vi.spyOn(RestClient.prototype, "getUser").mockImplementation(
+      () =>
+        new Promise(
+          (resolve) =>
+            (finish = () => {
+              resolve({ id: 1, username: "u" });
+            }),
+        ),
+    );
     let arrived = 0;
-    server.on("request", () => arrived++);
+    must(server).on("request", () => arrived++);
 
     // DELETE has no body to parse, so its handler runs as soon as it arrives
     const both = [send("/mcp", { method: "DELETE" }), send("/mcp", { method: "DELETE" })];
-    await vi.waitFor(() => expect(arrived).toBe(2));
+    await vi.waitFor(() => {
+      expect(arrived).toBe(2);
+    });
     expect(getUser).toHaveBeenCalledTimes(1);
     finish();
 
@@ -418,7 +448,7 @@ describe("HTTP per-user contexts", () => {
     await readTrip();
     expect(fake.connectionCount).toBe(1);
 
-    signals.get(signal)!();
+    must(signals.get(signal))();
 
     expect(exits).toEqual([0]);
     expect(logs.log.at(-1)).toBe(`[wanderdog] ${signal} received, shutting down`);
@@ -477,7 +507,9 @@ describe("HTTP MCP requests", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("mcp-session-id")).toBeNull();
     expect(await response.text()).toContain('"name":"wanderlog_list_trips"');
-    await vi.waitFor(() => expect(closeServer).toHaveBeenCalledOnce());
+    await vi.waitFor(() => {
+      expect(closeServer).toHaveBeenCalledOnce();
+    });
     expect(closeTransport).toHaveBeenCalled();
     expect(logs.error).toEqual([]);
   });
@@ -508,16 +540,18 @@ describe("HTTP MCP requests", () => {
   it("leaves a response that already started alone when handling then fails", async () => {
     const closeServer = vi.spyOn(McpServer.prototype, "close");
     vi.spyOn(StreamableHTTPServerTransport.prototype, "handleRequest").mockImplementation(
-      async (_req, res) => {
+      (_req, res) => {
         res.writeHead(202).end("partial");
-        throw new Error("late");
+        return Promise.reject(new Error("late"));
       },
     );
 
     await expect(listTrips()).resolves.toEqual({ status: 202, body: "partial" });
     expect(logs.error).toHaveLength(1);
     expect(logs.error[0]).toMatch(/^\[wanderdog\] error handling request: Error: late/);
-    await vi.waitFor(() => expect(closeServer).toHaveBeenCalled());
+    await vi.waitFor(() => {
+      expect(closeServer).toHaveBeenCalled();
+    });
   });
 
   it("logs, rather than crashes on, a failure to close a request", async () => {
@@ -525,14 +559,18 @@ describe("HTTP MCP requests", () => {
 
     await expect(listTrips()).resolves.toMatchObject({ status: 200 });
 
-    await vi.waitFor(() => expect(logs.error).toHaveLength(1));
+    await vi.waitFor(() => {
+      expect(logs.error).toHaveLength(1);
+    });
     expect(logs.error[0]).toMatch(/^\[wanderdog\] error closing request: Error: stuck/);
   });
 
   // handleRequest only returns once the stream ends, after "close" has already fired
   it.fails("closes the server of a GET stream the client drops", async () => {
     const closeServer = vi.spyOn(McpServer.prototype, "close");
-    const dropped = once(server, "request").then(([, res]) => once(res, "close"));
+    const dropped = new Promise((resolve) => {
+      must(server).once("request", (_req, res: ServerResponse) => res.once("close", resolve));
+    });
     const abort = new AbortController();
     const response = await fetch(`${base}/mcp`, {
       headers: { Authorization: `Bearer ${SESSION_SECRET}`, Accept: "text/event-stream" },

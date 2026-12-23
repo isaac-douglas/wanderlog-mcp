@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { FakeWanderlog, SESSION_SECRET } from "../support/fake-wanderlog.ts";
+import { must } from "../support/lint-a.js";
 
 // src/index.ts starts on import, so each test imports it afresh with the process
 // boundary (stdio, signals, exit, stderr) replaced.
@@ -58,15 +59,14 @@ beforeEach(async () => {
   serverTransport = serverSide;
   client = new Client({ name: "stdio-test", version: "0" });
   vi.doMock("@modelcontextprotocol/sdk/server/stdio.js", () => ({
-    StdioServerTransport: class {
-      constructor() {
-        return serverTransport;
-      }
+    // `new` on a function yields the object it returns
+    StdioServerTransport: function () {
+      return serverTransport;
     },
   }));
   // Resolves only once the entry point serves; the pair queues `initialize` until then
   connected = client.connect(clientSide);
-  connected.catch(() => {});
+  connected.catch(() => undefined);
 });
 
 afterEach(async () => {
@@ -82,15 +82,15 @@ afterEach(async () => {
 /** Starts the entry point and waits for it to serve or to exit. */
 async function start(): Promise<void> {
   await import("../../src/index.ts");
-  await vi.waitFor(() =>
-    expect(exits.length > 0 || stderr.at(-1) === "[wanderdog] ready (stdio)\n").toBe(true),
-  );
+  await vi.waitFor(() => {
+    expect(exits.length > 0 || stderr.at(-1) === "[wanderdog] ready (stdio)\n").toBe(true);
+  });
   if (exits.length === 0) await connected;
 }
 
 async function call(name: string, args: Record<string, unknown> = {}) {
   const result = await client.callTool({ name, arguments: args });
-  return (result.content as { text: string }[])[0]!.text;
+  return must((result.content as { text: string }[])[0]).text;
 }
 
 describe("stdio entry point", () => {
@@ -187,22 +187,29 @@ describe("stdio entry point", () => {
   it.each(["SIGINT", "SIGTERM"])("closes sockets and the server on %s", async (signal) => {
     await start();
     await call("wanderlog_get_trip", { trip_key: queenstownTrip.key });
-    await vi.waitFor(() => expect(fake.connectionCount).toBe(1));
+    await vi.waitFor(() => {
+      expect(fake.connectionCount).toBe(1);
+    });
     const closed = vi.fn();
     client.onclose = closed;
 
-    signals.get(signal)!();
+    must(signals.get(signal))();
 
-    await vi.waitFor(() => expect(exits).toEqual([0]));
+    await vi.waitFor(() => {
+      expect(exits).toEqual([0]);
+    });
     expect(stderr.at(-1)).toBe(`[wanderdog] ${signal} received, shutting down\n`);
     expect(closed).toHaveBeenCalled();
-    await vi.waitFor(() => expect(fake.connectionCount).toBe(0));
+    await vi.waitFor(() => {
+      expect(fake.connectionCount).toBe(0);
+    });
   });
 
   it.each([
     ["with its stack", new Error("pipe broke"), /^\[wanderdog\] fatal: Error: pipe broke\n {4}at /],
     ["without a stack", { toString: (): string => "bare" }, /^\[wanderdog\] fatal: bare\n$/],
   ])("exits 1 when the transport cannot start, reporting it %s", async (_case, error, line) => {
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- one case rejects with a non-Error on purpose
     serverTransport.start = () => Promise.reject(error);
     await start();
 

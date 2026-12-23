@@ -3,6 +3,7 @@ import type { AppContext } from "../../src/context.ts";
 import { WanderlogNotFoundError } from "../../src/errors.ts";
 import { getGuide } from "../../src/tools/get-guide.ts";
 import type { TripPlan } from "../../src/types.ts";
+import { must } from "../support/lint-a.js";
 
 function tripFixture(): TripPlan {
   return {
@@ -38,34 +39,34 @@ function ctxWith(getGuideContent: AppContext["rest"]["getGuideContent"]): AppCon
 
 describe("getGuide", () => {
   it("renders via formatTrip and returns text content", async () => {
-    const ctx = ctxWith(async () => tripFixture());
+    const ctx = ctxWith(() => Promise.resolve(tripFixture()));
     const res = await getGuide(ctx, { guide_key: "abc" });
     expect(res.isError).toBeUndefined();
-    expect(res.content[0]!.text).toMatch(/Vietnam by Sea/);
+    expect(must(res.content[0]).text).toMatch(/Vietnam by Sea/);
   });
 
   it("rejects empty guide_key with a validation error", async () => {
-    const ctx = ctxWith(async () => tripFixture());
+    const ctx = ctxWith(() => Promise.resolve(tripFixture()));
     const res = await getGuide(ctx, { guide_key: "" });
     expect(res.isError).toBe(true);
   });
 
   it("renders 'Guide not found' on 404", async () => {
-    const ctx = ctxWith(async () => {
-      throw new WanderlogNotFoundError("Guide", "missing");
+    const ctx = ctxWith(() => {
+      return Promise.reject(new WanderlogNotFoundError("Guide", "missing"));
     });
     const res = await getGuide(ctx, { guide_key: "missing" });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toMatch(/Guide.*not found/i);
-    expect(res.content[0]!.text).toMatch(/wanderlog_search_guides/);
+    expect(must(res.content[0]).text).toMatch(/Guide.*not found/i);
+    expect(must(res.content[0]).text).toMatch(/wanderlog_search_guides/);
   });
 
   it("surfaces unexpected errors with the 'Unexpected error' prefix", async () => {
-    const ctx = ctxWith(async () => {
-      throw new Error("network down");
+    const ctx = ctxWith(() => {
+      return Promise.reject(new Error("network down"));
     });
     const res = await getGuide(ctx, { guide_key: "abc" });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toMatch(/Unexpected error.*network down/);
+    expect(must(res.content[0]).text).toMatch(/Unexpected error.*network down/);
   });
 });
