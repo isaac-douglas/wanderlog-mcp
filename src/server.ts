@@ -148,6 +148,13 @@ function authFailure(err: unknown): ToolResult {
 
 /** Undefined when signed in; else the reply to give instead of running the tool. */
 function checkAuth(ctx: AppContext): Promise<ToolResult | undefined> {
+  if (ctx.setupProblem !== undefined) {
+    return Promise.resolve(
+      errorResult(
+        `Wanderlog is not set up, so nothing was done. ${ctx.setupProblem}\n\nFix WANDERLOG_COOKIE in the MCP config, then restart the server.`,
+      ),
+    );
+  }
   // Only success is remembered: a failure may be a passing network fault
   if (ctx.authenticated && !ctx.rest.sessionExpired) return Promise.resolve(undefined);
 

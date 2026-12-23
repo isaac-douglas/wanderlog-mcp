@@ -132,7 +132,7 @@ describe("stdio entry point", () => {
     ],
     [
       "malformed",
-      "not-a-cookie",
+      "leaky-not-a-cookie",
       "WANDERLOG_COOKIE does not look like a connect.sid cookie\n\nExpected a value starting with",
     ],
     [
@@ -140,17 +140,33 @@ describe("stdio entry point", () => {
       "s%3Aleaky\nsecond",
       "WANDERLOG_COOKIE contains a line break or another character that cannot be sent in an HTTP header",
     ],
-  ])("exits 1 with advice when the cookie is %s", async (_case, cookie, message) => {
+  ])("serves, and each call explains, when the cookie is %s", async (_case, cookie, message) => {
     vi.stubEnv("WANDERLOG_COOKIE", cookie);
     await start();
 
-    expect(stderr[0]).toContain(`[wanderdog] startup failed: ${message}`);
-    expect(exits[0]).toBe(1);
+    expect(stderr[0]).toContain(`[wanderdog] not set up: ${message}`);
+    expect(exits).toEqual([]);
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).toContain("wanderlog_add_place");
+
+    for (const [name, args] of [
+      ["wanderlog_list_trips", {}],
+      ["wanderlog_add_note", { trip_key: queenstownTrip.key, text: "x" }],
+    ] as const) {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError).toBe(true);
+      const text = must((result.content as { text: string }[])[0]).text;
+      expect(text).toContain(`Wanderlog is not set up, so nothing was done. ${message}`);
+      expect(text).toMatch(
+        /\n\nFix WANDERLOG_COOKIE in the MCP config, then restart the server\.$/,
+      );
+      expect(text).not.toContain("leaky");
+    }
     expect(fake.requests).toEqual([]);
     expect(stderr.join("")).not.toContain("leaky");
   });
 
-  it("reports an unexpected startup error by its message", async () => {
+  it("exits 1 on an unexpected startup error, reporting its message", async () => {
     vi.doMock("../../src/context.js", () => ({
       createContext: () => {
         throw new Error("disk on fire");

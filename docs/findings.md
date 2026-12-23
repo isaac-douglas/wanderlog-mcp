@@ -66,7 +66,6 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 ## Where the code breaks its own invariants (found while writing AGENTS.md)
 
 - tools/shared.ts:69,87 skips cache invalidation for "confirmed" rejections (same as e2e bug 3).
-- index.ts:15 exits on a missing/malformed cookie instead of staying up with a clear error.
 - ot/apply.ts:28 errors expose internal ShareDB paths.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
 - Cosmetic: "1 items", "1 days".

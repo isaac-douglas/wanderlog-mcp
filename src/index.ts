@@ -1,21 +1,12 @@
 #!/usr/bin/env node
 import type { AppContext } from "./context.ts";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { createContext } from "./context.js";
-import { WanderlogError } from "./errors.js";
+import { createContext, createUnconfiguredContext } from "./context.js";
+import { WanderlogError, WanderlogValidationError } from "./errors.js";
 import { writesSettled } from "./lifecycle.js";
 import { buildServer } from "./server.js";
 
-async function main() {
-  let ctx: AppContext;
-  try {
-    ctx = createContext();
-  } catch (err) {
-    const msg = err instanceof WanderlogError ? err.toUserMessage() : (err as Error).message;
-    process.stderr.write(`[wanderdog] startup failed: ${msg}\n`);
-    process.exit(1);
-  }
-
+async function probeLogin(ctx: AppContext) {
   try {
     const user = await ctx.rest.getUser();
     ctx.userId = user.id;
@@ -28,6 +19,24 @@ async function main() {
         `[wanderdog] server will start but all tools will require valid credentials\n`,
     );
   }
+}
+
+async function main() {
+  let ctx: AppContext;
+  try {
+    ctx = createContext();
+  } catch (err) {
+    // Exiting would show a desktop user only "server disconnected"
+    if (err instanceof WanderlogValidationError) {
+      process.stderr.write(`[wanderdog] not set up: ${err.toUserMessage()}\n`);
+      ctx = createUnconfiguredContext(err.toUserMessage());
+    } else {
+      process.stderr.write(`[wanderdog] startup failed: ${(err as Error).message}\n`);
+      process.exit(1);
+    }
+  }
+
+  if (ctx.setupProblem === undefined) await probeLogin(ctx);
 
   const server = buildServer(ctx);
   const transport = new StdioServerTransport();
