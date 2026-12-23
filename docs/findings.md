@@ -89,7 +89,6 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 ## Bugs found while covering core logic (marked `it.fails`)
 
 - resolvers/flight-ref.ts:83 undated flights sort first; :109 "0042" misses stored "0042"
-- resolvers/place-ref.ts:256 "cafe on 2026-05-03" -> none; :112 "Stratford on Avon" -> none; :56 "Second Cup" -> none; :144 "last hotel" -> returns the first
 - formatters/trip-summary.ts:196 "out null"; :145 blank-notes day shows bare header
 - rich-text.ts:158 struck "~" becomes literal; :130 bold + bold-italic loses formatting; :138 italic "*" before "a" reads "***a"
 - rich-text: `***a** b*` should be italic containing bold "a". Debatable: flight-ref "0042" (our tools store integers). Truncation may split an emoji.

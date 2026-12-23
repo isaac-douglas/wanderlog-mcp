@@ -365,25 +365,62 @@ describe("resolvePlaceRef – matching", () => {
     expect(resolvePlaceRef(long, "cafe on May 4").kind).toBe("ambiguous");
   });
 
-  it.fails("understands an ISO date after 'on'", () => {
-    // BUG: normalize() turns the date's hyphens into spaces before resolveDay sees it.
+  it("lets an exact name beat an ordinal, a role word and a day", () => {
+    const names = ["First Street", "Cup", "First Cup", "The Hotel", "Dinner on day 1", "Dinner"];
+    const named = tripOf(
+      section(
+        "hotels",
+        names.map((name, i) => place(i, name)),
+      ),
+    );
+    expect(ids("first cup", named)).toEqual([2]);
+    expect(ids("the hotel", named)).toEqual([3]);
+    expect(ids("dinner on day 1", named)).toEqual([4]);
+  });
+
+  it("reads a partial name that starts with an ordinal word as a name", () => {
+    const cups = tripOf(
+      section("normal", [place(1, "Cup A"), place(2, "Cup B"), place(3, "Second Cup Coffee")]),
+    );
+    expect(ids("second cup", cups)).toEqual([3]);
+    expect(ids("2nd cup", cups)).toEqual([2]);
+  });
+
+  it("counts an ordinal over a whole name, and over bookings but not the notes among them", () => {
+    const stay = tripOf(
+      section("hotels", [{ id: 9, type: "note" }, place(1, "Inn"), place(2, "Second Cup Inn")]),
+      section("hotels", [place(3, "Lodge"), { id: 8, type: "note" }]),
+    );
+    expect(ids("the hotel", stay)).toEqual([1]);
+    expect(ids("2nd hotel", stay)).toEqual([2]);
+    expect(ids("last hotel", stay)).toEqual([3]);
+    expect(ids("4th hotel", stay)).toEqual([]);
+    expect(ids("1st second cup inn", stay)).toEqual([2]);
+  });
+
+  it("finds nothing for a day outside the trip, and reads other words after 'on' as a name", () => {
+    expect(ids("cafe on june 1")).toEqual([]);
+    expect(ids("cafe on 2027-01-01")).toEqual([]);
+    expect(ids("cafe on day 99")).toEqual([]);
+    const avon = tripOf(section("normal", [place(1, "Stratford on Avon Theatre")]));
+    expect(ids("stratford on avon", avon)).toEqual([1]);
+  });
+
+  it("understands an ISO date after 'on'", () => {
     expect(ids("cafe on 2026-05-03")).toEqual([15]);
   });
 
-  it.fails("finds a place whose name contains ' on '", () => {
-    // BUG: the name is always split into "<place> on <day>".
+  it("finds a place whose name contains ' on '", () => {
     const avon = tripOf(section("normal", [place(1, "Stratford on Avon")]));
     expect(ids("Stratford on Avon", avon)).toEqual([1]);
   });
 
-  it.fails("finds a place whose name starts with an ordinal word", () => {
-    // BUG: "Second Cup" is read as the second match for "cup".
+  it("finds a place whose name starts with an ordinal word", () => {
     const cup = tripOf(section("normal", [place(1, "Second Cup")]));
     expect(ids("Second Cup", cup)).toEqual([1]);
   });
 
-  it.fails("picks the last of several hotels for 'last hotel'", () => {
-    // BUG: role keywords only ever return the first block, so ordinals cannot reach the rest.
+  it("picks the last of several hotels for 'last hotel'", () => {
     expect(ids("last hotel")).toEqual([2]);
   });
 });

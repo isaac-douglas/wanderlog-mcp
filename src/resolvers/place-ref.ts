@@ -17,6 +17,10 @@ export type PlaceRefResult =
 
 const MAX_AMBIGUOUS_CANDIDATES = 10;
 
+// "day 9", "9", "June 1", "2026-06-01"
+const DAY_LIKE =
+  /^(?:(?:day\s*)?\d+|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d+|\d{4}-\d{2}-\d{2})$/i;
+
 const HOTEL_KEYWORDS = new Set(["the hotel", "hotel", "my hotel"]);
 const FLIGHT_KEYWORDS = new Set(["the flight", "flight", "my flight"]);
 const TRAIN_KEYWORDS = new Set(["the train", "train", "my train"]);
@@ -42,6 +46,8 @@ const WORD_ORDINALS: Record<string, number> = {
   ninth: 9,
   tenth: 10,
 };
+
+type Take = "first" | "every";
 
 interface ParsedOrdinal {
   position: number | "last";
@@ -82,19 +88,14 @@ export function parseOrdinal(ref: string): ParsedOrdinal | null {
 /**
  * Resolves a free-form natural-language reference to a block in a trip.
  *
- * Strategy order (short-circuits on the first stage that yields candidates):
- *   0. Ordinal prefix ("1st X", "2nd X", "last X", "third X") — strips the
- *      ordinal, resolves the rest via the normal flow, then picks the N-th
- *      (or last) candidate from the resulting list. Combines with compound
- *      refs: "2nd Queenstown Gardens on day 4" is valid.
- *   1. Compound "<thing> on <context>" — left side resolved by stages 2-4,
- *      then filtered to candidates whose parent section matches the context
- *      (currently only day references are understood on the right).
- *   2. Role keywords ("the hotel", "the flight", "the train", "the ferry",
- *      "the bus", "the rental car") — first block in the appropriate role
- *      section.
- *   3. Exact (case-insensitive) match against `block.place.name`.
- *   4. Substring (case-insensitive) match against `block.place.name`.
+ * A place whose whole name is the reference wins outright. Otherwise:
+ *   - "<thing> on <day>" keeps the candidates for <thing> in that day's section.
+ *   - An ordinal prefix ("1st X", "second X", "last X") picks the N-th or last
+ *     candidate, unless the whole phrase is part of a place's name.
+ *   - Role keywords ("the hotel", "the flight", "the train", "the ferry",
+ *     "the bus", "the rental car") name the first such booking; with an ordinal,
+ *     they count them all.
+ *   - Otherwise the exact, then substring, case-insensitive match on the name.
  *
  * Diacritics are not normalized: "Senso-ji" will not match "Sensō-ji".
  * Whitespace is collapsed and trimmed before matching.
@@ -110,88 +111,83 @@ export function resolvePlaceRef(trip: TripPlan, ref: string): PlaceRefResult {
     return { kind: "none" };
   }
 
-  const ordinal = parseOrdinal(normalized);
-  const body = ordinal ? ordinal.rest : normalized;
+  // A name is taken whole before any of its words are read as instructions
+  const named = matchPlaceName(trip, normalized, "exact");
+  if (named.length > 0) return finalize(named);
 
-  const compound = splitCompound(body);
-  const candidates = compound
-    ? filterByContext(trip, findByLeftSide(trip, compound.left), compound.right)
-    : findByLeftSide(trip, body);
-
-  if (ordinal) {
-    if (candidates.length === 0) return { kind: "none" };
-    const index = ordinal.position === "last" ? candidates.length - 1 : ordinal.position - 1;
-    if (index < 0 || index >= candidates.length) {
-      return { kind: "none" };
-    }
-    return { kind: "unique", match: defined(candidates[index]) };
+  const compound = splitCompound(trip, ref);
+  if (compound) {
+    return pick(trip, compound.left, (candidates) =>
+      candidates.filter((c) => compound.days.includes(c.section)),
+    );
   }
-
-  return finalize(candidates);
+  return pick(trip, normalized, (candidates) => candidates);
 }
 
-function findByLeftSide(trip: TripPlan, ref: string): PlaceRefMatch[] {
-  const roleMatches = matchRoleKeyword(trip, ref);
-  if (roleMatches.length > 0) {
-    return roleMatches;
+/** Resolves `ref`, which may start with an ordinal, among the candidates `narrow` keeps. */
+function pick(
+  trip: TripPlan,
+  ref: string,
+  narrow: (candidates: PlaceRefMatch[]) => PlaceRefMatch[],
+): PlaceRefResult {
+  const exact = narrow(matchPlaceName(trip, ref, "exact"));
+  if (exact.length > 0) return finalize(exact);
+
+  const ordinal = parseOrdinal(ref);
+  if (ordinal) {
+    const counted = narrow(findByRoleOrName(trip, ordinal.rest, "every"));
+    const index = ordinal.position === "last" ? counted.length - 1 : ordinal.position - 1;
+    // "Second Cup Coffee" asked for as "Second Cup" is that place, not a second cup
+    const literal = narrow(matchPlaceName(trip, ref, "substring"));
+    if (literal.length > 0) return finalize(literal);
+    const match = counted[index];
+    return match ? { kind: "unique", match } : { kind: "none" };
   }
+
+  return finalize(narrow(findByRoleOrName(trip, ref, "first")));
+}
+
+/** A role word names the first such booking, or all of them for an ordinal to count. */
+function findByRoleOrName(trip: TripPlan, ref: string, take: Take): PlaceRefMatch[] {
+  const role = matchRoleKeyword(trip, ref, take);
+  if (role.length > 0) return role;
 
   const exact = matchPlaceName(trip, ref, "exact");
-  if (exact.length > 0) {
-    return exact;
-  }
-
-  return matchPlaceName(trip, ref, "substring");
+  return exact.length > 0 ? exact : matchPlaceName(trip, ref, "substring");
 }
 
-function matchRoleKeyword(trip: TripPlan, ref: string): PlaceRefMatch[] {
-  if (HOTEL_KEYWORDS.has(ref)) {
-    return firstBlockOfSectionType(trip, (s) => s.type === "hotels");
-  }
-  if (FLIGHT_KEYWORDS.has(ref)) {
-    return firstBlockOfSectionType(trip, (s) => s.type === "flights");
-  }
-  if (TRAIN_KEYWORDS.has(ref)) {
-    return firstBlockOfSectionType(
-      trip,
-      (s) => s.type === "transit",
-      (b) => b.type === "train",
-    );
-  }
-  if (FERRY_KEYWORDS.has(ref)) {
-    return firstBlockOfSectionType(
-      trip,
-      (s) => s.type === "transit",
-      (b) => b.type === "ferry",
-    );
-  }
-  if (BUS_KEYWORDS.has(ref)) {
-    return firstBlockOfSectionType(
-      trip,
-      (s) => s.type === "transit",
-      (b) => b.type === "bus",
-    );
-  }
+function matchRoleKeyword(trip: TripPlan, ref: string, take: Take): PlaceRefMatch[] {
+  if (HOTEL_KEYWORDS.has(ref)) return blocksOfRole(trip, "hotels", isPlaceBlock, take);
+  if (FLIGHT_KEYWORDS.has(ref)) return blocksOfRole(trip, "flights", isType("flight"), take);
+  if (TRAIN_KEYWORDS.has(ref)) return blocksOfRole(trip, "transit", isType("train"), take);
+  if (FERRY_KEYWORDS.has(ref)) return blocksOfRole(trip, "transit", isType("ferry"), take);
+  if (BUS_KEYWORDS.has(ref)) return blocksOfRole(trip, "transit", isType("bus"), take);
   if (RENTAL_CAR_KEYWORDS.has(ref)) {
-    return firstBlockOfSectionType(trip, (s) => s.type === "rentalCars");
+    return blocksOfRole(trip, "rentalCars", isType("rentalCar"), take);
   }
   return [];
 }
 
-function firstBlockOfSectionType(
+const isType = (type: string) => (block: Block) => block.type === type;
+
+/** The bookings of one kind, in document order. A note filed among them is not one. */
+function blocksOfRole(
   trip: TripPlan,
-  sectionPredicate: (s: Section) => boolean,
-  blockPredicate?: (b: Block) => boolean,
+  sectionType: string,
+  isRole: (b: Block) => boolean,
+  take: Take,
 ): PlaceRefMatch[] {
-  const sections = trip.itinerary.sections;
-  for (const [sectionIndex, section] of sections.entries()) {
-    if (!sectionPredicate(section)) continue;
-    for (const [blockIndex, block] of section.blocks.entries()) {
-      if (blockPredicate && !blockPredicate(block)) continue;
-      return [{ sectionIndex, blockIndex, section, block }];
-    }
-  }
-  return [];
+  const filed = trip.itinerary.sections.flatMap((section, sectionIndex) =>
+    section.type === sectionType
+      ? section.blocks.map((block, blockIndex) => ({ sectionIndex, blockIndex, section, block }))
+      : [],
+  );
+  const bookings = filed.filter((match) => isRole(match.block));
+  if (take === "every") return bookings;
+  // With no booking, "the hotel" still names what is there, so that a tool can say what it is.
+  // Transit holds several kinds, so there it names nothing
+  const first = bookings[0] ?? (sectionType === "transit" ? undefined : filed[0]);
+  return first ? [first] : [];
 }
 
 function matchPlaceName(trip: TripPlan, ref: string, mode: "exact" | "substring"): PlaceRefMatch[] {
@@ -213,24 +209,25 @@ function matchPlaceName(trip: TripPlan, ref: string, mode: "exact" | "substring"
   return matches;
 }
 
-function splitCompound(ref: string): { left: string; right: string } | null {
-  const idx = ref.indexOf(" on ");
-  if (idx < 0) return null;
-  return { left: ref.slice(0, idx).trim(), right: ref.slice(idx + 4).trim() };
+/**
+ * Splits "<thing> on <day>" at the last " on " whose right side is a day of the
+ * trip, or looks like one. Without such a side the words are part of a name.
+ * Dashes are left alone on the right, for ISO dates.
+ */
+function splitCompound(trip: TripPlan, ref: string): { left: string; days: Section[] } | null {
+  const parts = ref.replace(/\s+/g, " ").trim().split(/ on /i);
+  for (let at = parts.length - 1; at > 0; at--) {
+    const context = parts.slice(at).join(" on ");
+    const days = tryDaysNamed(trip, context);
+    // A day outside the trip matches nothing, rather than being read as a name
+    if (days.length > 0 || DAY_LIKE.test(context)) {
+      return { left: normalize(parts.slice(0, at).join(" on ")), days };
+    }
+  }
+  return null;
 }
 
-function filterByContext(
-  trip: TripPlan,
-  candidates: PlaceRefMatch[],
-  context: string,
-): PlaceRefMatch[] {
-  if (candidates.length === 0) return candidates;
-
-  // A day that can mean two dates keeps both, leaving the places ambiguous
-  const days: Section[] = tryDaysNamed(trip, context);
-  return candidates.filter((c) => days.includes(c.section));
-}
-
+// A day that can mean two dates keeps both, leaving the places ambiguous
 function tryDaysNamed(trip: TripPlan, ref: string): DaySection[] {
   try {
     return daysNamed(trip, ref);
