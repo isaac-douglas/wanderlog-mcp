@@ -1025,19 +1025,13 @@ describe("price buckets", () => {
     ]);
   });
 
-  it("passes amounts that arrive as null through to the bounds", () => {
+  // Known bug (docs/findings.md): an unpriced offer is counted in four null-bounded buckets
+  it.fails("leaves an offer whose amount arrives as null out of the buckets", () => {
     const wire = JSON.parse(
       '{"amount":null,"currencyCode":"USD","site":"G","bookingUrl":"u"}',
     ) as ReturnType<typeof rate>;
 
-    const f = aggregateFacets([bare("x", { priceRate: wire })]);
-
-    expect(f.price_buckets).toEqual([
-      { min: null, max: null, count: 1 },
-      { min: null, max: null, count: 1 },
-      { min: null, max: null, count: 1 },
-      { min: null, max: null, count: 1 },
-    ]);
+    expect(aggregateFacets([bare("x", { priceRate: wire })]).price_buckets).toEqual([]);
   });
 });
 

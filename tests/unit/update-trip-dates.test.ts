@@ -356,13 +356,23 @@ describe("update_trip_dates handler", () => {
   });
 
   it("removes days with content when forced", async () => {
-    const { result } = await update("2026-05-04", "2026-05-05", { force: true });
+    const trip = lisbonTrip();
+    const may3 = must(trip.itinerary.sections[S.day1]);
+
+    const { result, submitted } = await update("2026-05-04", "2026-05-05", { force: true, trip });
 
     expect(result).toEqual(
       success(
         'Updated "Lisbon Getaway" to 2026-05-04 → 2026-05-05.\n  Removed 1 day(s): 2026-05-03',
       ),
     );
+    expect(submitted).toEqual([
+      [
+        { p: [...SECTIONS, S.day1], ld: may3 },
+        { p: ["startDate"], od: "2026-05-03", oi: "2026-05-04" },
+        { p: ["days"], od: 3, oi: 2 },
+      ],
+    ]);
   });
 
   it("lists every day that would lose content, oldest first, and sends nothing", async () => {
