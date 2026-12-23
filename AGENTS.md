@@ -103,6 +103,14 @@ npm run test:mutation -- $f   # optional, source files only; minutes for a large
 
 A new worktree needs only `npm ci`. Don't copy `reports/` into it: any edit to `src` or `tests` starts mutation testing cold anyway.
 
+## Lint and types
+
+ESLint runs typescript-eslint's `strictTypeChecked` and `stylisticTypeChecked` sets, and `tsconfig.json` adds the strictest checks, both with default options. Fix findings; don't turn rules or options down.
+
+- No `!`. Restructure so the type follows, or use `defined(value, what)` (`src/guards.ts`) where the code already guarantees the value. `nonEmpty` covers fallbacks that must also replace an empty string.
+- An "unnecessary condition" on data from Wanderlog usually means the type claims too much. Loosen the type (where needed, on a parameter); don't delete the guard (invariant 1).
+- A disable is for a rule that is wrong on that one line, with the reason after `--`. Unused disables are errors.
+
 ## Testing
 
 - Keep unit coverage at **100%** with assertions that would fail if the code were wrong. No coverage padding. 100% is the target: the floors in `vitest.config.ts` are lower; raise them as coverage improves and never lower them.
