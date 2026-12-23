@@ -6,7 +6,7 @@ import {
   validateChronology,
 } from "../../src/tools/shared.ts";
 import { applyOp } from "../../src/ot/apply.ts";
-import type { PlaceData, TripPlan } from "../../src/types.ts";
+import type { PlaceData, RentalCarBlock, TransitBlock, TripPlan } from "../../src/types.ts";
 import { WanderlogValidationError } from "../../src/errors.ts";
 import { must } from "../support/must.ts";
 
@@ -21,13 +21,13 @@ describe("buildTransitBlock", () => {
       arrive: { ...ep("B"), time: "10:00" },
       confirmationNumber: "X1",
       notes: "deck 2",
-    }) as Record<string, unknown>;
-    expect(b["type"]).toBe("ferry");
-    expect(b["carrier"]).toBe("CTM DEHER");
-    expect(b["addedBy"]).toEqual({ type: "user", userId: 42 });
-    expect(b["attachments"]).toEqual([]);
-    expect(b["text"]).toEqual({ ops: [{ insert: "deck 2\n" }] });
-    expect(b["confirmationNumber"]).toBe("X1");
+    }) as TransitBlock;
+    expect(b.type).toBe("ferry");
+    expect(b.carrier).toBe("CTM DEHER");
+    expect(b.addedBy).toEqual({ type: "user", userId: 42 });
+    expect(b.attachments).toEqual([]);
+    expect(b.text).toEqual({ ops: [{ insert: "deck 2\n" }] });
+    expect(b.confirmationNumber).toBe("X1");
     expect("travelerNames" in b).toBe(false);
     expect(JSON.stringify(b).includes("airportOrGeo")).toBe(false);
   });
@@ -37,8 +37,8 @@ describe("buildTransitBlock", () => {
       carrier: "FlixBus",
       depart: ep("A"),
       arrive: ep("B"),
-    }) as Record<string, unknown>;
-    expect(b["text"]).toEqual({ ops: [{ insert: "\n" }] });
+    }) as TransitBlock;
+    expect(b.text).toEqual({ ops: [{ insert: "\n" }] });
     expect("confirmationNumber" in b).toBe(false);
   });
 
@@ -48,14 +48,14 @@ describe("buildTransitBlock", () => {
       depart: ep("A"),
       arrive: ep("B"),
       travelerNames: ["Jo"],
-    }) as Record<string, unknown>;
-    expect(withNames["travelerNames"]).toEqual(["Jo"]);
+    }) as TransitBlock;
+    expect(withNames.travelerNames).toEqual(["Jo"]);
     const without = buildTransitBlock("train", 1, {
       carrier: "SNCF",
       depart: ep("A"),
       arrive: ep("B"),
       travelerNames: [],
-    }) as Record<string, unknown>;
+    }) as TransitBlock;
     expect("travelerNames" in without).toBe(false);
   });
 });
@@ -66,10 +66,10 @@ describe("buildRentalCarBlock", () => {
       pickUp: { date: "2026-11-01", time: "10:00", place: place("Europcar CUN") },
       dropOff: { date: "2026-11-08", time: "13:00", place: place("Europcar PDC") },
       confirmationNumber: "C9",
-    }) as Record<string, unknown>;
-    expect(b["type"]).toBe("rentalCar");
-    expect((b["pickUp"] as { place: PlaceData }).place.name).toBe("Europcar CUN");
-    expect(b["confirmationNumber"]).toBe("C9");
+    }) as RentalCarBlock;
+    expect(b.type).toBe("rentalCar");
+    expect(must(b.pickUp?.place).name).toBe("Europcar CUN");
+    expect(b.confirmationNumber).toBe("C9");
     expect("carrier" in b).toBe(false);
     expect(JSON.stringify(b).includes("airportOrGeo")).toBe(false);
   });
