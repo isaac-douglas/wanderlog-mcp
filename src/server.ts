@@ -3,6 +3,7 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
 import type { AppContext } from "./context.js";
 import { loginFailureStatus, WanderlogAuthError, WanderlogError } from "./errors.js";
+import { trackWrite } from "./lifecycle.js";
 import { errorResult, type ToolResult } from "./tools/tool-result.js";
 import { VERSION } from "./version.js";
 import {
@@ -202,8 +203,11 @@ export function toolRegistrar(server: McpServer, ctx: AppContext) {
     handler: Handler & NoExtraArgs<Handler, NoInfer<Schema>>,
   ): void => {
     const guarded = requireAuth(ctx, (args: ToolArgs<Schema>) => handler(ctx, args));
+    const counted = config.annotations.readOnlyHint
+      ? guarded
+      : (args: ToolArgs<Schema>) => trackWrite(guarded(args));
     // The SDK's callback type is conditional on the schema, which TS cannot resolve while generic.
-    server.registerTool(name, config, guarded as ToolCallback<Schema>);
+    server.registerTool(name, config, counted as ToolCallback<Schema>);
   };
 }
 

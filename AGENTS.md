@@ -48,11 +48,13 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 | Registration          | `src/server.ts`                              | All tools, `requireAuth`, server instructions                                                                                             |
 | Tools                 | `src/tools/`                                 | One file per tool plus `*-shared.ts`, `tool-result.ts` (results, error mapping) and `shared.ts` (locking, section lookup, block builders) |
 | Resolvers, formatters | `src/resolvers/`, `src/formatters/`          | Natural-language refs to days/places/flights; trip to text                                                                                |
+| Lifecycle             | `src/lifecycle.ts`                           | What shutting down waits for                                                                                                              |
 | Cache                 | `src/cache/trip-cache.ts`                    | One live snapshot per trip, updated by ops                                                                                                |
 | OT                    | `src/ot/apply.ts`, `src/rich-text.ts`        | Apply JSON0 ops (and rich-text Deltas) locally                                                                                            |
 | Transport             | `src/transport/rest.ts`, `sharedb.ts`        | REST calls; one WebSocket per trip                                                                                                        |
 
 - **Read:** tool → `tripCache.read` (warm snapshot; else subscribe, falling back to REST after 5 s) → formatter. Only `get_trip` does this: the other read tools use `tripCache.get`, and `search_places` and all writes use `getEntry`; both wait for the subscription.
+- **Shutdown:** the stdio server ends when stdin ends or closes, stdout breaks or it is signalled. It first waits, up to 10 s, for calls to tools without `readOnlyHint`; HTTP mode does the same on a signal.
 - **Write:** tool → `submitOp` (per-trip lock, cache entry) → resolve targets in `entry.snapshot` → build JSON0 ops → `submit` (waits for ack, retries rate limits) → `tripCache.applyLocalOp`. Other clients' ops arrive as `remoteOp` events and are applied to the snapshot.
 
 ### Adding a tool

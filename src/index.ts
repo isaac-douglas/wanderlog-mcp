@@ -3,6 +3,7 @@ import type { AppContext } from "./context.ts";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createContext } from "./context.js";
 import { WanderlogError } from "./errors.js";
+import { writesSettled } from "./lifecycle.js";
 import { buildServer } from "./server.js";
 
 async function main() {
@@ -31,14 +32,30 @@ async function main() {
   const server = buildServer(ctx);
   const transport = new StdioServerTransport();
 
-  const shutdown = async (signal: string) => {
-    process.stderr.write(`[wanderdog] ${signal} received, shutting down\n`);
+  // A client that goes away is seen more than one way, often several at once
+  let closing = false;
+  const shutdown = async (reason: string) => {
+    if (closing) return;
+    closing = true;
+    process.stderr.write(`[wanderdog] ${reason}, shutting down\n`);
+    // Closing first would cut off a change that is still being saved
+    if (!(await writesSettled())) {
+      process.stderr.write("[wanderdog] gave up waiting for a change still being saved\n");
+    }
+    // Lets the reply to a change that has just finished go out
+    await new Promise((resolve) => setImmediate(resolve));
     ctx.pool.closeAll();
     await server.close();
     process.exit(0);
   };
-  process.on("SIGINT", () => void shutdown("SIGINT"));
-  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT received"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM received"));
+  process.stdin.on("end", () => void shutdown("stdin closed"));
+  // A broken pipe ends stdin with an error and `close`, and no `end`
+  process.stdin.on("close", () => void shutdown("stdin closed"));
+  process.stdout.on("error", () => void shutdown("stdout closed"));
+  // Nobody left to tell; unhandled, this would end the process with a write in flight
+  process.stderr.on("error", () => undefined);
 
   await server.connect(transport);
   process.stderr.write("[wanderdog] ready (stdio)\n");

@@ -14,6 +14,8 @@ let stderr: string[];
 let stdout: unknown[];
 let exits: unknown[];
 let signals: Map<string, () => void>;
+/** What the entry point listens for on the real stdio streams, kept off them. */
+let streams: Map<string, () => void>;
 let client: Client;
 let connected: Promise<void>;
 let serverTransport: InMemoryTransport;
@@ -54,6 +56,19 @@ beforeEach(async () => {
     signals.set(event, listener as () => void);
     return process;
   });
+
+  streams = new Map();
+  const streamsByName: [string, NodeJS.EventEmitter][] = [
+    ["stdin", process.stdin],
+    ["stdout", process.stdout],
+    ["stderr", process.stderr],
+  ];
+  for (const [name, stream] of streamsByName) {
+    vi.spyOn(stream, "on").mockImplementation((event, listener) => {
+      streams.set(`${name} ${String(event)}`, listener as () => void);
+      return stream;
+    });
+  }
 
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   serverTransport = serverSide;
@@ -208,6 +223,47 @@ describe("stdio entry point", () => {
     await vi.waitFor(() => {
       expect(fake.connectionCount).toBe(0);
     });
+  });
+
+  it.each([
+    ["stdin end", "stdin closed"],
+    ["stdin close", "stdin closed"],
+    ["stdout error", "stdout closed"],
+  ])("shuts down once on %s", async (event, reason) => {
+    await start();
+
+    must(streams.get(event))();
+    must(streams.get("stdin end"))();
+
+    await vi.waitFor(() => {
+      expect(exits).toEqual([0]);
+    });
+    expect(stderr.slice(2)).toEqual([`[wanderdog] ${reason}, shutting down\n`]);
+  });
+
+  it("is not brought down by a closed stderr", async () => {
+    await start();
+
+    expect(() => {
+      must(streams.get("stderr error"))();
+    }).not.toThrow();
+    expect(exits).toEqual([]);
+  });
+
+  it("says so when a change outlasts the wait", async () => {
+    await start();
+    const { trackWrite, SHUTDOWN_WAIT_MS } = await import("../../src/lifecycle.js");
+    void trackWrite(new Promise(() => undefined));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    must(streams.get("stdin end"))();
+    await vi.advanceTimersByTimeAsync(SHUTDOWN_WAIT_MS);
+    vi.useRealTimers();
+
+    await vi.waitFor(() => {
+      expect(exits).toEqual([0]);
+    });
+    expect(stderr.at(-1)).toBe("[wanderdog] gave up waiting for a change still being saved\n");
   });
 
   it.each([

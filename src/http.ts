@@ -11,6 +11,7 @@ import type { AppContext } from "./context.js";
 import { WanderlogError, loginFailureStatus } from "./errors.js";
 import { buildServer } from "./server.js";
 import { nonEmpty } from "./guards.js";
+import { writesSettled } from "./lifecycle.js";
 
 // --- per-user context cache keyed by cookie hash ---
 
@@ -173,18 +174,19 @@ function main() {
     console.log(`[wanderdog] HTTP server listening on 0.0.0.0:${String(port)}`);
   });
 
-  const shutdown = (signal: string) => {
+  const shutdown = async (signal: string) => {
     console.log(`[wanderdog] ${signal} received, shutting down`);
+    await writesSettled();
     for (const [, entry] of ctxCache) {
       entry.ctx.pool.closeAll();
     }
     process.exit(0);
   };
   process.on("SIGINT", () => {
-    shutdown("SIGINT");
+    void shutdown("SIGINT");
   });
   process.on("SIGTERM", () => {
-    shutdown("SIGTERM");
+    void shutdown("SIGTERM");
   });
 }
 

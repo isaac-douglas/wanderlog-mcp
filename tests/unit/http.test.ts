@@ -452,7 +452,9 @@ describe("HTTP per-user contexts", () => {
 
     must(signals.get(signal))();
 
-    expect(exits).toEqual([0]);
+    await vi.waitFor(() => {
+      expect(exits).toEqual([0]);
+    });
     expect(logs.log.at(-1)).toBe(`[wanderdog] ${signal} received, shutting down`);
     await settle();
   });
