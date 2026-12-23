@@ -180,12 +180,11 @@ describe("stdio entry point", () => {
     expect(await call("wanderlog_list_trips")).toContain(queenstownTrip.key);
   });
 
-  // server.ts keeps the failed retry for the life of the process
-  it.fails("recovers once Wanderlog is back after two failed logins", async () => {
+  it("recovers once Wanderlog is back after two failed logins", async () => {
     fake.failNextRequest("/api/user", 503);
     fake.failNextRequest("/api/user", 503);
     await start();
-    expect(await call("wanderlog_list_trips")).toContain("Authentication required");
+    expect(await call("wanderlog_list_trips")).toContain("Could not reach Wanderlog");
 
     expect(await call("wanderlog_list_trips")).toContain(queenstownTrip.key);
   });

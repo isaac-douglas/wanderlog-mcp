@@ -107,9 +107,9 @@ export class WanderlogNetworkError extends WanderlogError {
 }
 
 /**
- * Status for a failed login in the HTTP transport. A Wanderlog 5xx or an
- * unreachable wanderlog.com is a 502, so clients can tell "try again in a
- * moment" from "refresh the cookie"; everything else stays a 403.
+ * Status for a failed login. A Wanderlog 5xx or an unreachable wanderlog.com
+ * is a 502, so the HTTP transport's clients, and requireAuth, can tell "try
+ * again in a moment" from "refresh the cookie"; everything else stays a 403.
  */
 export function loginFailureStatus(err: unknown): 403 | 502 {
   const wanderlogDown =

@@ -30,6 +30,21 @@ describe("an expired login", () => {
   });
 });
 
+describe("once a login is found to have expired", () => {
+  it("serves nothing from the cache either", async () => {
+    const world = await signedIn();
+    // Cached, so these reads make no request of their own
+    await world.call("wanderlog_get_trip", { trip_key: KEY });
+    world.fake.expireAuth();
+    expect(await world.call("wanderlog_list_trips")).toEqual(expired);
+
+    const after = await world.call("wanderlog_get_trip", { trip_key: KEY });
+
+    expect(after.isError).toBe(true);
+    expect(after.text).toContain("Authentication required");
+  });
+});
+
 describe("a refused delete", () => {
   it("is not reported as done", async () => {
     const world = await signedIn();

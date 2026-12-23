@@ -2,6 +2,7 @@ import { McpServer, type ToolCallback } from "@modelcontextprotocol/sdk/server/m
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
 import type { AppContext } from "./context.js";
+import { loginFailureStatus, WanderlogAuthError, WanderlogError } from "./errors.js";
 import { errorResult, type ToolResult } from "./tools/tool-result.js";
 import { VERSION } from "./version.js";
 import {
@@ -130,32 +131,42 @@ const AUTH_ERROR_RESPONSE = errorResult(
   "Authentication required. Update WANDERLOG_COOKIE with a valid connect.sid cookie from wanderlog.com and restart the server.",
 );
 
-const lazyAuthAttempts = new WeakMap<AppContext, Promise<boolean>>();
+const authProbes = new WeakMap<AppContext, Promise<ToolResult | undefined>>();
 
-async function ensureAuthenticated(ctx: AppContext): Promise<boolean> {
-  if (ctx.authenticated) return true;
+function authFailure(err: unknown): ToolResult {
+  if (err instanceof WanderlogAuthError) return AUTH_ERROR_RESPONSE;
+  const problem =
+    loginFailureStatus(err) === 502
+      ? "Could not reach Wanderlog"
+      : "Could not check the sign-in with Wanderlog";
+  const reason = err instanceof WanderlogError ? ` ${err.message}.` : "";
+  return errorResult(
+    `${problem}, so nothing was done.${reason} Retry the same tool call in a moment.`,
+  );
+}
 
-  let attempt = lazyAuthAttempts.get(ctx);
-  if (!attempt) {
-    attempt = ctx.rest
+/** Undefined when signed in; else the reply to give instead of running the tool. */
+function checkAuth(ctx: AppContext): Promise<ToolResult | undefined> {
+  // Only success is remembered: a failure may be a passing network fault
+  if (ctx.authenticated && !ctx.rest.sessionExpired) return Promise.resolve(undefined);
+
+  let probe = authProbes.get(ctx);
+  if (!probe) {
+    probe = ctx.rest
       .getUser()
       .then((user) => {
         ctx.userId = user.id;
         ctx.authenticated = true;
-        return true;
-      })
-      .catch(() => false);
-    lazyAuthAttempts.set(ctx, attempt);
+        return undefined;
+      }, authFailure)
+      .finally(() => authProbes.delete(ctx));
+    authProbes.set(ctx, probe);
   }
-
-  return attempt;
+  return probe;
 }
 
 export function requireAuth<Args>(ctx: AppContext, handler: (args: Args) => Promise<ToolResult>) {
-  return async (args: Args) => {
-    if (!(await ensureAuthenticated(ctx))) return AUTH_ERROR_RESPONSE;
-    return handler(args);
-  };
+  return async (args: Args) => (await checkAuth(ctx)) ?? (await handler(args));
 }
 
 type InputSchema = z.ZodRawShape | z.ZodType;

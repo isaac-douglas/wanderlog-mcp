@@ -29,6 +29,8 @@ interface RequestOptions {
 type Session = "valid" | "expired" | "unknown";
 
 export class RestClient {
+  /** True from a sign-in check that found no session until one that finds it. */
+  sessionExpired = false;
   private sessionCheck: Promise<Session> | undefined;
 
   constructor(private readonly config: Config) {}
@@ -144,11 +146,19 @@ export class RestClient {
 
   async getUser(): Promise<User> {
     // Not `request`: here a refusal is the answer, and the check after one comes through here
-    const env = await this.send<{ user?: User | null }>("GET", "/api/user");
-    if (env.success === false || typeof env.user?.id !== "number") {
-      throw new WanderlogAuthError("No user returned for current session — cookie may be invalid");
+    try {
+      const env = await this.send<{ user?: User | null }>("GET", "/api/user");
+      if (env.success === false || typeof env.user?.id !== "number") {
+        throw new WanderlogAuthError(
+          "No user returned for current session — cookie may be invalid",
+        );
+      }
+      this.sessionExpired = false;
+      return env.user;
+    } catch (err) {
+      if (err instanceof WanderlogAuthError) this.sessionExpired = true;
+      throw err;
     }
-    return env.user;
   }
 
   async listTrips(): Promise<TripPlanSummary[]> {

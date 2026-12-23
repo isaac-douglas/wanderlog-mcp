@@ -8,7 +8,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 2. `src/tools` to 100% coverage, lowering the mutation baseline.
 3. Fixes, in this order: `{ops}` rich text ignored; duplicate and conflicting ops; write verification; the rest.
 4. Remaining gaps (#2-#5, #8, #9, #11-#15).
-5. MCP: annotations on every tool, failed auth probe not cached, exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
+5. MCP: annotations on every tool, exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
 
@@ -86,7 +86,6 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 ## Bugs found while covering entry points (marked `it.fails`)
 
-- server.ts:156 a failed auth retry is cached for the life of the process (matters on desktop: one network blip at startup means restarting)
 - http.ts:169 port in use logs "listening" instead of failing; http.ts:151 dropped GET stream never closes its server/transport
 - stored note containing `retain` renders {insert: undefined}
 

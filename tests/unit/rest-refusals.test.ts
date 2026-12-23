@@ -215,6 +215,29 @@ describe("an accepted call", () => {
 });
 
 describe("the sign-in check itself", () => {
+  it("marks the session expired until a check succeeds", async () => {
+    expect(client.sessionExpired).toBe(false);
+    session = signedOut;
+    await thrown(() => client.getUser());
+    expect(client.sessionExpired).toBe(true);
+
+    session = () => json({}, 500);
+    await thrown(() => client.getUser());
+    expect(client.sessionExpired).toBe(true);
+
+    session = signedIn;
+    await client.getUser();
+    expect(client.sessionExpired).toBe(false);
+  });
+
+  it("does not mark the session expired when Wanderlog cannot be asked", async () => {
+    session = () => json({}, 500);
+
+    await thrown(() => client.getUser());
+
+    expect(client.sessionExpired).toBe(false);
+  });
+
   it("reads a refusal as signed out, without checking again", async () => {
     session = () => json({ success: false, user: { id: 1 } });
 
