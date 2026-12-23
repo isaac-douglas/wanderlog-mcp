@@ -99,9 +99,9 @@ async function deleteMatching(
   rest: CleanupRest,
   titlePrefix: string,
   matches: (trip: TripPlan) => boolean,
-): Promise<{ deleted: number; refusals: WanderlogError[] }> {
+): Promise<{ deleted: number; refused: string[] }> {
   let deleted = 0;
-  const refusals: WanderlogError[] = [];
+  const refused: string[] = [];
   for (const summary of await withBackoff(() => rest.listTrips())) {
     if (!titled(summary, titlePrefix)) continue;
     let trip: TripPlan;
@@ -116,28 +116,10 @@ async function deleteMatching(
       if (await deleteIfPresent(rest, summary.key)) deleted++;
     } catch (err) {
       if (!isRefusedDelete(err)) throw err;
-      refusals.push(err);
+      refused.push(summary.key);
     }
   }
-  return { deleted, refusals };
-}
-
-/** Throws if a delete was refused: a sweep that can never delete must not pass unnoticed. */
-export async function removeStaleTrips(
-  rest: CleanupRest,
-  userId: number,
-  now = Date.now(),
-): Promise<number> {
-  const { deleted, refusals } = await deleteMatching(rest, TITLE_PREFIX, (trip) =>
-    isStaleTestTrip(trip, userId, now),
-  );
-  if (refusals.length > 0) {
-    throw new AggregateError(
-      refusals,
-      `Could not delete ${String(refusals.length)} stale test trip(s), after removing ${String(deleted)}: ${refusals.map((err) => err.message).join("; ")}`,
-    );
-  }
-  return deleted;
+  return { deleted, refused };
 }
 
 interface Account {
@@ -169,6 +151,26 @@ async function assertGone(
   // A session that died mid-run would be shown someone else's list, or nobody's
   await assertTestAccount(rest, user.username);
   if (left > 0) throw new Error(`Could not delete ${String(left)} throwaway trip(s): still listed`);
+}
+
+/**
+ * Deletes the leftovers of earlier runs. A refusal does not stop this one: `assertGone` is for
+ * after the tests, and fails if a refused trip is still listed then.
+ */
+export async function removeStaleTrips(
+  account: { rest: CleanupRest & Account["rest"]; config: Config },
+  user: User,
+  now = Date.now(),
+): Promise<{ removed: number; refused: number; assertGone: () => Promise<void> }> {
+  const { deleted, refused } = await deleteMatching(account.rest, TITLE_PREFIX, (trip) =>
+    isStaleTestTrip(trip, user.id, now),
+  );
+  const keys = new Set(refused);
+  return {
+    removed: deleted,
+    refused: keys.size,
+    assertGone: () => assertGone(account, user, (trip) => keys.has(trip.key)),
+  };
 }
 
 /** Catches a trip this run created whose key never reached the suite that made it. */

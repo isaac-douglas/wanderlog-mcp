@@ -129,13 +129,15 @@ describe("leftover cleanup", () => {
     expect(isStaleTestTrip(Object.assign(trip("k", mine), extra), ME, NOW)).toBe(stale);
   });
 
+  const sweep = (ctx = createContext()) => removeStaleTrips(ctx, USER, NOW);
+
   it("deletes only stale trips the helper made", async () => {
     fake.addTrip(trip("stale", mine));
     fake.addTrip(trip("fresh", mine, { createdAt: ago(60_000) }));
     fake.addTrip(trip("personal", "Honeymoon"));
     fake.addTrip(trip("shared", mine, { userId: 7 }), { friend: true });
 
-    await expect(removeStaleTrips(createContext().rest, ME, NOW)).resolves.toBe(1);
+    await expect(sweep()).resolves.toMatchObject({ removed: 1 });
     expect(fake.deletedTrips).toEqual(["stale"]);
   });
 
@@ -156,32 +158,47 @@ describe("leftover cleanup", () => {
     };
   }
 
-  it("reports a refused delete, after removing the other leftovers", async () => {
+  it("fails the later check when a refused trip is still listed, having removed the rest", async () => {
     fake.addTrip(trip("stuck", mine));
     fake.addTrip(trip("stale", mine));
-    const { rest } = createContext();
-    refuseDelete(rest, "stuck");
+    const ctx = createContext();
+    refuseDelete(ctx.rest, "stuck");
 
-    await expect(removeStaleTrips(rest, ME, NOW)).rejects.toThrow(
-      "Could not delete 1 stale test trip(s), after removing 1: Wanderlog refused to delete trip 'stuck'",
-    );
+    const swept = await sweep(ctx);
+
+    expect(swept).toMatchObject({ removed: 1, refused: 1 });
     expect(fake.deletedTrips).toEqual(["stale"]);
+    await expect(swept.assertGone()).rejects.toThrow(
+      "Could not delete 1 throwaway trip(s): still listed",
+    );
   });
 
-  it("does not count a trip that was already gone as removed", async () => {
-    fake.addTrip(trip("stale", mine));
-    const { rest } = createContext();
-    rest.deleteTrip = () => Promise.reject(new WanderlogNotFoundError("Trip", "stale"));
+  it("passes the later check when a refused trip has gone by then", async () => {
+    fake.addTrip(trip("stuck", mine));
+    const ctx = createContext();
+    refuseDelete(ctx.rest, "stuck");
 
-    await expect(removeStaleTrips(rest, ME, NOW)).resolves.toBe(0);
+    const swept = await sweep(ctx);
+    // Another run deletes it
+    await createContext().rest.deleteTrip("stuck");
+
+    await expect(swept.assertGone()).resolves.toBeUndefined();
+  });
+
+  it("does not count a trip that was already gone as removed or refused", async () => {
+    fake.addTrip(trip("stale", mine));
+    const ctx = createContext();
+    ctx.rest.deleteTrip = () => Promise.reject(new WanderlogNotFoundError("Trip", "stale"));
+
+    await expect(sweep(ctx)).resolves.toMatchObject({ removed: 0, refused: 0 });
   });
 
   it("stops at a delete that fails for another reason", async () => {
     fake.addTrip(trip("stale", mine));
-    const { rest } = createContext();
-    rest.deleteTrip = () => Promise.reject(new WanderlogAuthError());
+    const ctx = createContext();
+    ctx.rest.deleteTrip = () => Promise.reject(new WanderlogAuthError());
 
-    await expect(removeStaleTrips(rest, ME, NOW)).rejects.toThrow("session invalid");
+    await expect(sweep(ctx)).rejects.toThrow("session invalid");
   });
 
   it("leaves it to the trip list to judge a refusal in this run's sweep", async () => {
@@ -196,7 +213,7 @@ describe("leftover cleanup", () => {
     fake.addTrip(trip("untitled", null as unknown as string));
     fake.addTrip(trip("stale", mine));
 
-    await expect(removeStaleTrips(createContext().rest, ME, NOW)).resolves.toBe(1);
+    await expect(sweep()).resolves.toMatchObject({ removed: 1 });
     expect(fake.deletedTrips).toEqual(["stale"]);
   });
 
