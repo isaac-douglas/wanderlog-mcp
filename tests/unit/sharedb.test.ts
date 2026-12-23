@@ -6,6 +6,7 @@ import { WanderlogAuthError, WanderlogError } from "../../src/errors.ts";
 import type { Config } from "../../src/config.ts";
 import { must } from "../support/must.ts";
 import { rawText } from "../support/raw-text.ts";
+import { settlesAtOnce } from "../support/settles-at-once.ts";
 
 /** The private members these tests drive directly. */
 interface Internals {
@@ -323,7 +324,7 @@ describe("ShareDBClient subscribe bookkeeping", () => {
     const first = client.subscribe();
     await vi.advanceTimersByTimeAsync(5_000);
     internals(client).failAllPending(new WanderlogError("WebSocket closed", "ws_closed"));
-    await expect(first).rejects.toMatchObject({ code: "ws_closed" });
+    await settlesAtOnce(expect(first).rejects.toMatchObject({ code: "ws_closed" }));
 
     const second = client.subscribe();
     // Past the first request's deadline, well within the second's.
@@ -336,7 +337,7 @@ describe("ShareDBClient subscribe bookkeeping", () => {
       () => undefined,
     );
 
-    await expect(second).resolves.toBe(snapshot);
+    await settlesAtOnce(expect(second).resolves.toBe(snapshot));
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -344,7 +345,7 @@ describe("ShareDBClient subscribe bookkeeping", () => {
     const client = new ShareDBClient(config, "tripA");
     vi.spyOn(client, "connect").mockResolvedValue(undefined);
 
-    await expect(client.subscribe()).rejects.toMatchObject({ code: "ws_not_open" });
+    await settlesAtOnce(expect(client.subscribe()).rejects.toMatchObject({ code: "ws_not_open" }));
     expect(internals(client).subscribePending).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
   });

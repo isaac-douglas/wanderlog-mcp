@@ -49,7 +49,7 @@ GitHub disables scheduled workflows on forks, and on repositories with no activi
 1. Branch from `main`.
 2. Make the change with its tests. Run `npm run verify`, and `npm run test:mutation` on the files you changed.
 3. Get it reviewed, merge into `main` and push. A pull request is optional; if you open one, CI requires `## Summary` and `## Test plan` sections.
-4. Check that CI passes on `main`.
+4. Check that CI passes on `main`. If no run starts after a push, Actions may be switched off for the repository (starting a workflow by hand then fails with HTTP 422); the owner can turn it back on in the repository settings.
 
 ## Commit messages
 
