@@ -122,9 +122,9 @@ export async function checkedSubmit(
       return { log, verdict, behind: entry.version < latest };
     };
     let seen = await look();
-    // Wanderlog's reads can lag behind its writes, so one look is not enough to call a change
-    // missing, unless an ack says which version must have it and the copy is that new
-    if (seen.verdict === "missing" && (failure || seen.behind)) {
+    // Wanderlog's reads can lag behind its writes. A copy older than we know the trip to be is
+    // asked for again, as is one that lacks a change nothing has acknowledged
+    if (seen.behind || (failure && seen.verdict === "missing")) {
       await new Promise((resolve) => setTimeout(resolve, SECOND_LOOK_MS));
       seen = await look();
     }
@@ -132,6 +132,8 @@ export async function checkedSubmit(
     const { log, verdict } = seen;
     const mine = log?.filter((logged) => isOurs(logged, sent)) ?? [];
     if (mine.length > 1 || verdict === "duplicated") throw storedTwice();
+    // A copy too old says nothing, either way: what a removal took may not be in it yet
+    if (seen.behind) throw unconfirmed();
     if (verdict === "present") return;
     // Acked, and since changed again by someone else: theirs to decide, not ours to repair
     if (verdict === "unclear") {
@@ -139,9 +141,7 @@ export async function checkedSubmit(
       return;
     }
 
-    // Missing, but from a copy too old to have it, which says nothing
-    if (seen.behind) throw unconfirmed();
-    // If later edits follow ours in the log, one of them may have taken it out
+    // Missing. If later edits follow ours in the log, one of them may have taken it out
     const [first] = mine;
     if (first && log?.some((logged) => logged.v > first.v)) throw unconfirmed();
     // A plain rejection, with nobody else writing, is an answer rather than an accident

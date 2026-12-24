@@ -443,6 +443,25 @@ describe("copies of the trip that lag behind", () => {
     w.expectTrip(untouched, ourNote);
   });
 
+  // A copy from before the thing removed was there looks just like one it was removed from
+  it("does not take an old copy without the thing as proof that it was removed", async () => {
+    const w = await world();
+    await addNote(w);
+    w.fake.fetchMode = "error";
+    const timers = holdTimeouts();
+    w.fake.ignoreNextOp({ applied: false });
+    w.fake.staleNextSnapshots(6, 1);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const pending = w.call("wanderlog_remove_note", { trip_key, text: "Ours" });
+    await until(() => w.fake.ops.length === 2);
+    timers.expire();
+
+    expect(await pending).toEqual(unconfirmed);
+    expect(logged).toHaveBeenCalledTimes(2);
+    w.expectTrip(untouched, ourNote);
+  });
+
   it("remembers what has been acked across a new subscription", async () => {
     const w = await world();
     await addNote(w);
