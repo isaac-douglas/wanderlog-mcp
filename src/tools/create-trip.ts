@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { WanderlogError, WanderlogNetworkError, WanderlogValidationError } from "../errors.js";
 import { requireDate } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
@@ -89,10 +89,11 @@ export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResul
     });
 
     if (!result.key) {
-      throw new WanderlogError(
+      throw new WanderlogNetworkError(
         "Wanderlog returned no key for the new trip, so it is not known whether the trip was created",
-        "create_failed",
-        "Check wanderlog_list_trips before creating it again, so that it is not made twice.",
+        {
+          hint: "Check wanderlog_list_trips before creating it again, so that it is not made twice.",
+        },
       );
     }
 

@@ -29,7 +29,9 @@ interface Args {
 
 /** The Notes block at the top of a trip is custom to the other tools, but is no list. */
 function isMovable(trip: TripPlan, index: number): boolean {
-  return isCustomSection(trip, index) && trip.itinerary.sections[index]?.type !== "textOnly";
+  return (
+    isCustomSection(trip, index) && defined(trip.itinerary.sections[index]).type !== "textOnly"
+  );
 }
 
 export async function reorderSections(ctx: AppContext, args: Args): Promise<ToolResult> {

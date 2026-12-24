@@ -218,7 +218,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
           // Written ahead of the block's own newline, which would else be left as a blank line
           const stored = (inserted.block as { text?: RichText }).text;
           const change = buildNoteReplaceDelta(toDelta(stored), args.note);
-          if (change.length > 0) await submit([richTextEdit(path, stored, change)]);
+          await submit([richTextEdit(path, stored, change)]);
         }
 
         if (args.start_time || args.end_time) {
