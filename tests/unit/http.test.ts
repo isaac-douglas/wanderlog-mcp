@@ -1046,6 +1046,20 @@ describe("HTTP hardening", () => {
     expect(getUser).toHaveBeenCalledOnce();
   });
 
+  it("lets go of a session when the server for its request cannot be built", async () => {
+    await anyCookie();
+    const closeAll = await closures();
+    await start();
+    vi.spyOn(McpServer.prototype, "registerTool").mockImplementationOnce(() => {
+      throw new Error("no tools");
+    });
+
+    await expect(post("ua")).resolves.toMatchObject({ status: 500 });
+    await vi.advanceTimersByTimeAsync(TEN_MINUTES + 2 * 60 * 1000);
+
+    expect(closeAll).toHaveBeenCalledOnce();
+  });
+
   it("lets a GET stream, which calls nothing, hold no session", async () => {
     await anyCookie();
     await start();

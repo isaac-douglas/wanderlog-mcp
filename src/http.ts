@@ -307,16 +307,20 @@ function main() {
     }
 
     const { key, session } = held;
-    // A request other than a POST calls no tool, and a GET stream may stay open for ever
-    if (req.method !== "POST") release(key, session);
+    // A request other than a POST calls no tool, and a GET stream may stay open for ever.
+    // `finished` also fires for a client that had gone before this was reached, and for the 500
+    // that answers anything thrown below
+    if (req.method === "POST") {
+      finished(res, () => {
+        release(key, session);
+      });
+    } else release(key, session);
     const server = buildServer(session.ctx);
     // No sessionIdGenerator: stateless, one transport per request
     const transport = new StreamableHTTPServerTransport({});
 
     // Before handling: a GET stream is only handled once it has closed
-    // `finished` also fires for a client that had gone before this was reached
     finished(res, () => {
-      if (req.method === "POST") release(key, session);
       // An unhandled rejection here would take down every user's session
       Promise.all([transport.close(), server.close()]).catch((error: unknown) => {
         console.error("[wanderdog] error closing request:", error);

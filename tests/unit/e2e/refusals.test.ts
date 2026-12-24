@@ -7,7 +7,7 @@ import { seed, TOOL_CASES } from "./tool-cases.ts";
 
 const expired = {
   isError: true,
-  text: "Wanderlog session invalid or expired\n\nCapture a fresh connect.sid cookie from wanderlog.com DevTools (Application → Cookies) and update WANDERLOG_COOKIE in your MCP config.\n\nNext steps:\n• Ask the user to refresh WANDERLOG_COOKIE in the MCP config, then restart the server.",
+  text: "Wanderlog session invalid or expired\n\nIn your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).\n\nNext steps:\n• Ask the user to do this, then restart Claude (or their MCP app).",
 };
 
 async function signedIn() {
@@ -41,7 +41,7 @@ describe("once a login is found to have expired", () => {
     const after = await world.call("wanderlog_get_trip", { trip_key: KEY });
 
     expect(after.isError).toBe(true);
-    expect(after.text).toContain("Authentication required");
+    expect(after.text).toContain("did not accept the sign-in cookie");
   });
 });
 
