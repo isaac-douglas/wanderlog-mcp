@@ -987,6 +987,12 @@ describe("a write of several batches", () => {
 
     expect(w.fake.ops).toHaveLength(2);
     await w.expectInSync(KEY);
+
+    // Once the call is over, a gap is repaired as usual
+    await w.remoteEdit(KEY, insertNote(S.day2, "Also unheard"), 0);
+    await w.remoteEdit(KEY, insertNote(S.day2, "Also heard"));
+    await w.ctx.tripCache.get(KEY);
+    await w.expectInSync(KEY);
   });
 
   it("passes on an error that is not Wanderlog's as it is, though part was saved", async () => {
@@ -996,7 +1002,10 @@ describe("a write of several batches", () => {
 
     const call = submitOp(w.ctx, KEY, async (_entry, submit) => {
       await submit(insertNote(S.places, "First"));
-      throw bug;
+      vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementation(() => {
+        throw bug;
+      });
+      await submit(insertNote(S.places, "Second"));
     });
 
     await expect(call).rejects.toBe(bug);
