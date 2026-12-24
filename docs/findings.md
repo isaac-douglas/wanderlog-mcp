@@ -79,6 +79,7 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
 
 4. tools/add-place.ts:199-241 failure between ops leaves a half-written place
+5. add-expense.ts, add-journal.ts, edit-journal.ts: a trip with no budget or journal is refused until one is seen live (may not occur)
    Still unknown live: the rate-limit frame.
 
 ## Where the code breaks its own invariants (found while writing AGENTS.md)
@@ -121,7 +122,7 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 ## First live run on GitHub, 2026-12-22 (run 51191414822): 62 passed, 6 failed. Cookie and account guard work.
 
 - CONFIRMED LIVE: a transformed rich-text op reaches the other client as {ops:[...]}. Read every rich-text value or payload through `deltaOps` (src/rich-text.ts).
-- ASSUMED, confirm live: for a trip with no `itinerary.budget` or `journal` (allowed by `types.ts`, never seen), the tools create `{expenses: [...]}`, `{stops: [...]}` or `{summary}` (`appendOp`, edit-journal).
+- Unknown, confirm live: whether a trip can lack `itinerary.budget` or `journal` (allowed by `types.ts`, never seen) and what Wanderlog then creates. Until seen, add_expense, add_journal and edit_journal's summary refuse such a trip rather than write a guessed object (`appendOp`).
 - ASSUMED, confirm live: a stored field can also be a bare array of ops (not seen by us). A rich-text op on one leaves `{ops}` behind (the reference type does), so our writes replace such a field whole (`od`/`oi`), keeping it an array; that write does not merge with a concurrent one.
 - Live differs from the fake: bad cookie -> 200 (not 401); unknown trip -> 200 (not 404); new trip has TWO default lists (second heading ""); placeCount changes after add_place (server-side).
 - Suspected: the second default list is treated as a deletable custom list.

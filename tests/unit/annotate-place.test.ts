@@ -308,20 +308,11 @@ describe("annotatePlace through the server", () => {
 
   it.each<[string, Record<string, unknown>, string]>([
     [
-      "end_time before the stored start",
-      { end_time: "10:00" },
-      "end_time (10:00) must be after the start time (14:00)",
-    ],
-    [
       "end_time at the stored start",
       { end_time: "14:00", note: "x" },
-      "end_time (14:00) must be after the start time (14:00)",
+      "end_time (14:00) is the start time",
     ],
-    [
-      "start_time after the stored end",
-      { start_time: "16:00" },
-      "start_time (16:00) must be before the end time (15:00)",
-    ],
+    ["start_time at the stored end", { start_time: "15:00" }, "start_time (15:00) is the end time"],
   ])("refuses a single %s", async (_what, args, problem) => {
     const w = await toolWorld();
     expect(await call(w, args)).toEqual(
@@ -330,6 +321,19 @@ describe("annotatePlace through the server", () => {
       ),
     );
     expect(sentOps(w)).toEqual([]);
+  });
+
+  it.each<[Record<string, unknown>, string, string]>([
+    [{ end_time: "10:00" }, "14:00", "10:00"],
+    [{ start_time: "16:00" }, "16:00", "15:00"],
+    [{ start_time: "22:00", end_time: "01:00" }, "22:00", "01:00"],
+  ])("takes %j as running overnight, and says so", async (args, start, end) => {
+    const w = await toolWorld();
+    const result = await call(w, args);
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain(
+      `Time: ${start}–${end} (ends ${end} the next day; if that's not meant, change it).`,
+    );
   });
 
   it.each([

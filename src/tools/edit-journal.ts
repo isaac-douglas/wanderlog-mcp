@@ -5,7 +5,7 @@ import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { JournalStop } from "../types.js";
 import { findStopMatches, formatStop, formatStopCandidateList } from "./journal-shared.js";
-import { submitOp, requireDate, requireTime } from "./shared.js";
+import { missingContainer, submitOp, requireDate, requireTime } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
@@ -169,11 +169,8 @@ export async function editJournal(ctx: AppContext, args: Args): Promise<ToolResu
       if (hasSummaryEdit) {
         const current = trip.itinerary.journal?.summary;
         if (args.new_summary !== current) {
-          ops.push(
-            trip.itinerary.journal
-              ? replaceField(["itinerary", "journal", "summary"], current, args.new_summary)
-              : { p: ["itinerary", "journal"], oi: { summary: args.new_summary } },
-          );
+          if (!trip.itinerary.journal) throw missingContainer("journal");
+          ops.push(replaceField(["itinerary", "journal", "summary"], current, args.new_summary));
           changes.push("journal summary");
         }
       }

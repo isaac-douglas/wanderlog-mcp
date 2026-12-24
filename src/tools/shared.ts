@@ -719,11 +719,10 @@ export function validateTimeInputs(startTime?: string, endTime?: string): void {
   // An empty string means no time, as the tools that take these read it
   requireTime("start_time", startTime === "" ? undefined : startTime);
   requireTime("end_time", endTime === "" ? undefined : endTime);
-  // Format is validated above, so a lexicographic compare on zero-padded HH:mm
-  // is equivalent to a chronological compare.
-  if (startTime && endTime && startTime >= endTime) {
+  // An end before the start runs overnight
+  if (startTime && startTime === endTime) {
     throw new WanderlogValidationError(
-      `end_time (${endTime}) must be after start_time (${startTime}).`,
+      `start_time and end_time are both ${startTime}; they must differ.`,
     );
   }
 }
@@ -742,7 +741,10 @@ export function isValidDate(dateStr: string): boolean {
   );
 }
 
-/** Appends to a list of the itinerary, making it for a trip that has never had one. */
+/**
+ * Appends to a list of the itinerary. A trip that lacks it is refused: its real shape is
+ * unknown, and writing a whole guessed object could wipe one made at the same moment.
+ */
 export function appendOp(
   itinerary: object,
   holder: "budget" | "journal",
@@ -752,18 +754,25 @@ export function appendOp(
   const held = (itinerary as Record<string, Record<string, unknown[] | undefined> | undefined>)[
     holder
   ];
-  const path = ["itinerary", holder];
-  if (!held) return { p: path, oi: { [list]: [item] } };
-  const items = held[list];
-  return items
-    ? { p: [...path, list, items.length], li: item }
-    : { p: [...path, list], oi: [item] };
+  const items = held?.[list];
+  if (!items) throw missingContainer(holder);
+  return { p: ["itinerary", holder, list, items.length], li: item };
+}
+
+export function missingContainer(holder: "budget" | "journal"): WanderlogValidationError {
+  return new WanderlogValidationError(
+    `This trip has no ${holder} yet, and this server cannot safely create one. Nothing was changed.`,
+    `Ask the user to open the ${holder} once on wanderlog.com, or to add it there, then retry.`,
+  );
 }
 
 /** A place's time window, whichever ends it has, for a reply. */
 export function describeTimes(start: string | undefined, end: string | undefined): string {
   if (start === undefined) return `ends ${String(end)}`;
-  return end === undefined ? start : `${start}–${end}`;
+  if (end === undefined) return start;
+  const overnight =
+    end < start ? ` (ends ${end} the next day; if that's not meant, change it)` : "";
+  return `${start}–${end}${overnight}`;
 }
 
 /** Refuses a date that is given but is not one on the calendar. */
