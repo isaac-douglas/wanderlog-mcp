@@ -61,6 +61,27 @@ describe("verifyOps", () => {
     expect(verifyOps(before, ops, doc({ keys: ["a"] }))).toBe("missing");
   });
 
+  // Items without an id cannot be told apart, so a list of them is one value
+  it.each<[string, unknown[]]>([
+    ["objects without ids", [{ n: 1 }]],
+    ["nulls", [null]],
+  ])("compares a list of %s as a whole", (_case, rows) => {
+    const before = doc({ rows });
+    const ops = [{ p: ["rows", 1], li: { n: 2 } }];
+    expect(verifyOps(before, ops, before)).toBe("missing");
+    expect(verifyOps(before, ops, doc({ rows: [...rows, { n: 2 }] }))).toBe("present");
+  });
+
+  it.each<[string, TripPlan, Json0Op]>([
+    ["a list into text", trip(a), { p: ["list"], od: [a], oi: "junk" }],
+    ["text into a list", doc({ list: "junk" }), { p: ["list"], od: "junk", oi: [a] }],
+    ["an object into nothing", doc({ o: { k: 1 } }), { p: ["o"], od: { k: 1 }, oi: null }],
+    ["nothing into an object", doc({ o: null }), { p: ["o"], od: null, oi: { k: 1 } }],
+  ])("judges an op that turns %s", (_case, before, op) => {
+    expect(verifyOps(before, [op], before)).toBe("missing");
+    expect(verifyOps(before, [op], applyOp(before, [op]))).toBe("present");
+  });
+
   it("follows items with text ids", () => {
     const before = doc({ list: [] });
     const ops = [{ p: ["list", 0], li: { id: "q" } }];
@@ -156,6 +177,18 @@ describe("reanchorOps", () => {
       plan(section(1, a)),
       inSection({ ld: a, li: x }, 0),
       plan(section(1, a, b)),
+    ],
+    [
+      "the list to append to is no longer a list",
+      plan(section(1, a)),
+      inSection({ li: x }, 1),
+      doc({ sections: [{ id: 1, blocks: "junk" }] }),
+    ],
+    [
+      "it removes from a list without ids that changed elsewhere",
+      doc({ sections: [{ id: 1, blocks: [1, 2] }] }),
+      inSection({ ld: 1 }, 0),
+      doc({ sections: [{ id: 1, blocks: [1, 3] }] }),
     ],
   ])("refuses when %s", (_case, before, op, now) => {
     expect(reanchorOps(before, [op], now)).toBeUndefined();

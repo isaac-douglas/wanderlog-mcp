@@ -854,6 +854,33 @@ describe("a server that has not caught up with its own ack", () => {
     expect(w.fake.version(KEY)).toBe(3);
   });
 
+  it("does not take another editor's op with the same seq for the ack of a resend", async () => {
+    const w = await world();
+    await readTrip(w);
+    const client = w.ctx.pool.get(KEY);
+    let release: (() => void) | undefined;
+    // The other editor's ops carry seq 1, as our first does
+    w.fake.beforeNextOp(() => {
+      w.fake.editAsOtherClient(KEY, insertNote(S.day2, "Theirs"));
+      return new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    });
+    let settled = false;
+    const sent = client
+      .submit(insertNote(S.places, "Ours"), 1, { v: 1, seq: 1, src: "an-earlier-session" })
+      .then(() => {
+        settled = true;
+      });
+    await until(() => release !== undefined);
+    await w.fake.flush();
+
+    expect(settled).toBe(false);
+    release?.();
+    await sent;
+    expect(client.version).toBe(w.fake.version(KEY));
+  });
+
   it("takes the ack of an op resent from a later session", async () => {
     const w = await world();
     await readTrip(w);
@@ -942,5 +969,36 @@ describe("a snapshot older than a version already heard of", () => {
 
     await w.expectInSync(KEY);
     expect(w.fake.staleServed).toBe(1);
+  });
+});
+
+describe("a write of several batches", () => {
+  it("keeps its client when a gap and a read come between two of them", async () => {
+    const w = await world();
+    await readTrip(w);
+
+    await submitOp(w.ctx, KEY, async (_entry, submit) => {
+      await submit(insertNote(S.places, "First"));
+      await w.remoteEdit(KEY, insertNote(S.day2, "Unheard"), 0);
+      await w.remoteEdit(KEY, insertNote(S.day2, "Heard"));
+      await w.ctx.tripCache.get(KEY);
+      await submit(insertNote(S.places, "Second"));
+    });
+
+    expect(w.fake.ops).toHaveLength(2);
+    await w.expectInSync(KEY);
+  });
+
+  it("passes on an error that is not Wanderlog's as it is, though part was saved", async () => {
+    const w = await world();
+    await readTrip(w);
+    const bug = new Error("a bug of ours");
+
+    const call = submitOp(w.ctx, KEY, async (_entry, submit) => {
+      await submit(insertNote(S.places, "First"));
+      throw bug;
+    });
+
+    await expect(call).rejects.toBe(bug);
   });
 });

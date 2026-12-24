@@ -68,7 +68,7 @@ export async function submitOp<T>(
   return withSubmitLock(tripKey, async () => {
     const entry = await ctx.tripCache.getEntry(tripKey);
     const link = { client: ctx.pool.get(tripKey) };
-    const sent = { landed: false };
+    const sent: { landed?: boolean } = {};
     const submit = async (ops: Json0Op[]): Promise<void> => {
       try {
         await checkedSubmit(ctx, tripKey, entry, link, ops);
