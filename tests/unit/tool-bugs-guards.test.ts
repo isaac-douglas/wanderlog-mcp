@@ -61,6 +61,25 @@ describe("a flight whose endpoints are only text", () => {
   });
 });
 
+describe("a flight too incomplete to order in time", () => {
+  it.each([
+    { depart: { date: "2026-02-30" }, arrive: { time: "99:99" } },
+    { depart: { date: "2026-02-30" }, arrive: { date: "2026-05-04" } },
+    { depart: { date: "2026-02-30" }, arrive: { date: "2026-05-04", time: "09:00" } },
+    { depart: {}, arrive: { date: "2026-02-30", time: "09:00" } },
+  ])("is not refused for a stored value it cannot compare: %j", async (stored) => {
+    const w = await startWorld(withBlock(S.flights, stored));
+
+    const result = await w.call("wanderlog_edit_flight", {
+      trip_key: KEY,
+      flight: "1st flight",
+      confirmation_number: "ABC123",
+    });
+
+    expect(result).toMatchObject({ isError: false });
+  });
+});
+
 describe("edit_flight with the values it already has", () => {
   it("sends nothing", async () => {
     const w = await startWorld(lisbonTrip());
