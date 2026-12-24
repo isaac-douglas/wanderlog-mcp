@@ -18,6 +18,7 @@ const DEFAULT_USER_AGENT =
  *   - `s%3A...`                           → wraps as `connect.sid=s%3A...`
  *   - `connect.sid=s%3A...`               → passes through
  *   - `connect.sid=s%3A...; other=x`      → passes through
+ *   - `Cookie: connect.sid=s%3A...`       → the header's name is dropped
  *
  * Rejects empty strings, obviously malformed values and characters a header cannot carry.
  */
@@ -35,12 +36,15 @@ export function normalizeCookie(raw: string): string {
     );
   }
 
-  if (trimmed.includes("connect.sid=")) {
-    return trimmed;
+  // Copied from the request headers in developer tools, the name comes along
+  const value = trimmed.replace(/^cookie:\s*/i, "");
+
+  if (value.includes("connect.sid=")) {
+    return value;
   }
 
-  if (trimmed.startsWith("s%3A") || trimmed.startsWith("s:")) {
-    return `connect.sid=${trimmed}`;
+  if (value.startsWith("s%3A") || value.startsWith("s:")) {
+    return `connect.sid=${value}`;
   }
 
   throw new WanderlogValidationError(

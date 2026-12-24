@@ -96,6 +96,20 @@ describe("loadConfig values and messages", () => {
     });
   });
 
+  it.each(["Cookie: ", "cookie:", "  COOKIE:   "])(
+    "drops the header name pasted with the value, as in '%s…'",
+    (name) => {
+      expect(normalizeCookie(`${name}connect.sid=s%3Aab; other=1`)).toBe(
+        "connect.sid=s%3Aab; other=1",
+      );
+      expect(normalizeCookie(`${name}s%3Aab`)).toBe("connect.sid=s%3Aab");
+    },
+  );
+
+  it("still refuses a header name with nothing after it", () => {
+    expect(() => normalizeCookie("Cookie:")).toThrow("does not look like a connect.sid cookie");
+  });
+
   it.each([
     [
       "unset",
