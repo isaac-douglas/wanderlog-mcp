@@ -23,7 +23,8 @@ const ESCAPABLE = "\\*_~<[]-.";
 // The URL may hold parentheses in pairs, as Wikipedia's do
 const MARKDOWN_LINK =
   /^\[((?:\\.|[^\]\\])+)\]\(((?:https?:\/\/|mailto:)(?:\([^\s()]*\)|[^\s)])+)\)/;
-const BARE_URL = /^https?:\/\/[^\s<>]+/;
+// No backslash: after a URL it escapes the next character
+const BARE_URL = /^https?:\/\/[^\s<>\\]+/;
 const URL_TRAILING_PUNCTUATION = /[.,;:!?'"]/;
 const LIST_LINE = /^((?: {2})*)(?:[-*] |(\d+)\. )/;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
@@ -298,6 +299,8 @@ export function deltaPlainText(delta: RichText | DeltaOp[] | undefined): string 
 interface Segment {
   text: string;
   attributes: Attributes;
+  /** A link written as its URL alone. */
+  bare?: boolean;
 }
 interface Line {
   segments: Segment[];
@@ -328,6 +331,9 @@ export function deltaToMarkdown(delta: RichText | undefined): string {
     .map((line) => {
       // Next to `~~`, even a lone tilde would merge into the markers
       const struck = line.segments.some((s) => s.attributes["strike"] === true);
+      for (const [index, segment] of line.segments.entries()) {
+        segment.bare = readsAsBareLink(line.segments, index);
+      }
       let text = renderInline(line.segments, 0, struck);
       const list = line.format?.["list"];
       if (list === "bullet" || list === "ordered") {
@@ -342,6 +348,35 @@ export function deltaToMarkdown(delta: RichText | undefined): string {
       return line.format ? `${text}\n` : text;
     })
     .join("");
+}
+
+/** Whether a link reads back from its URL alone, among the text around it. */
+function readsAsBareLink(segments: Segment[], index: number): boolean {
+  const segment = defined(segments[index]);
+  const { text, attributes } = segment;
+  if (attributes["link"] !== text || BARE_URL.exec(text)?.[0] !== text) return false;
+  if (trimUrl(text) !== text) return false;
+
+  // A URL is only looked for after a space or a bracket, and runs to the next
+  // space. Markers and link syntax written between count as part of the text
+  const before = segments[index - 1];
+  const opens =
+    !before ||
+    (!before.attributes["link"] &&
+      (/\s$/.test(before.text) || (before.text.endsWith("(") && addsNone(before, segment))));
+  const after = segments[index + 1];
+  const rest = segments.slice(index + 1).map((s) => s.text);
+  const ends =
+    !after ||
+    (!after.attributes["link"] &&
+      (/^\s/.test(after.text) ||
+        (addsNone(after, segment) && /^[.,;:!?'")\]]*(?:\s|$)/.test(rest.join("")))));
+  return opens && ends;
+}
+
+/** Whether `a` has no inline format that `b` lacks, so no marker of its own parts them. */
+function addsNone(a: Segment, b: Segment): boolean {
+  return INLINE_FORMATS.every(([key]) => a.attributes[key] !== true || b.attributes[key] === true);
 }
 
 function renderInline(segments: Segment[], level: number, struck: boolean): string {
@@ -377,7 +412,7 @@ function renderText(segment: Segment, struck: boolean): string {
   const link =
     typeof segment.attributes["link"] === "string" ? segment.attributes["link"] : undefined;
   if (!link) return escapeMarkdown(segment.text, struck);
-  if (segment.text === link && BARE_URL.test(link)) return link;
+  if (segment.text === link && segment.bare === true) return link;
   return `[${escapeMarkdown(segment.text, struck)}](${link})`;
 }
 

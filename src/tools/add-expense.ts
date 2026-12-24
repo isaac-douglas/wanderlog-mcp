@@ -2,8 +2,8 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import { describeBlock } from "../resolvers/booking.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
-import { isPlaceBlock } from "../types.js";
 import { generateBlockId, requireUserId, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
@@ -83,9 +83,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
         const resolved = resolvePlaceRef(trip, args.place);
         if (resolved.kind === "ambiguous") {
           const lines = resolved.candidates.map((c, i) => {
-            const name = isPlaceBlock(c.block)
-              ? c.block.place.name
-              : `block #${String(c.block.id)}`;
+            const name = describeBlock(c.block);
             const loc = c.section.date
               ? `day ${c.section.date}`
               : c.section.heading || "unscheduled";

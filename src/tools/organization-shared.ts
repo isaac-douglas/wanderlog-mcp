@@ -1,4 +1,5 @@
 import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
+import { describeBlock } from "../resolvers/booking.js";
 import { resolveDay } from "../resolvers/day.js";
 import { resolvePlaceRef, type PlaceRefMatch } from "../resolvers/place-ref.js";
 import type { PlaceBlock, Section, TripPlan } from "../types.js";
@@ -74,9 +75,7 @@ export function resolvePlaceWithinSection(
   if (resolved.kind === "ambiguous") {
     const names = resolved.candidates
       .map((candidate, index) => {
-        const name = isPlaceBlock(candidate.block)
-          ? candidate.block.place.name
-          : `${candidate.block.type} block`;
+        const name = describeBlock(candidate.block);
         return `${String(index + 1)}. ${name}`;
       })
       .join("; ");

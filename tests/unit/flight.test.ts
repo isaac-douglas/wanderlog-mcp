@@ -3,11 +3,8 @@ import type { CacheEntry } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import { formatTrip } from "../../src/formatters/trip-summary.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
-import {
-  describeFlight,
-  parseFlightCode,
-  resolveFlightRef,
-} from "../../src/resolvers/flight-ref.ts";
+import { parseFlightCode, resolveFlightRef } from "../../src/resolvers/flight-ref.ts";
+import { describeFlight } from "../../src/resolvers/booking.ts";
 import { addFlight } from "../../src/tools/add-flight.ts";
 import { editFlight } from "../../src/tools/edit-flight.ts";
 import type { FlightBlock, TripPlan } from "../../src/types.ts";
@@ -475,6 +472,8 @@ describe("resolveFlightRef – matching", () => {
       leg(id, { depart: { date: "2027-01-28", ...(time && { time }) } });
     const sameDay = tripWithFlights(at(1, "00:01"), at(3, "00:00"), at(2));
     expect(ids(sameDay, "flight")).toEqual([3, 2, 1]);
+    expect(ids(sameDay, "last flight")).toEqual([3, 2, 1]);
+    expect(ids(tripWithFlights(at(1, "00:01"), at(3, "00:00")), "last flight")).toEqual([1]);
   });
 
   it("leaves flights ambiguous when 'on May 4' can mean two years", () => {
@@ -497,7 +496,13 @@ describe("resolveFlightRef – matching", () => {
 
   it("sorts flights without a departure date after dated ones", () => {
     const mixed = tripWithFlights(leg(1, {}), flight(2, "UA", 1, "2027-01-28"));
-    expect(ids(mixed, "1st flight")).toEqual([2]);
+    expect(ids(mixed, "flight")).toEqual([2, 1]);
+    // The undated one could be before or after, so no ordinal can be trusted
+    for (const ref of ["1st flight", "the second flight", "last flight"]) {
+      expect(resolveFlightRef(mixed, ref).kind).toBe("ambiguous");
+    }
+    expect(ids(mixed, "3rd flight")).toEqual([]);
+    expect(ids(tripWithFlights(leg(1, {})), "last flight")).toEqual([1]);
   });
 
   it("keeps undated flights in document order, after every dated one", () => {
@@ -508,7 +513,7 @@ describe("resolveFlightRef – matching", () => {
       flight(4, "UA", 1, "2026-12-31"),
     );
     expect(ids(mixed, "flight")).toEqual([4, 2, 1, 3]);
-    expect(ids(mixed, "last flight")).toEqual([3]);
+    expect(ids(mixed, "last flight")).toEqual([4, 2, 1, 3]);
   });
 
   it.each(["0042", "42", "042"])(

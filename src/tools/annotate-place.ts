@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import { describeBlock } from "../resolvers/booking.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import {
   deltaPlainText,
@@ -97,7 +98,7 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       }
       if (resolved.kind === "ambiguous") {
         const lines = resolved.candidates.map((c, i) => {
-          const name = isPlaceBlock(c.block) ? c.block.place.name : `block #${String(c.block.id)}`;
+          const name = describeBlock(c.block);
           const loc = c.section.date ? `day ${c.section.date}` : c.section.heading || "unscheduled";
           return `  ${String(i + 1)}. ${name} (${loc})`;
         });

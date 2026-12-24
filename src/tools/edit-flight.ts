@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { describeFlight, resolveFlightRef } from "../resolvers/flight-ref.js";
+import { describeFlight } from "../resolvers/booking.js";
+import { resolveFlightRef } from "../resolvers/flight-ref.js";
 import type { AirportEndpoint, FlightBlock, TripPlan } from "../types.js";
 import { isFlightBlock } from "../types.js";
 import {

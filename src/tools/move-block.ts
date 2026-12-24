@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import { describeBlock } from "../resolvers/booking.js";
 import { resolvePlaceRef, type PlaceRefMatch } from "../resolvers/place-ref.js";
 import type { Block, Section, TripPlan } from "../types.js";
 import { isPlaceBlock, isTransitBlock } from "../types.js";
@@ -205,7 +206,7 @@ function resolveUniqueBlock(trip: TripPlan, ref: string, label: string): PlaceRe
     const candidates = result.candidates
       .map(
         (candidate, index) =>
-          `  ${String(index + 1)}. ${blockName(candidate.block)} — ${formatSection(candidate.section)}`,
+          `  ${String(index + 1)}. ${describeBlock(candidate.block)} — ${formatSection(candidate.section)}`,
       )
       .join("\n");
     throw new WanderlogValidationError(

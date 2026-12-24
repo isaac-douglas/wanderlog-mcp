@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import { describeBlock } from "../resolvers/booking.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { isPlaceBlock } from "../types.js";
 import { submitOp } from "./shared.js";
@@ -27,9 +28,11 @@ Supported reference forms:
   - Role keywords: "the hotel", "the flight", "the train"
   - Day filter: "Queenstown Gardens on May 4" or "... on day 3"
   - Ordinal prefix (for duplicates): "1st Queenstown Gardens", "second X", "last X"
+    (bookings are counted in date order)
   - Combined: "2nd Queenstown Gardens on May 4"
 
-If the reference is ambiguous (multiple places match), the tool returns a numbered list of
+If the reference is ambiguous (several places or bookings match, such as "the hotel" in a trip
+with two), the tool returns a numbered list of
 candidates and does NOT make any change. Re-call with an ordinal prefix ("1st X", "2nd X") or
 a more specific filter to pick the one you want.
 `.trim();
@@ -48,20 +51,23 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
         throw new WanderlogNotFoundError("Place", args.place_ref);
       }
       if (resolved.kind === "ambiguous") {
+        // An ordinal is offered only where it would pick that very candidate
+        const picks = resolved.candidates.map((candidate, index) => {
+          const nth = resolvePlaceRef(trip, `${ordinalLabel(index + 1)} ${args.place_ref}`);
+          return nth.kind === "unique" && nth.match.block === candidate.block;
+        });
         const lines = resolved.candidates
-          .slice(0, 10)
           .map((candidate, index) => {
-            const name = isPlaceBlock(candidate.block)
-              ? candidate.block.place.name
-              : `${candidate.block.type} block`;
-            return `  ${String(index + 1)}. ${name} — ${formatLocation(candidate.section)} (${ordinalLabel(index + 1)})`;
+            const label = picks[index] ? ` (${ordinalLabel(index + 1)})` : "";
+            return `  ${String(index + 1)}. ${describeBlock(candidate.block)} — ${formatLocation(candidate.section)}${label}`;
           })
           .join("\n");
-        const firstCandidate = defined(resolved.candidates[0]);
-        const firstCandidateName = isPlaceBlock(firstCandidate.block)
-          ? firstCandidate.block.place.name
-          : "the block";
-        const retryHint = `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${firstCandidateName}" or "last ${firstCandidateName}". You can also combine with a day filter, e.g. "2nd ${firstCandidateName} on day 2".`;
+        const name = describeBlock(defined(resolved.candidates[0]).block);
+        const alike = resolved.candidates.every((c) => describeBlock(c.block) === name);
+        const retryHint =
+          alike && picks.every(Boolean)
+            ? `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${name}" or "last ${name}". You can also combine with a day filter, e.g. "2nd ${name} on day 2".`
+            : `Nothing was removed. Call this tool again with the full name of the one you mean, a day filter such as "... on day 2"${picks.some(Boolean) ? `, or the ordinal shown before "${args.place_ref}"` : ""}.`;
         return {
           response: errorResult(
             `"${args.place_ref}" matches ${String(resolved.candidates.length)} places:\n${lines}\n\n${retryHint}`,

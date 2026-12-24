@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import { describeBlock } from "../resolvers/booking.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { isPlaceBlock } from "../types.js";
 import {
@@ -64,9 +65,7 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
       if (resolved.kind === "ambiguous") {
         const candidates = resolved.candidates
           .map((candidate, index) => {
-            const name = isPlaceBlock(candidate.block)
-              ? candidate.block.place.name
-              : `${candidate.block.type} block`;
+            const name = describeBlock(candidate.block);
             return `${String(index + 1)}. ${name} in ${describeSection(candidate.section)}`;
           })
           .join("; ");

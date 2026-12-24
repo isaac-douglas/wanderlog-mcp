@@ -271,9 +271,9 @@ describe("resolvePlaceRef – matching", () => {
   }
 
   it.each<[string, number[]]>([
-    ["hotel", [1]],
-    ["the hotel", [1]],
-    ["my hotel", [1]],
+    ["hotel", [1, 2]],
+    ["the hotel", [1, 2]],
+    ["my hotel", [1, 2]],
     ["flight", [3]],
     ["the flight", [3]],
     ["my flight", [3]],
@@ -382,20 +382,116 @@ describe("resolvePlaceRef – matching", () => {
     const cups = tripOf(
       section("normal", [place(1, "Cup A"), place(2, "Cup B"), place(3, "Second Cup Coffee")]),
     );
-    expect(ids("second cup", cups)).toEqual([3]);
+    expect(ids("second cup", cups)).toEqual([2, 3]);
     expect(ids("2nd cup", cups)).toEqual([2]);
   });
 
-  it("counts an ordinal over a whole name, and over bookings but not the notes among them", () => {
-    const stay = tripOf(
-      section("hotels", [{ id: 9, type: "note" }, place(1, "Inn"), place(2, "Second Cup Inn")]),
-      section("hotels", [place(3, "Lodge"), { id: 8, type: "note" }]),
+  const stay = (id: number, checkIn?: string, checkOut?: string, name = `Inn ${String(id)}`) => ({
+    ...place(id, name),
+    hotel: { checkIn: checkIn ?? null, checkOut: checkOut ?? null },
+  });
+  // Filed out of order, as Wanderlog keeps them in the order they were added
+  const stays = tripOf(
+    section("hotels", [{ id: 9, type: "note" }, stay(3, "2026-05-05", "2026-05-06")]),
+    section("hotels", [stay(1, "2026-05-01", "2026-05-03"), stay(2, "2026-05-03", "2026-05-05")]),
+    section("normal", [], "2026-05-01"),
+    section("normal", [], "2026-05-03"),
+    section("normal", [], "2026-05-04"),
+  );
+
+  it.each<[string, number[]]>([
+    ["the hotel", [1, 2, 3]],
+    ["1st hotel", [1]],
+    ["the second hotel", [2]],
+    ["my last hotel", [3]],
+    ["last hotel", [3]],
+    ["4th hotel", []],
+    ["the hotel on day 1", [1]],
+    ["the hotel on day 2", [1, 2]],
+    ["the hotel on day 3", [2]],
+    ["the hotel on 2026-05-06", [3]],
+    ["the hotel on day 9", []],
+    ["last hotel on day 2", [2]],
+  ])("counts stays by date: %j finds %j", (ref, expected) => {
+    expect(ids(ref, stays)).toEqual(expected);
+  });
+
+  it("cannot order stays when one has no check-in, or two share it", () => {
+    const undated = tripOf(section("hotels", [stay(1), stay(2, "2026-05-01")]));
+    expect(ids("1st hotel", undated)).toEqual([2, 1]);
+    expect(ids("last hotel", undated)).toEqual([2, 1]);
+    expect(ids("3rd hotel", undated)).toEqual([]);
+    const twins = tripOf(section("hotels", [stay(1, "2026-05-01"), stay(2, "2026-05-01")]));
+    expect(ids("last hotel", twins)).toEqual([1, 2]);
+  });
+
+  it("finds a stay by the one date it has", () => {
+    const one = tripOf(
+      section("hotels", [stay(1, undefined, "2026-05-03"), stay(2, "2026-05-04"), stay(3)]),
     );
-    expect(ids("the hotel", stay)).toEqual([1]);
-    expect(ids("2nd hotel", stay)).toEqual([2]);
-    expect(ids("last hotel", stay)).toEqual([3]);
-    expect(ids("4th hotel", stay)).toEqual([]);
-    expect(ids("1st second cup inn", stay)).toEqual([2]);
+    expect(ids("hotel on 2026-05-03", one)).toEqual([1]);
+    expect(ids("hotel on 2026-05-04", one)).toEqual([2]);
+  });
+
+  it("finds legs and rental cars on the days they cover", () => {
+    const leg = (id: number, type: string, from: string, to: string) => ({
+      id,
+      type,
+      depart: { date: from },
+      arrive: { date: to },
+    });
+    const car = { pickUp: { date: "2026-05-01" }, dropOff: { date: "2026-05-04" } };
+    const bookings = tripOf(
+      section("transit", [
+        leg(1, "train", "2026-05-01", "2026-05-02"),
+        leg(2, "train", "2026-05-04", "2026-05-04"),
+      ]),
+      section("rentalCars", [{ id: 3, type: "rentalCar", ...car }]),
+      section("flights", [{ id: 4, type: "flight", depart: { date: "2026-05-01" } }]),
+    );
+    expect(ids("the train", bookings)).toEqual([1, 2]);
+    expect(ids("the train on 2026-05-02", bookings)).toEqual([1]);
+    expect(ids("the car on 2026-05-03", bookings)).toEqual([3]);
+    expect(ids("the flight on 2026-05-02", bookings)).toEqual([]);
+    expect(ids("flights", bookings)).toEqual([4]);
+  });
+
+  it.each<[string, string[], number[]]>([
+    ["last tour", ["Blast Tour", "Bike Tour"], [1]],
+    ["1st cafe", ["Cafe A", "21st Cafe"], [0]],
+    ["1st street", ["Main Street", "41st Street Station"], [0]],
+    ["last cafe", ["Last Cafe Standing", "Cafe Z"], [1, 0]],
+    ["first cafe", ["Cafe A", "First Cafe Rouge"], [0, 1]],
+    ["first cafe", ["First Cafe", "Cafe A"], [0]],
+    ["3rd cafe", ["Cafe A", "3rd Cafe Bar"], [1]],
+    ["the last tour", ["Bike Tour", "The Last Tour"], [1]],
+    ["last hotel", ["The Last Hotel Annex"], [0]],
+    ["1st c.fe", ["cafe", "1st c.fe bar"], [1]],
+    ["1st art", ["1st artéa", "1st arte\u0301"], [0]],
+  ])("reads %j among %j", (ref, names, expected) => {
+    const list = tripOf(
+      section(
+        "normal",
+        names.map((name, i) => place(i, name)),
+      ),
+    );
+    expect(ids(ref, list)).toEqual(expected);
+  });
+
+  it("returns both the stay counted and the name that reads the same", () => {
+    const chain = tripOf(section("hotels", [stay(1, "2026-05-01")]), {
+      ...section("normal", [place(2, "First Hotel Reisen")]),
+    });
+    expect(ids("first hotel", chain)).toEqual([1, 2]);
+  });
+
+  it.each([" on day 1", "- on day 1", "  on  2026-05-03"])("finds nothing in %j", (ref) => {
+    expect(ids(ref)).toEqual([]);
+  });
+
+  it("does not take a note for the booking", () => {
+    const notes = tripOf(section("hotels", [{ id: 9, type: "note" }]));
+    expect(ids("the hotel", notes)).toEqual([]);
   });
 
   it("prefers a whole name over a partial one when counting or narrowing by day", () => {
@@ -447,8 +543,8 @@ describe("resolvePlaceRef – matching", () => {
     expect(ids("Second Cup", cup)).toEqual([1]);
   });
 
-  it("picks the last of several hotels for 'last hotel'", () => {
-    expect(ids("last hotel")).toEqual([2]);
+  it("cannot say which undated hotel is last", () => {
+    expect(ids("last hotel")).toEqual([1, 2]);
   });
 });
 

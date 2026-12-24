@@ -734,6 +734,47 @@ describe("what a concise view leaves out", () => {
   const note = (text: string) => ({ type: "note", text: rich(text) });
   const advice = ' Set response_format to "detailed" to see everything.)';
 
+  it("shows a rental car's note, a day's own text and the note on a place with no name", () => {
+    const day = {
+      mode: "dayPlan",
+      type: "normal",
+      heading: "",
+      date: "2026-05-03",
+      text: rich("day text"),
+      blocks: [
+        { type: "rentalCar", text: rich("car note") },
+        { type: "place", place: {}, text: rich("unnamed note") },
+        { type: "place", place: {} },
+        { type: "place" },
+      ],
+    };
+    const all = trip([], { itinerary: { sections: [day] } });
+    for (const format of ["concise", "detailed"] as const) {
+      for (const text of [formatTrip(all, format), formatTrip(all, format, day as never)]) {
+        expect(text).toContain("📝 day text");
+        expect(text).toContain("car note");
+        expect(text).toContain("(unnamed place)");
+        expect(text).toContain("unnamed note");
+        expect(text.match(/unnamed place/g)).toHaveLength(1);
+      }
+    }
+  });
+
+  it("says when it cut a rental car's note or a day's own text", () => {
+    const day = {
+      mode: "dayPlan",
+      type: "normal",
+      heading: "",
+      date: "2026-05-03",
+      text: rich(x(201)),
+      blocks: [{ type: "rentalCar", text: rich(x(121)) }],
+    };
+    const all = trip([], { itinerary: { sections: [day] } });
+    expect(formatTrip(all, "concise")).toContain("the end of 2 notes");
+    expect(formatTrip(all, "detailed")).toContain(x(201));
+    expect(formatTrip(all, "detailed")).toContain(x(121));
+  });
+
   it.each<[string, object[], string]>([
     ["one note", [note(x(201))], "the end of 1 note (marked …)"],
     ["one checklist item", [items(6)], "1 checklist item"],

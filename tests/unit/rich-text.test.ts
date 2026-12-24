@@ -516,6 +516,41 @@ describe("stars, tildes and links inside formatting", () => {
     expect(deltaToMarkdown({ ops })).toBe(`*${url}*`);
   });
 
+  const url = "https://a.io/_x_";
+  const label = "https://a.io/\\_x\\_";
+  const linked = (text: string) => ({ insert: text, attributes: { link: text } });
+
+  it.each([
+    ["", "", url],
+    ["(", ")", `(${url})`],
+    ["see ", ".", `see ${url}.`],
+    ["Map:", "", `Map:[${label}](${url})`],
+    ["", "x", `[${label}](${url})x`],
+    ["", ".x", `[${label}](${url}).x`],
+  ])("writes a URL after %j and before %j so that it reads back", (before, after, markdown) => {
+    const ops = [{ insert: before }, linked(url), { insert: after }].filter((op) => op.insert);
+    expect(deltaToMarkdown({ ops })).toBe(markdown);
+    expect(markdownToDelta(markdown)).toStrictEqual(ops);
+  });
+
+  it.each(["https://a.io/x.", "https://a.io/a b", "https://a.io/a\\b", "mailto:a@b.io"])(
+    "brackets %j, which would not read back bare",
+    (link) => {
+      expect(deltaToMarkdown({ ops: [linked(link)] })).toMatch(/^\[.*\]\(/);
+    },
+  );
+
+  it("ends a bare URL before the escape of what follows it", () => {
+    const markdown = deltaToMarkdown({
+      ops: [{ insert: "[see " }, linked("https://a.io/x"), { insert: "]" }],
+    });
+    expect(markdownToDelta(markdown)).toStrictEqual([
+      { insert: "[see " },
+      linked("https://a.io/x"),
+      { insert: "]" },
+    ]);
+  });
+
   // Seeded, so that a failure repeats. Formatted text is trimmed: markers cannot wrap whitespace
   it("reads back every line of formatted text as it was written", () => {
     let seed = 20261223;
@@ -539,6 +574,11 @@ describe("stars, tildes and links inside formatting", () => {
         const attributes: Record<string, unknown> = {};
         for (const format of formats) if (random(4) === 0) attributes[format] = true;
         if (random(6) === 0) attributes["link"] = wiki;
+        // A URL as its own label, which may be written bare
+        if (random(8) === 0) {
+          text = url;
+          attributes["link"] = url;
+        }
         if (Object.keys(attributes).length > 0) text = text.trim();
         if (text) ops.push({ insert: text, attributes });
       }

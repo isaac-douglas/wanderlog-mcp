@@ -80,6 +80,48 @@ describe("removePlace", () => {
     expect(sentOps(w)).toEqual([]);
   });
 
+  /** Two dated hotels, filed latest first. */
+  const twoHotels = (dated = true) => {
+    const trip = lisbonTrip();
+    section(trip, S.hotels).blocks = [
+      ["Late", "2026-05-05"],
+      ["Early", "2026-05-03"],
+    ].map(([name, checkIn], i) => ({
+      ...placeBlock(900 + i, String(name)),
+      hotel: {
+        checkIn: dated ? String(checkIn) : null,
+        checkOut: null,
+        travelerNames: [],
+        confirmationNumber: null,
+      },
+    }));
+    return trip;
+  };
+
+  it("lists both hotels for 'the hotel', with ordinals that count by date", async () => {
+    const w = await toolWorld(twoHotels());
+
+    const result = await remove(w, "the hotel");
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain(
+      '  1. Early (check-in 2026-05-03) — "Hotels and lodging" (1st)\n  2. Late (check-in 2026-05-05) — "Hotels and lodging" (2nd)',
+    );
+    expect(result.text).toContain('or the ordinal shown before "the hotel"');
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it("offers no ordinal when the hotels cannot be ordered", async () => {
+    const w = await toolWorld(twoHotels(false));
+
+    const result = await remove(w, "the hotel");
+
+    expect(result.text).not.toContain("(1st)");
+    expect(result.text).not.toContain("ordinal");
+    expect(result.text).toContain("full name");
+    expect(sentOps(w)).toEqual([]);
+  });
+
   it("numbers every candidate with the ordinal that picks it", async () => {
     const w = await toolWorld(kiosks(10));
     const lines = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th"]
