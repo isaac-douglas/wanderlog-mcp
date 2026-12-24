@@ -466,6 +466,7 @@ describe("resolvePlaceRef – matching", () => {
     ["3rd cafe", ["Cafe A", "3rd Cafe Bar"], [1]],
     ["the last tour", ["Bike Tour", "The Last Tour"], [1]],
     ["last hotel", ["The Last Hotel Annex"], [0]],
+    ["the last tour", ["Last Tour", "Bike Tour"], [0]],
     ["1st c.fe", ["cafe", "1st c.fe bar"], [1]],
     ["1st art", ["1st artéa", "1st arte\u0301"], [0]],
   ])("reads %j among %j", (ref, names, expected) => {

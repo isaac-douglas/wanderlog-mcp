@@ -238,7 +238,7 @@ function formatPlaceBlock(
   const hasNote = inlineNote.length > 0;
   // A place with no name is listed only for the note on it
   const p: Partial<PlaceData> = block.place ?? {};
-  const name = p.name || (hasNote ? "(unnamed place)" : "");
+  const name = nonEmpty(p.name) ?? (hasNote ? "(unnamed place)" : "");
   if (!name) return null;
 
   const time = block.startTime

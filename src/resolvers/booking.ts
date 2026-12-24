@@ -28,7 +28,7 @@ interface Span {
 export type Pick<T> =
   { kind: "unique"; match: T } | { kind: "ambiguous"; candidates: T[] } | { kind: "none" };
 
-/** When a booking starts and ends, or null for a block that is not one. */
+/** When a booking starts and ends, or null for a place that is not one. */
 function spanOf({ section, block }: Filed): Span | null {
   if (isPlaceBlock(block)) {
     if (section.type !== "hotels") return null;
@@ -41,11 +41,9 @@ function spanOf({ section, block }: Filed): Span | null {
   if (isTransitBlock(block)) {
     return { start: block.depart?.date, time: block.depart?.time, end: block.arrive?.date };
   }
-  if (block.type === "rentalCar") {
-    const { pickUp, dropOff } = block as RentalCarBlock;
-    return { start: pickUp?.date, time: pickUp?.time, end: dropOff?.date };
-  }
-  return null;
+  // Only places and bookings are ever asked about, so what is left is a rental car
+  const { pickUp, dropOff } = block as RentalCarBlock;
+  return { start: pickUp?.date, time: pickUp?.time, end: dropOff?.date };
 }
 
 /**
