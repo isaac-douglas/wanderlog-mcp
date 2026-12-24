@@ -148,7 +148,7 @@ function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
     let close = findClosing(src, i + 2, (j) => src.startsWith("**", j));
     // `***a** b*`: the italic opens first and holds the bold.
     if (src[i + 2] === "*" && starRun(src, close) === 2) {
-      const outer = findClosing(src, i + 1, (j) => closesStarItalic(src, j));
+      const outer = findClosing(src, i + 1, (j, escaped) => closesStarItalic(src, j, escaped));
       if (outer > close) return { format: "italic", start: i + 1, end: outer, next: outer + 1 };
     }
     // `***x***` and `**a*b***`: the italic inside closes on the first of three stars.
@@ -156,7 +156,7 @@ function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
     return span("bold", 2, close, 2);
   }
   if (src[i] === "*" && !attrs["italic"] && next !== undefined && !/[\s*]/.test(next)) {
-    const close = findClosing(src, i + 1, (j) => closesStarItalic(src, j));
+    const close = findClosing(src, i + 1, (j, escaped) => closesStarItalic(src, j, escaped));
     return span("italic", 1, close, 1);
   }
   if (src[i] === "_" && !attrs["italic"] && next !== undefined && !/\s/.test(next)) {
@@ -191,15 +191,10 @@ function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
 }
 
 /** A run of two stars is bold inside the italic; one or three closes it. */
-function closesStarItalic(src: string, j: number): boolean {
+function closesStarItalic(src: string, j: number, afterEscape: boolean): boolean {
   if (src[j] !== "*" || starRun(src, j) === 2) return false;
   // An escaped star is text, which a closing marker may follow
-  return !/[\s*]/.test(src.charAt(j - 1)) || isEscaped(src, j - 1);
-}
-
-function isEscaped(src: string, at: number): boolean {
-  const before = src.slice(0, at);
-  return (before.length - before.replace(/\\+$/, "").length) % 2 === 1;
+  return afterEscape || !/[\s*]/.test(src.charAt(j - 1));
 }
 
 /** Whether a single star in a bold run's text is waiting for its partner. */
@@ -215,10 +210,17 @@ function starRun(src: string, from: number): number {
   return end - from;
 }
 
-function findClosing(src: string, from: number, closesAt: (j: number) => boolean): number {
+/** `closesAt` is also told whether the character before `j` was escaped. */
+function findClosing(
+  src: string,
+  from: number,
+  closesAt: (j: number, afterEscape: boolean) => boolean,
+): number {
+  let escaped: number | undefined;
   for (let j = from; j < src.length; j++) {
     if (src[j] === "\\") {
       j++;
+      escaped = j;
       continue;
     }
     // A link's address is not prose: markers in it close nothing
@@ -227,7 +229,7 @@ function findClosing(src: string, from: number, closesAt: (j: number) => boolean
       j += link[0].length - 1;
       continue;
     }
-    if (closesAt(j)) return j;
+    if (closesAt(j, escaped === j - 1)) return j;
   }
   return -1;
 }

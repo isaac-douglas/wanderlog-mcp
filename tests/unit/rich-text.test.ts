@@ -477,6 +477,16 @@ describe("the Markdown hint given to agents", () => {
 describe("stars, tildes and links inside formatting", () => {
   const wiki = "https://en.wikipedia.org/wiki/Alfama_(Lisbon)";
 
+  it.each([
+    ["bold", "**"],
+    ["strike", "~~"],
+  ])("leaves %s markers as text where the text is %s already", (format, marker) => {
+    const url = "http://a.io";
+    expect(markdownToDelta(`${marker}[${marker}x${marker}](${url})${marker}`)).toStrictEqual([
+      { insert: `${marker}x${marker}`, attributes: { [format]: true, link: url } },
+    ]);
+  });
+
   it.each<[string, object[]]>([
     ["***a** b*", [t("a", "italic", "bold"), t(" b", "italic")]],
     ["**a*b***", [t("a", "bold"), t("b", "bold", "italic")]],
@@ -487,6 +497,7 @@ describe("stars, tildes and links inside formatting", () => {
     ["*a\\\\*", [t("a\\", "italic")]],
     ["**a \\* b***", [t("a * b", "bold"), t("*")]],
     ["**a *b c***", [t("a ", "bold"), t("b c", "bold", "italic")]],
+    ["***a*** b*", [t("a", "bold", "italic"), t(" b*")]],
     ["***a* b**", [t("a", "bold", "italic"), t(" b", "bold")]],
   ])("reads %j", (markdown, ops) => {
     expect(markdownToDelta(markdown)).toEqual(ops);
