@@ -106,6 +106,11 @@ describe("loadConfig values and messages", () => {
     },
   );
 
+  it("drops the name only from the start of the value", () => {
+    const header = "connect.sid=s%3Aab; note=cookie: kept";
+    expect(normalizeCookie(header)).toBe(header);
+  });
+
   it("still refuses a header name with nothing after it", () => {
     expect(() => normalizeCookie("Cookie:")).toThrow("does not look like a connect.sid cookie");
   });

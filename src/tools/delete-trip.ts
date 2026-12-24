@@ -34,21 +34,21 @@ speculatively or as part of a cleanup sweep.
 type Args = z.infer<typeof deleteTripInputSchema>;
 
 /** Errors after which the trip is as it was. */
-const TURNED_AWAY = new Set(["auth_expired", "rate_limited", "cancelled"]);
+const TURNED_AWAY = new Set<string | undefined>(["auth_expired", "rate_limited", "cancelled"]);
 
 const codeOf = (err: unknown) => (err instanceof WanderlogError ? err.code : undefined);
 
 /** Whether the cached trip may no longer exist after a delete that threw `err`. */
 async function mayBeGone(ctx: AppContext, tripKey: string, err: unknown): Promise<boolean> {
   const code = codeOf(err);
-  if (code === "refused") {
-    // Wanderlog refuses a delete of a trip that is already gone like any other, so look
-    return ctx.rest.getTrip(tripKey).then(
-      () => false,
-      (failure: unknown) => codeOf(failure) === "not_found",
-    );
+  if (code !== "refused") return !TURNED_AWAY.has(code);
+  // Wanderlog refuses a delete of a trip that is already gone like any other, so look
+  try {
+    await ctx.rest.getTrip(tripKey);
+  } catch (failure) {
+    return codeOf(failure) === "not_found";
   }
-  return code === undefined || !TURNED_AWAY.has(code);
+  return false;
 }
 
 export async function deleteTrip(ctx: AppContext, args: Args): Promise<ToolResult> {
