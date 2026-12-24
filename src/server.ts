@@ -247,12 +247,11 @@ Tools for the user's Wanderlog trips: read, create and edit itineraries (places,
 
 Finding things
 - Trip tools take a trip_key, not a title: get it from wanderlog_list_trips or wanderlog_create_trip, and read the trip with wanderlog_get_trip before changing it.
-- Name places, days and lists in plain words ("Sensō-ji", "2nd Starbucks on day 3", "the hotel"), keeping accents. If an edit or removal matches several things, nothing changes and you get the candidates: narrow the reference.
-- On a trip that runs past New Year, give dates as YYYY-MM-DD rather than "May 4".
+- Name places, days and lists in plain words ("Sensō-ji", "2nd Starbucks on day 3"), keeping accents. If an edit or removal matches several things, nothing changes and you get the candidates: narrow the reference.
+- Day numbers ("day 3") are the safest way to name a day.
 
 When a change fails
-- A timeout, lost connection, server error or even a rejection does not prove nothing changed. Check before repeating the call, as a repeated add makes a duplicate: wanderlog_get_trip, wanderlog_list_expenses or wanderlog_list_journal, and wanderlog_list_trips after creating or deleting a trip.
-- After many changes, read the trip once to confirm they are all there.
+- Follow what the error says. Unless it says the change was not saved, check before repeating the call, as a repeated add makes a duplicate: wanderlog_get_trip, wanderlog_list_expenses or wanderlog_list_journal, and wanderlog_list_trips after creating or deleting a trip.
 
 Before acting
 - To compare hotels, call wanderlog_search_hotels first, then wanderlog_add_hotel with the chosen name.

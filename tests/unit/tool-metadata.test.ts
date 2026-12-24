@@ -126,6 +126,6 @@ describe("the server as a client sees it", () => {
     const instructions = client.getInstructions() ?? "";
 
     expect(instructions).toMatch(/^Tools for the user's Wanderlog trips/);
-    expect(instructions).toContain("does not prove nothing changed");
+    expect(instructions).toContain("Unless it says the change was not saved");
   });
 });

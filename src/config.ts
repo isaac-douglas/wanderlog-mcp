@@ -18,7 +18,7 @@ const DEFAULT_USER_AGENT =
  *   - `s%3A...`                           → wraps as `connect.sid=s%3A...`
  *   - `connect.sid=s%3A...`               → passes through
  *   - `connect.sid=s%3A...; other=x`      → passes through
- *   - `Cookie: connect.sid=s%3A...`       → the header's name is dropped
+ *   - `Cookie: …` or `Set-Cookie: …`     → the header's name is dropped
  *
  * Rejects empty strings, obviously malformed values and characters a header cannot carry.
  */
@@ -37,7 +37,7 @@ export function normalizeCookie(raw: string): string {
   }
 
   // Copied from the request headers in developer tools, the name comes along
-  const value = trimmed.replace(/^cookie:\s*/i, "");
+  const value = trimmed.replace(/^(?:set-)?cookie:\s*/i, "");
 
   if (value.includes("connect.sid=")) {
     return value;
