@@ -38,7 +38,7 @@ The agent calls the tools, interleaves places and notes for each day, adds hotel
 - `wanderlog_search_places` — find real-world places near any destination using Wanderlog's place database
 - `wanderlog_add_note` — interleave transit tips, booking info, and local advice between places
 - `wanderlog_add_checklist` — pre-trip and per-day checklists (visa, currency, timed-entry tickets)
-- MCP server instructions injected at startup so Claude builds complete itineraries automatically
+- Short MCP server instructions: how to find trips and places, and how to recover from a change that failed
 - Startup auth probe — catches expired cookies immediately instead of failing mid-conversation
 
 ## Example Prompts
@@ -318,7 +318,7 @@ Your cookie is expired or wrong. Re-capture it from DevTools and update your con
 The server speaks stdio MCP — it's designed to be launched by an MCP host, not run directly in a terminal. Run it through Claude Code or Claude Desktop as described above.
 
 **Tools work but the agent ignores notes/checklists**
-The server injects instructions into the MCP `initialize` response that tell the agent to interleave places and notes and add checklists. This works reliably with Claude. Other clients may vary.
+The `wanderlog_create_trip` and `wanderlog_add_place` descriptions ask the agent to add notes, times and checklists, not only places. Ask for them if your agent leaves them out.
 
 ## Security
 

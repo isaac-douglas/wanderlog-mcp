@@ -110,7 +110,22 @@ describe("the server as a client sees it", () => {
     expect(client.getServerVersion()?.name).toBe("wanderlog-mcp");
 
     const mentioned = client.getInstructions()?.match(/wanderlog_[a-z_]+/g) ?? [];
-    expect(mentioned).toContain("wanderlog_add_place");
+    expect(mentioned).toContain("wanderlog_get_trip");
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(mentioned));
+  });
+
+  it("keeps its instructions short enough that no client cuts them", () => {
+    const instructions = client.getInstructions() ?? "";
+
+    // The shortest limit known: Claude Code's, before its 2.1.296
+    expect(instructions.length).toBeLessThanOrEqual(2048);
+    expect(instructions).not.toContain("Wanderdog");
+  });
+
+  it("says first what the tools are for, and how to recover from a change that failed", () => {
+    const instructions = client.getInstructions() ?? "";
+
+    expect(instructions).toMatch(/^Tools for the user's Wanderlog trips/);
+    expect(instructions).toContain("does not prove nothing changed");
   });
 });

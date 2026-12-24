@@ -63,7 +63,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 ### Adding a tool
 
 1. `src/tools/<name>.ts`: export the input schema (zod), description and handler. Wrap the handler body in `runTool` and return `textResult` or `errorResult` (`tool-result.ts`). Throw `WanderlogError` for failures; `runTool` turns anything thrown into an error result, so don't write your own `try`/`catch` for that.
-2. Register it in `src/server.ts` with `tool(name, { title, description, inputSchema, annotations }, handler)`, which adds the auth check and checks the handler's args against the schema; update `SERVER_INSTRUCTIONS` if agents need to know when to use it.
+2. Register it in `src/server.ts` with `tool(name, { title, description, inputSchema, annotations }, handler)`, which adds the auth check and checks the handler's args against the schema; add to `SERVER_INSTRUCTIONS` only what agents need across tools and cannot learn from the description. Clients load it into every conversation and may cut it (keep it under 2048 characters).
 3. Add its success and failure case to `tests/unit/e2e/tool-cases.ts`, and every other option to `param-cases.ts`.
 4. Add unit tests and a row in the README tool table.
 
