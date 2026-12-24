@@ -8,6 +8,9 @@ export interface Config {
   defaultCurrency?: string | undefined;
 }
 
+const COOKIE_STEPS =
+  "In your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).";
+
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
 
@@ -24,10 +27,7 @@ const DEFAULT_USER_AGENT =
 export function normalizeCookie(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
-    throw new WanderlogValidationError(
-      "WANDERLOG_COOKIE is empty",
-      "Set WANDERLOG_COOKIE to the connect.sid cookie value from wanderlog.com.",
-    );
+    throw new WanderlogValidationError("WANDERLOG_COOKIE is empty", COOKIE_STEPS);
   }
 
   // fetch and ws quote a header value they reject, so it must not get that far
@@ -57,7 +57,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!raw) {
     throw new WanderlogValidationError(
       "WANDERLOG_COOKIE environment variable is not set",
-      "Set WANDERLOG_COOKIE in your MCP config. See README for how to capture the cookie.",
+      COOKIE_STEPS,
     );
   }
 

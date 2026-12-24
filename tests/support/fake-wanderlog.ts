@@ -139,6 +139,7 @@ export class FakeWanderlog {
   /** How many stale snapshots have been served. */
   staleServed = 0;
   private requestFaults: { path: string; status: number }[] = [];
+  private requestHolds: { path: string; arrived: () => void; released: Promise<void> }[] = [];
   private readonly sockets = new Map<WebSocket, { tripKey: string; subscribed: boolean }>();
   private readonly http: Server;
   private readonly wss = new WebSocketServer({ noServer: true });
@@ -344,6 +345,16 @@ export class FakeWanderlog {
   /** A status of 200 is a refusal although signed in: {success: false, error}. */
   failNextRequest(path: string, status: number): void {
     this.requestFaults.push({ path, status });
+  }
+
+  /** Holds the next request under `path` unanswered until `release` is called. */
+  holdNextRequest(path: string): { received: Promise<void>; release: () => void } {
+    let arrived!: () => void;
+    let release!: () => void;
+    const received = new Promise<void>((resolve) => (arrived = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    this.requestHolds.push({ path, arrived, released });
+    return { received, release };
   }
 
   expireAuth(): void {
@@ -659,6 +670,12 @@ export class FakeWanderlog {
       }
       refused(unknownWording());
       return;
+    }
+    const hold = this.requestHolds.findIndex((h) => url.pathname.startsWith(h.path));
+    if (hold >= 0) {
+      const { arrived, released } = must(this.requestHolds.splice(hold, 1)[0]);
+      arrived();
+      await released;
     }
     const fault = this.requestFaults.findIndex((f) => url.pathname.startsWith(f.path));
     if (fault >= 0) {

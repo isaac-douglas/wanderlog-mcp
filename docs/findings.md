@@ -8,7 +8,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes: duplicate and conflicting ops, `{ops}` rich text and write verification are done; the rest is next, after the live fetch test (see "Write verification").
 4. Remaining gaps (#2-#4, #8, #9, #11, #12, #14).
-5. MCP: exit when stdin closes, REST timeouts/cancellation/429, HTTP hardening, shorter instructions, `structuredContent`, then SDK v2 last.
+5. MCP: shorter instructions, `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
 
@@ -91,7 +91,6 @@ Cost, measured against the fake on one machine: one more round trip for each wri
 
 ## Where the code breaks its own invariants (found while writing AGENTS.md)
 
-- index.ts:15 exits on a missing/malformed cookie instead of staying up with a clear error.
 - ot/apply.ts:28 errors expose internal ShareDB paths.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
 - Cosmetic: "1 items", "1 days".
@@ -110,13 +109,22 @@ Cost, measured against the fake on one machine: one more round trip for each wri
 
 ## Bugs found while covering entry points (marked `it.fails`)
 
-- http.ts:169 port in use logs "listening" instead of failing; http.ts:151 dropped GET stream never closes its server/transport
 - stored note containing `retain` renders {insert: undefined}
+
+## HTTP mode: decisions before it is hosted
+
+- It binds every interface unless `HOST` says otherwise, and takes any `Host` unless `WANDERLOG_ALLOWED_HOSTS` names them.
+- A cookie is accepted as `?token=`, which proxies and access logs record.
+- No limit on failed logins per client: each new cookie costs one request to Wanderlog. A limit needs to know which proxy header to trust.
+- No limit on requests or open GET streams per session. The server never writes to such a stream, so it could answer 405.
+- Sessions: 3 per user and 100 in all, both guesses. A client that sends a fourth cookie value while three of the same user are mid-call gets 503 with `Retry-After: 5`.
+- Only a POST holds its session: a GET stream may stay open for ever and the server never writes to it.
 
 ## Refusals, 2026-12-23
 
 - Not confirmed live: which of these replies carry `success`: `POST /api/tripPlans`, `DELETE /api/tripPlans/{key}`, `POST /api/sessionStore`, `POST /api/placePhotos/{id}`, `POST /api/lodging/searchLodgings`, and the autocomplete, place details, geo and guides `GET`s. One without the field is taken as accepted.
 - Not confirmed live: how any endpoint but the trip list and trip read refuses.
+- Not confirmed live: whether Wanderlog's REST API ever answers 429 or 503, with or without `Retry-After`, and whether a write turned away with 429 took effect.
 
 ## First live run on GitHub, 2026-12-22 (run 51191414822): 62 passed, 6 failed. Cookie and account guard work.
 

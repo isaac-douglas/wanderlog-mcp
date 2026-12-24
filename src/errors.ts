@@ -97,11 +97,14 @@ export class WanderlogValidationError extends WanderlogError {
 }
 
 export class WanderlogNetworkError extends WanderlogError {
-  constructor(message: string) {
-    super(message, "network", {
+  constructor(
+    message: string,
+    options: ErrorOptions = {
       hint: "Check your internet connection and that wanderlog.com is reachable.",
       followUps: ["Retry the same tool call in a moment."],
-    });
+    },
+  ) {
+    super(message, "network", options);
     this.name = "WanderlogNetworkError";
   }
 }
@@ -114,7 +117,8 @@ export class WanderlogNetworkError extends WanderlogError {
 export function loginFailureStatus(err: unknown): 403 | 502 {
   const wanderlogDown =
     err instanceof WanderlogNetworkError ||
-    (err instanceof WanderlogError && err.code === "upstream_error");
+    (err instanceof WanderlogError &&
+      (err.code === "upstream_error" || err.code === "rate_limited"));
   return wanderlogDown ? 502 : 403;
 }
 

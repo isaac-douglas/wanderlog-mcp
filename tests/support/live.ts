@@ -20,8 +20,7 @@ export function newRunId(env: NodeJS.ProcessEnv = process.env): string {
 
 function isTransient(err: unknown): boolean {
   if (!(err instanceof WanderlogError)) return false;
-  if (err.code === "network" || err.code === "upstream_error") return true;
-  return err.code === "unexpected_status" && err.message.includes(" 429 ");
+  return ["network", "upstream_error", "rate_limited"].includes(err.code);
 }
 
 /** Only for calls that are safe to repeat: reads and deletes. */

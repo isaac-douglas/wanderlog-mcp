@@ -101,13 +101,13 @@ describe("loadConfig values and messages", () => {
       "unset",
       () => loadConfig({}),
       "WANDERLOG_COOKIE environment variable is not set",
-      "Set WANDERLOG_COOKIE in your MCP config. See README for how to capture the cookie.",
+      "In your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).",
     ],
     [
       "blank",
       () => normalizeCookie("  "),
       "WANDERLOG_COOKIE is empty",
-      "Set WANDERLOG_COOKIE to the connect.sid cookie value from wanderlog.com.",
+      "In your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).",
     ],
     [
       "not a session cookie",

@@ -14,6 +14,8 @@ let stderr: string[];
 let stdout: unknown[];
 let exits: unknown[];
 let signals: Map<string, () => void>;
+/** What the entry point listens for on the real stdio streams, kept off them. */
+let streams: Map<string, () => void>;
 let client: Client;
 let connected: Promise<void>;
 let serverTransport: InMemoryTransport;
@@ -54,6 +56,19 @@ beforeEach(async () => {
     signals.set(event, listener as () => void);
     return process;
   });
+
+  streams = new Map();
+  const streamsByName: [string, NodeJS.EventEmitter][] = [
+    ["stdin", process.stdin],
+    ["stdout", process.stdout],
+    ["stderr", process.stderr],
+  ];
+  for (const [name, stream] of streamsByName) {
+    vi.spyOn(stream, "on").mockImplementation((event, listener) => {
+      streams.set(`${name} ${String(event)}`, listener as () => void);
+      return stream;
+    });
+  }
 
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   serverTransport = serverSide;
@@ -113,11 +128,11 @@ describe("stdio entry point", () => {
     [
       "missing",
       undefined,
-      "WANDERLOG_COOKIE environment variable is not set\n\nSet WANDERLOG_COOKIE in your MCP config. See README for how to capture the cookie.",
+      "WANDERLOG_COOKIE environment variable is not set\n\nIn your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).",
     ],
     [
       "malformed",
-      "not-a-cookie",
+      "leaky-not-a-cookie",
       "WANDERLOG_COOKIE does not look like a connect.sid cookie\n\nExpected a value starting with",
     ],
     [
@@ -125,17 +140,32 @@ describe("stdio entry point", () => {
       "s%3Aleaky\nsecond",
       "WANDERLOG_COOKIE contains a line break or another character that cannot be sent in an HTTP header",
     ],
-  ])("exits 1 with advice when the cookie is %s", async (_case, cookie, message) => {
+  ])("serves, and each call explains, when the cookie is %s", async (_case, cookie, message) => {
     vi.stubEnv("WANDERLOG_COOKIE", cookie);
     await start();
 
-    expect(stderr[0]).toContain(`[wanderdog] startup failed: ${message}`);
-    expect(exits[0]).toBe(1);
+    expect(stderr[0]).toContain(`[wanderdog] not set up: ${message}`);
+    expect(exits).toEqual([]);
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).toContain("wanderlog_add_place");
+
+    for (const [name, args] of [
+      ["wanderlog_list_trips", {}],
+      ["wanderlog_add_note", { trip_key: queenstownTrip.key, text: "x" }],
+    ] as const) {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError).toBe(true);
+      const text = must((result.content as { text: string }[])[0]).text;
+      expect(text).toContain(`Wanderlog is not set up, so nothing was done. ${message}`);
+      expect(text).toMatch(/\n\nThen restart Claude \(or your MCP app\)\.$/);
+      expect(text).not.toContain("leaky");
+    }
     expect(fake.requests).toEqual([]);
     expect(stderr.join("")).not.toContain("leaky");
+    expect(stderr.join("")).not.toContain("auth probe");
   });
 
-  it("reports an unexpected startup error by its message", async () => {
+  it("exits 1 on an unexpected startup error, reporting its message", async () => {
     vi.doMock("../../src/context.js", () => ({
       createContext: () => {
         throw new Error("disk on fire");
@@ -145,6 +175,8 @@ describe("stdio entry point", () => {
 
     expect(stderr[0]).toBe("[wanderdog] startup failed: disk on fire\n");
     expect(exits[0]).toBe(1);
+    // Nothing ran after the exit, which here throws to stop it
+    expect(stderr[1]).toMatch(/^\[wanderdog\] fatal: Error: exit\n/);
   });
 
   it("stays alive when the probe is refused, and tools ask for credentials", async () => {
@@ -174,15 +206,15 @@ describe("stdio entry point", () => {
   });
 
   it("logs in on the first tool call after a failed probe", async () => {
-    fake.failNextRequest("/api/user", 503);
+    fake.failNextRequest("/api/user", 500);
     await start();
 
     expect(await call("wanderlog_list_trips")).toContain(queenstownTrip.key);
   });
 
   it("recovers once Wanderlog is back after two failed logins", async () => {
-    fake.failNextRequest("/api/user", 503);
-    fake.failNextRequest("/api/user", 503);
+    fake.failNextRequest("/api/user", 500);
+    fake.failNextRequest("/api/user", 500);
     await start();
     expect(await call("wanderlog_list_trips")).toContain("Could not reach Wanderlog");
 
@@ -208,6 +240,69 @@ describe("stdio entry point", () => {
     await vi.waitFor(() => {
       expect(fake.connectionCount).toBe(0);
     });
+  });
+
+  it.each([
+    ["stdin end", "stdin closed"],
+    ["stdin close", "stdin closed"],
+    ["stdout error", "stdout closed"],
+  ])("shuts down once on %s", async (event, reason) => {
+    await start();
+
+    must(streams.get(event))();
+    // Another sign of the same departure, with a reason of its own
+    must(streams.get(event === "stdout error" ? "stdin end" : "stdout error"))();
+
+    await vi.waitFor(() => {
+      expect(exits).toEqual([0]);
+    });
+    expect(stderr.slice(2)).toEqual([`[wanderdog] ${reason}, shutting down\n`]);
+  });
+
+  it("is not brought down by a closed stderr", async () => {
+    await start();
+
+    expect(() => {
+      must(streams.get("stderr error"))();
+    }).not.toThrow();
+    expect(exits).toEqual([]);
+  });
+
+  it.each([
+    ["stdin end", "waits for a read still pending", []],
+    ["stdout error", "does not wait for a read", [0]],
+  ])("on %s %s", async (event, _what, exitsAtOnce) => {
+    await start();
+    const { trackRead } = await import("../../src/lifecycle.js");
+    let finish!: () => void;
+    void trackRead(new Promise<void>((resolve) => (finish = resolve)));
+
+    must(streams.get(event))();
+    // Longer than a shutdown with nothing to wait for takes
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(exits).toEqual(exitsAtOnce);
+    finish();
+
+    await vi.waitFor(() => {
+      expect(exits).toEqual([0]);
+    });
+    expect(stderr.join("")).not.toContain("gave up");
+  });
+
+  it("says so when a change outlasts the wait", async () => {
+    await start();
+    const { trackWrite, SHUTDOWN_WAIT_MS } = await import("../../src/lifecycle.js");
+    void trackWrite(new Promise(() => undefined));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    must(streams.get("stdin end"))();
+    await vi.advanceTimersByTimeAsync(SHUTDOWN_WAIT_MS);
+    vi.useRealTimers();
+
+    await vi.waitFor(() => {
+      expect(exits).toEqual([0]);
+    });
+    expect(stderr.at(-1)).toBe("[wanderdog] gave up waiting for a change still being saved\n");
   });
 
   it.each([
