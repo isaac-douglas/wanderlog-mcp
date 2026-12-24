@@ -331,6 +331,14 @@ describe("a reply that is not read", () => {
   });
 });
 
+describe("an error reply with no body at all", () => {
+  it("is still read by its status", async () => {
+    fetchSpy.mockImplementation(() => Promise.resolve(new Response(null, { status: 500 })));
+
+    await expect(client.listTrips()).rejects.toMatchObject({ code: "upstream_error" });
+  });
+});
+
 describe("cancellation", () => {
   const under = <T>(signal: AbortSignal, run: () => T) => requestSignal.run(signal, run);
 
