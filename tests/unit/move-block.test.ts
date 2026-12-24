@@ -532,9 +532,8 @@ describe("moveBlock replies", () => {
   });
 });
 
-// Known bug (docs/findings.md): a list with no heading is named by its type, "normal"
 describe("moveBlock in a list with no heading", () => {
-  it.fails("calls it untitled", async () => {
+  it("calls it untitled", async () => {
     const trip = lisbonTrip();
     must(trip.itinerary.sections[S.places]).heading = "";
     const world = toolContext(trip);

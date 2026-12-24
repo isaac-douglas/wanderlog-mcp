@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { isCustomSection, resolveSectionRef, submitOp } from "./shared.js";
+import { isCustomSection, resolveSectionRef, submitOp, headingLabel } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const deleteSectionInputSchema = {
@@ -53,7 +53,7 @@ export async function deleteSection(ctx: AppContext, args: Args): Promise<ToolRe
         const reason =
           section.mode === "dayPlan"
             ? `Day sections cannot be deleted here. Use wanderlog_update_trip_dates to change the trip's date range instead.`
-            : `The "${section.heading || section.type}" section is a default or system section and cannot be deleted.`;
+            : `The "${headingLabel(section)}" section is a default or system section and cannot be deleted.`;
         throw new WanderlogValidationError(reason);
       }
       const sectionId = section.id;
@@ -62,7 +62,7 @@ export async function deleteSection(ctx: AppContext, args: Args): Promise<ToolRe
       if (entry.snapshot.itinerary.sections.some((candidate) => candidate.id === sectionId)) {
         throw new WanderlogError("Deleted section is still present", "stale_target");
       }
-      return { label: section.heading || "(untitled)", tripTitle: trip.title };
+      return { label: headingLabel(section), tripTitle: trip.title };
     });
     const text = `Deleted section "${result.label}" from "${result.tripTitle}".`;
     return textResult(text);

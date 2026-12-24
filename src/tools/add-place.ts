@@ -3,15 +3,17 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
-import { NOTE_MARKDOWN_HINT } from "../rich-text.js";
-import type { PlaceData } from "../types.js";
+import { NOTE_MARKDOWN_HINT, richTextEdit, toDelta } from "../rich-text.js";
+import type { PlaceData, RichText } from "../types.js";
 import {
-  buildNoteDelta,
+  buildNoteReplaceDelta,
   buildPlaceBlock,
+  describeTimes,
   findBlockById,
   findDaySectionByDate,
   findPlacesToVisitSection,
-  findSectionByRef,
+  listLabel,
+  requireSectionByRef,
   findTripCenter,
   requireUserId,
   submitOp,
@@ -68,7 +70,9 @@ export const addPlaceInputSchema = {
     .string()
     .regex(/^\d{2}:\d{2}$/, "must be HH:mm")
     .optional()
-    .describe("Optional end time in HH:mm format (e.g. '11:30'). Only used with start_time."),
+    .describe(
+      "Optional end time in HH:mm format (e.g. '11:30'). Saved with or without start_time.",
+    ),
 };
 
 export const addPlaceDescription = `
@@ -165,13 +169,9 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         targets.push({ sectionId: found.section.id, label: `day ${daySection.date}` });
       }
       if (args.section) {
-        const found = findSectionByRef(trip, args.section);
-        if (!found) {
-          throw new WanderlogValidationError(
-            `Section "${args.section}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
-          );
-        }
-        targets.push({ sectionId: found.section.id, label: `section "${args.section}"` });
+        const found = requireSectionByRef(trip, args.section);
+        const label = listLabel(found.section, `section "${args.section}"`);
+        targets.push({ sectionId: found.section.id, label });
       }
       if (targets.length === 0) {
         const places = findPlacesToVisitSection(trip);
@@ -182,7 +182,8 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
             "This is unexpected — Wanderlog usually creates one automatically. Try adding to a specific day instead.",
           );
         }
-        targets.push({ sectionId: places.section.id, label: "places to visit" });
+        const label = listLabel(places.section, "places to visit");
+        targets.push({ sectionId: places.section.id, label });
       }
 
       for (const target of targets) {
@@ -206,20 +207,18 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
           if (inserted?.block.type !== "place") {
             throw new WanderlogError("Inserted place could not be found", "stale_target");
           }
-          await submit([
-            {
-              p: [
-                "itinerary",
-                "sections",
-                inserted.sectionIndex,
-                "blocks",
-                inserted.blockIndex,
-                "text",
-              ],
-              t: "rich-text",
-              o: buildNoteDelta(args.note).ops,
-            },
-          ]);
+          const path = [
+            "itinerary",
+            "sections",
+            inserted.sectionIndex,
+            "blocks",
+            inserted.blockIndex,
+            "text",
+          ];
+          // Written ahead of the block's own newline, which would else be left as a blank line
+          const stored = (inserted.block as { text?: RichText }).text;
+          const change = buildNoteReplaceDelta(toDelta(stored), args.note);
+          await submit([richTextEdit(path, stored, change)]);
         }
 
         if (args.start_time || args.end_time) {
@@ -251,8 +250,8 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
     });
 
     const parts = [`Added ${detail.name} to ${mutation.labelList} in "${mutation.tripTitle}".`];
-    if (args.start_time) {
-      parts.push(`Scheduled: ${args.start_time}${args.end_time ? `–${args.end_time}` : ""}.`);
+    if (args.start_time || args.end_time) {
+      parts.push(`Scheduled: ${describeTimes(args.start_time, args.end_time)}.`);
     }
     if (args.note) {
       const preview = args.note.length > 60 ? `${args.note.slice(0, 57)}…` : args.note;

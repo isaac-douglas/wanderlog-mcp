@@ -262,7 +262,7 @@ describe("annotatePlace through the server", () => {
 
   it("changes only start_time when only it is given", async () => {
     const w = await toolWorld();
-    expect(await call(w, { start_time: "08:00" })).toEqual(reply(" Time: 08:00."));
+    expect(await call(w, { start_time: "08:00" })).toEqual(reply(" Time: 08:00–15:00."));
     expect(sentOps(w)).toEqual([[{ p: belem("startTime"), oi: "08:00", od: "14:00" }]]);
   });
 
@@ -271,10 +271,7 @@ describe("annotatePlace through the server", () => {
 
     const result = await call(w, { end_time: "18:00" });
 
-    // Whether the reply should mention it is open (docs/findings.md)
-    expect(result.isError).toBe(false);
-    expect(result.text).toContain(reply().text);
-    expect(result.text).not.toContain("undefined");
+    expect(result).toEqual(reply(" Time: 14:00–18:00."));
     expect(sentOps(w)).toEqual([[{ p: belem("endTime"), oi: "18:00", od: "15:00" }]]);
   });
 
@@ -303,22 +300,55 @@ describe("annotatePlace through the server", () => {
     ]);
   });
 
-  // BUG: a block without a place name is reported by its raw id, "block #111"
-  it.fails("does not show a block id in the reply", async () => {
+  it("does not show a block id in the reply", async () => {
     const w = await toolWorld();
     const result = await call(w, { place: "the flight", note: "Seat 3A" });
-    expect(result.text).not.toContain("block #");
+    expect(result.text).toContain("Updated TP202 flight in");
   });
 
-  // BUG: only the new time is validated, not the range it makes with the stored one
-  it.fails.each<[string, Record<string, unknown>]>([
-    ["end_time before the stored start", { end_time: "10:00" }],
-    ["start_time after the stored end", { start_time: "16:00" }],
-  ])("refuses a single %s", async (_what, args) => {
+  it.each<[string, Record<string, unknown>, string]>([
+    [
+      "end_time before the stored start",
+      { end_time: "10:00" },
+      "end_time (10:00) must be after the start time (14:00)",
+    ],
+    [
+      "end_time at the stored start",
+      { end_time: "14:00", note: "x" },
+      "end_time (14:00) must be after the start time (14:00)",
+    ],
+    [
+      "start_time after the stored end",
+      { start_time: "16:00" },
+      "start_time (16:00) must be before the end time (15:00)",
+    ],
+  ])("refuses a single %s", async (_what, args, problem) => {
     const w = await toolWorld();
-    const result = await call(w, args);
-    expect(result.isError).toBe(true);
+    expect(await call(w, args)).toEqual(
+      failed(
+        `${problem} already saved on Belem Tower. Nothing was changed.\n\nPass both start_time and end_time to set a new window.`,
+      ),
+    );
     expect(sentOps(w)).toEqual([]);
+  });
+
+  it.each([
+    [{ start_time: "08:00" }, "08:00"],
+    [{ end_time: "09:00" }, "ends 09:00"],
+  ])("shows %j alone on a place with no times", async (args, times) => {
+    const w = await toolWorld();
+    const result = await w.call("wanderlog_annotate_place", {
+      trip_key: KEY,
+      place: "Castle",
+      ...args,
+    });
+    expect(result.text).toContain(`Time: ${times}.`);
+  });
+
+  it("moves the whole window when both are given, past the stored one", async () => {
+    const w = await toolWorld();
+    const result = await call(w, { start_time: "16:00", end_time: "17:00" });
+    expect(result.text).toContain("Time: 16:00–17:00.");
   });
 
   it("asks for something to change", async () => {
@@ -349,9 +379,9 @@ describe("annotatePlace through the server", () => {
 
     const result = await call(w, { place: "Castle", note: "x" });
 
-    // isError is left open: the lack of it is e2e bug 10
+    expect(result.isError).toBe(true);
     expect(result.text).toBe(
-      'Multiple places match "Castle":\n  1. Castle (Places to visit)\n  2. Castle (Food)\n  3. Castle (unscheduled)\n  4. Castle (day 2026-05-04)\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st Castle").',
+      'Multiple places match "Castle":\n  1. Castle (Places to visit)\n  2. Castle (Food)\n  3. Castle (untitled)\n  4. Castle (day 2026-05-04)\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st Castle").',
     );
     expect(sentOps(w)).toEqual([]);
   });

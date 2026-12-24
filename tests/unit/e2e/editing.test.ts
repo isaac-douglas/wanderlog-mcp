@@ -198,9 +198,25 @@ describe("add_place", () => {
     );
   });
 
-  // BUG: add-place.ts composes the note in front of the block's empty line without deleting
-  // it, so every note added with a place ends in a stray blank line.
-  it.fails("stores its note without a trailing blank line", async () => {
+  it.each(["- one\n- two", "Go hungry\n\n", "\n"])(
+    "stores the note %j as written",
+    async (note) => {
+      const w = await world();
+
+      await ok(w, "wanderlog_add_place", { place: "market", note });
+
+      const stored = (w.fake.trips.get(KEY)?.doc.itinerary.sections[S.places]?.blocks.at(-1) ??
+        {}) as {
+        text?: { ops: { insert: string }[] };
+      };
+      const written = stored.text?.ops.map((op) => op.insert).join("");
+      expect(written).toBe(
+        note === "- one\n- two" ? "one\ntwo\n" : note === "\n" ? "\n" : "Go hungry\n",
+      );
+    },
+  );
+
+  it("stores its note without a trailing blank line", async () => {
     const w = await world();
 
     await ok(w, "wanderlog_add_place", { place: "market", note: "Go hungry" });
@@ -377,9 +393,7 @@ describe("trips that have never had a budget or journal", () => {
     );
   });
 
-  // BUG (if live trips can lack these containers, as src/types.ts allows): add-expense.ts,
-  // add-journal.ts and edit-journal.ts write into a parent that does not exist.
-  it.fails.each([
+  it.each([
     ["wanderlog_add_expense", { amount: 5, description: "Coffee" }],
     ["wanderlog_add_journal", { place: "Castle" }],
     ["wanderlog_edit_journal", { new_summary: "Good" }],
@@ -453,8 +467,7 @@ describe("dates", () => {
     expect(w.fake.ops).toEqual([]);
   });
 
-  // BUG: add-hotel.ts never checks that the dates exist, so "2026-02-30" is stored.
-  it.fails("add_hotel rejects a date that does not exist", async () => {
+  it("add_hotel rejects a date that does not exist", async () => {
     const w = await world();
 
     const result = await w.call("wanderlog_add_hotel", {
@@ -559,8 +572,7 @@ describe("ambiguous references", () => {
     expect(w.fake.ops).toEqual([]);
   });
 
-  // BUG (minor): annotate-place.ts and add-expense.ts omit isError on this response.
-  it.fails.each([
+  it.each([
     ["wanderlog_annotate_place", { place: "Castle", note: "x" }],
     ["wanderlog_add_expense", { amount: 1, description: "x", place: "Castle" }],
   ])("%s flags an ambiguous reference as an error", async (tool, args) => {
@@ -643,8 +655,8 @@ describe("requests for the state that already holds", () => {
     ],
     [
       "wanderlog_reorder_sections",
-      { section: "Food", position: 2 },
-      'Placed custom section "Food" at position 2 in "Lisbon Getaway".',
+      { section: "Food", position: 1 },
+      'Placed custom section "Food" at position 1 in "Lisbon Getaway".',
     ],
     [
       "wanderlog_edit_expense",

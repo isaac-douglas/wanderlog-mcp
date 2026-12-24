@@ -55,9 +55,7 @@ describe("removePlace", () => {
     expect(await remove(w, "Kiosk")).toEqual(removed("Kiosk", from));
   });
 
-  // BUG: formatLocation falls back to the section's internal type, so an untitled list is
-  // reported as "normal" (or "section"), which no tool accepts as a section name
-  it.fails.each<[string, (s: Section) => void]>([
+  it.each<[string, (s: Section) => void]>([
     ["its internal type", () => undefined],
     ["a stand-in word", (s) => void Reflect.deleteProperty(s, "type")],
   ])("does not call an untitled list by %s", async (_what, change) => {
@@ -134,8 +132,7 @@ describe("removePlace", () => {
     expect(sentOps(w)).toEqual([]);
   });
 
-  // BUG: resolvePlaceRef keeps ten candidates, and the reply counts those, not the matches
-  it.fails("counts every match, not only the ones it lists", async () => {
+  it("counts every match, not only the ones it lists", async () => {
     const w = await toolWorld(kiosks(12));
     expect((await remove(w, "Kiosk")).text).toContain('"Kiosk" matches 12 places');
   });

@@ -83,8 +83,7 @@ describe("create_trip", () => {
     expect(reply(await createTrip(world.ctx, DATES))).toEqual(success(created(label)));
   });
 
-  // Known bug (docs/findings.md): the missing country is printed
-  it.fails("leaves a missing country out after a state", async () => {
+  it("leaves a missing country out after a state", async () => {
     const world = setup([{ ...LISBON, stateName: "Estremadura", countryName: null }]);
 
     expect(reply(await createTrip(world.ctx, DATES))).toEqual(
@@ -92,8 +91,7 @@ describe("create_trip", () => {
     );
   });
 
-  // Known bug (docs/findings.md): reported as a trip created with "(0 days). Key: "
-  it.fails("reports an error when Wanderlog returns no key", async () => {
+  it("reports an error when Wanderlog returns no key", async () => {
     const world = setup([LISBON], "");
 
     expect(reply(await createTrip(world.ctx, DATES)).isError).toBe(true);

@@ -99,10 +99,22 @@ describe("addTransit", () => {
   });
 
   it.each<[Partial<typeof LEG>, string]>([
-    [{ depart_date: "2026-02-30" }, 'Invalid depart_date: "2026-02-30". Use YYYY-MM-DD.'],
-    [{ arrive_date: "2026-02-30" }, 'Invalid arrive_date: "2026-02-30". Use YYYY-MM-DD.'],
-    [{ depart_time: "8:00" }, 'Invalid depart_time: "8:00". Use HH:mm (00:00–23:59).'],
-    [{ arrive_time: "8:00" }, 'Invalid arrive_time: "8:00". Use HH:mm (00:00–23:59).'],
+    [
+      { depart_date: "2026-02-30" },
+      'Invalid depart_date: "2026-02-30" is not a date on the calendar. Use a real date as YYYY-MM-DD.',
+    ],
+    [
+      { arrive_date: "2026-02-30" },
+      'Invalid arrive_date: "2026-02-30" is not a date on the calendar. Use a real date as YYYY-MM-DD.',
+    ],
+    [
+      { depart_time: "8:00" },
+      'Invalid depart_time: "8:00" is not a time of day. Use HH:mm from 00:00 to 23:59.',
+    ],
+    [
+      { arrive_time: "8:00" },
+      'Invalid arrive_time: "8:00" is not a time of day. Use HH:mm from 00:00 to 23:59.',
+    ],
     [
       { arrive_time: "07:00" },
       "arrive (2026-05-04 07:00) must be on or after depart (2026-05-04 08:00).",
@@ -165,8 +177,14 @@ describe("addCarRental", () => {
   });
 
   it.each<[Partial<typeof RENTAL>, string]>([
-    [{ pickup_date: "2026-02-30" }, 'Invalid pickup_date: "2026-02-30". Use YYYY-MM-DD.'],
-    [{ dropoff_date: "2026-02-30" }, 'Invalid dropoff_date: "2026-02-30". Use YYYY-MM-DD.'],
+    [
+      { pickup_date: "2026-02-30" },
+      'Invalid pickup_date: "2026-02-30" is not a date on the calendar. Use a real date as YYYY-MM-DD.',
+    ],
+    [
+      { dropoff_date: "2026-02-30" },
+      'Invalid dropoff_date: "2026-02-30" is not a date on the calendar. Use a real date as YYYY-MM-DD.',
+    ],
     [
       { dropoff_date: "2026-05-02" },
       "dropoff (2026-05-02 18:00) must be on or after pickup (2026-05-03 09:00).",

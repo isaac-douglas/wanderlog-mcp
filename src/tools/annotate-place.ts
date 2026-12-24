@@ -11,17 +11,19 @@ import {
   richTextEdit,
   toDelta,
 } from "../rich-text.js";
-import { isPlaceBlock, type PlaceBlock, type RichText } from "../types.js";
+import type { PlaceBlock, RichText } from "../types.js";
 import {
   assertBlockAtPath,
   buildNoteReplaceDelta,
+  describeTimes,
   findBlockById,
   normalizeNote,
   submitOp,
   validateTimeInputs,
 } from "./shared.js";
+import { blockName } from "./move-block.js";
 import { extractDeltaText } from "./remove-note.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const annotatePlaceInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the place."),
@@ -73,6 +75,27 @@ function writtenText(note: string): string {
   return deltaPlainText(markdownToDelta(`${normalizeNote(note)}\n`));
 }
 
+/** A time as stored, if it is one that can be compared with a new one. */
+function storedTime(value: unknown): string | undefined {
+  return typeof value === "string" && /^\d{2}:\d{2}$/.test(value) ? value : undefined;
+}
+
+/** The time window the place will have; refuses one that a single new end turns backwards. */
+function newTimes(args: Args, block: Partial<PlaceBlock>, placeName: string) {
+  const start = args.start_time ?? storedTime(block.startTime);
+  const end = args.end_time ?? storedTime(block.endTime);
+  if ((args.start_time || args.end_time) && start && end && start >= end) {
+    const [given, kept] = args.start_time
+      ? [`start_time (${start}) must be before`, `end time (${end})`]
+      : [`end_time (${end}) must be after`, `start time (${start})`];
+    throw new WanderlogValidationError(
+      `${given} the ${kept} already saved on ${placeName}. Nothing was changed.`,
+      "Pass both start_time and end_time to set a new window.",
+    );
+  }
+  return { start, end };
+}
+
 export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     validateTimeInputs(args.start_time, args.end_time);
@@ -99,20 +122,19 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       if (resolved.kind === "ambiguous") {
         const lines = resolved.candidates.map((c, i) => {
           const name = describeBlock(c.block);
-          const loc = c.section.date ? `day ${c.section.date}` : c.section.heading || "unscheduled";
+          const loc = c.section.date ? `day ${c.section.date}` : c.section.heading || "untitled";
           return `  ${String(i + 1)}. ${name} (${loc})`;
         });
         return {
-          response: textResult(
+          response: errorResult(
             `Multiple places match "${args.place}":\n${lines.join("\n")}\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st ${args.place}").`,
           ),
         };
       }
 
       const blockId = resolved.match.block.id;
-      const placeName = isPlaceBlock(resolved.match.block)
-        ? resolved.match.block.place.name
-        : `block #${String(blockId)}`;
+      const placeName = blockName(resolved.match.block);
+      const times = newTimes(args, resolved.match.block as Partial<PlaceBlock>, placeName);
 
       if (args.note) {
         const current = findBlockById(entry.snapshot, blockId);
@@ -182,13 +204,13 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       ) {
         throw new WanderlogError("Updated place fields could not be verified", "stale_target");
       }
-      return { placeName, tripTitle: entry.snapshot.title };
+      return { placeName, times, tripTitle: entry.snapshot.title };
     });
     if ("response" in result) return result.response;
 
     const parts = [`Updated ${result.placeName} in "${result.tripTitle}".`];
-    if (args.start_time) {
-      parts.push(`Time: ${args.start_time}${args.end_time ? `–${args.end_time}` : ""}.`);
+    if (args.start_time || args.end_time) {
+      parts.push(`Time: ${describeTimes(result.times.start, result.times.end)}.`);
     }
     if (args.note) {
       const preview = args.note.length > 60 ? `${args.note.slice(0, 57)}…` : args.note;

@@ -533,12 +533,12 @@ describe("target sections", () => {
     });
   });
 
-  it("labels an untitled list by the name it was asked for", () => {
+  it("does not pass an untitled list off as the one asked for", () => {
     const untitled = bare({});
     expect(findBlockTargetSection(tripOf(untitled), { section: "Places" }, "note")).toStrictEqual({
       index: 0,
       section: untitled,
-      label: 'section "Places"',
+      label: "the (untitled) list",
     });
   });
 
@@ -571,7 +571,7 @@ describe("target sections", () => {
 });
 
 describe("date and time validation", () => {
-  const hours = "Hours must be between 00 and 23, and minutes between 00 and 59.";
+  const hours = "is not a time of day. Use HH:mm from 00:00 to 23:59.";
 
   it.each(["09:00", "19:59", "20:00", "23:59", "00:00"])("accepts %s", (time) => {
     expect(() => {
@@ -585,12 +585,12 @@ describe("date and time validation", () => {
       thrown(() => {
         validateTimeInputs(time);
       }),
-    ).toEqual(invalid(`Invalid start_time: "${time}". ${hours}`));
+    ).toEqual(invalid(`Invalid start_time: "${time}" ${hours}`));
     expect(
       thrown(() => {
         validateTimeInputs(undefined, time);
       }),
-    ).toEqual(invalid(`Invalid end_time: "${time}". ${hours}`));
+    ).toEqual(invalid(`Invalid end_time: "${time}" ${hours}`));
   });
 
   it.each([
@@ -618,22 +618,22 @@ describe("date and time validation", () => {
     [
       "start date",
       ["2026-02-30", "10:00", "2026-05-03", "11:00"],
-      'Invalid depart_date: "2026-02-30". Use YYYY-MM-DD.',
+      'Invalid depart_date: "2026-02-30" is not a date on the calendar. Use a real date as YYYY-MM-DD.',
     ],
     [
       "end date",
       ["2026-05-03", "10:00", "May 3", "11:00"],
-      'Invalid arrive_date: "May 3". Use YYYY-MM-DD.',
+      'Invalid arrive_date: "May 3" is not a date on the calendar. Use a real date as YYYY-MM-DD.',
     ],
     [
       "start time",
       ["2026-05-03", "25:00", "2026-05-03", "11:00"],
-      'Invalid depart_time: "25:00". Use HH:mm (00:00–23:59).',
+      'Invalid depart_time: "25:00" is not a time of day. Use HH:mm from 00:00 to 23:59.',
     ],
     [
       "end time",
       ["2026-05-03", "10:00", "2026-05-03", "1100"],
-      'Invalid arrive_time: "1100". Use HH:mm (00:00–23:59).',
+      'Invalid arrive_time: "1100" is not a time of day. Use HH:mm from 00:00 to 23:59.',
     ],
     [
       "order",
