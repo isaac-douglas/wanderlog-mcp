@@ -228,6 +228,8 @@ export class TripCache {
     const entry = this.entries.get(tripKey);
     if (!entry) return;
     entry.outOfDate = true;
+    // Loaded snapshots and ops that revealed a gap count too, not only what we have applied
+    this.sawVersion(tripKey, entry.client.latestVersion);
     entry.client.off("remoteOp", entry.remoteOpListener);
     entry.client.off("closed", entry.closedListener);
     this.entries.delete(tripKey);

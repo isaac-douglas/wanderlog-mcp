@@ -23,6 +23,10 @@ class FakeShareDBClient extends EventEmitter {
     super();
   }
 
+  get latestVersion() {
+    return this.version;
+  }
+
   subscribe() {
     this.subscribeCalled++;
     this.isSubscribed = true;

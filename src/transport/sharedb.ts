@@ -104,6 +104,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   private lastSentOp: SentOp | undefined;
   private snapshot?: TripPlan;
   private _version = 0;
+  private _latest = 0;
   /** Our copy of the document is known to have missed something. */
   private diverged = false;
   private subscribed = false;
@@ -141,6 +142,14 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
 
   get version(): number {
     return this._version;
+  }
+
+  /**
+   * The newest version any snapshot or op has shown to exist, which is past `version` once
+   * something has been missed.
+   */
+  get latestVersion(): number {
+    return this._latest;
   }
 
   get isSubscribed(): boolean {
@@ -380,6 +389,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         if (data) {
           this.snapshot = data.data;
           this._version = data.v;
+          this._latest = Math.max(this._latest, data.v);
           this.diverged = false;
         }
         this.subscribePending = undefined;
@@ -396,6 +406,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
 
   private handleOpFrame(frame: OpFrame): void {
     const { v, src, seq } = frame;
+    this._latest = Math.max(this._latest, v + 1);
     if (this.pendingFetch && v >= this.pendingFetch.from) {
       this.pendingFetch.log.set(v, { v, src, seq });
     }

@@ -905,6 +905,31 @@ describe("a snapshot older than a version already heard of", () => {
     );
   });
 
+  it.each<[string, (w: W) => Promise<unknown>]>([
+    ["a snapshot we loaded", () => Promise.resolve()],
+    // Never delivered, so the next one shows we have missed something
+    [
+      "an edit that only showed a gap",
+      async (w) => {
+        await w.remoteEdit(KEY, insertNote(S.places, "Unheard"), 0);
+        await w.remoteEdit(KEY, insertNote(S.places, "Heard"));
+      },
+    ],
+  ])("counts %s as heard of", async (_case, arrange) => {
+    const w = await world();
+    w.fake.editAsOtherClient(KEY, insertNote(S.places, "Before we looked"));
+    await readTrip(w);
+    await arrange(w);
+    w.ctx.tripCache.invalidate(KEY);
+    skipBackoff([250, 750]);
+    w.fake.staleNextSnapshots(1);
+
+    await w.ctx.tripCache.get(KEY);
+
+    await w.expectInSync(KEY);
+    expect(w.fake.staleServed).toBe(1);
+  });
+
   it("counts an edit from someone else as heard of", async () => {
     const w = await world();
     await readTrip(w);

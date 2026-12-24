@@ -467,3 +467,43 @@ describe("copies of the trip that lag behind", () => {
     expect(logged).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("a connection lost while waiting to send again", () => {
+  /** Cuts the connection when the wait after a refusal starts. */
+  const dropDuringWait = (w: W) => {
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(
+      (fn: () => void, ms?: number, ...args: []) => {
+        if (ms !== 750) {
+          const wait = LAG_WAITS_MS.includes(ms ?? 0) ? 0 : ms;
+          return realSetTimeout(fn, wait, ...args);
+        }
+        w.fake.dropConnections();
+        // Fired once the client has noticed
+        void until(() => !w.ctx.pool.has(KEY)).then(fn);
+        return realSetTimeout(() => undefined, 0);
+      },
+    );
+  };
+
+  it.each([true, false])(
+    "looks at the trip, and writes once, when the refused edit had applied: %s",
+    async (applied) => {
+      const w = await world();
+      w.fake.refuseNextOpsAsAhead(1, { applied });
+      dropDuringWait(w);
+
+      expect(await addNote(w)).toEqual(added);
+
+      w.expectTrip(untouched, ourNote);
+    },
+  );
+
+  it("says it may be saved when nothing can show whether it was", async () => {
+    const w = await world();
+    w.fake.fetchMode = "error";
+    w.fake.refuseNextOpsAsAhead();
+    dropDuringWait(w);
+
+    expect(await addNote(w)).toEqual(unconfirmed);
+  });
+});

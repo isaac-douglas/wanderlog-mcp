@@ -207,6 +207,11 @@ async function submitWithRateLimitRetry(
       return;
     } catch (err) {
       const code = err instanceof WanderlogError ? err.code : undefined;
+      // A connection lost while we waited: nothing went out this time, but what became of the
+      // send before is for the trip to say
+      if (again !== resend && (code === "not_subscribed" || code === "ws_not_open")) {
+        throw new WanderlogError("The connection dropped before a retry", "ws_closed");
+      }
       again = client.lastSent;
       // The server gave us this version, so whatever it checked against was behind, and a
       // moment later it may not be. ShareDB applies nothing before refusing this way
