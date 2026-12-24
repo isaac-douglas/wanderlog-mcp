@@ -1,8 +1,10 @@
 import { McpServer, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
+import { requestSignal } from "./cancellation.js";
 import type { AppContext } from "./context.js";
-import { loginFailureStatus, WanderlogAuthError, WanderlogError } from "./errors.js";
+import { COOKIE_STEPS, loginFailureStatus, WanderlogAuthError, WanderlogError } from "./errors.js";
+import { trackCall, trackRead, trackWrite } from "./lifecycle.js";
 import { errorResult, type ToolResult } from "./tools/tool-result.js";
 import { VERSION } from "./version.js";
 import {
@@ -127,8 +129,10 @@ import {
   addCarRentalInputSchema,
 } from "./tools/add-car-rental.js";
 
+const RESTART_STEP = "Then restart Claude (or your MCP app).";
+
 const AUTH_ERROR_RESPONSE = errorResult(
-  "Authentication required. Update WANDERLOG_COOKIE with a valid connect.sid cookie from wanderlog.com and restart the server.",
+  `Wanderlog did not accept the sign-in cookie, so nothing was done. ${COOKIE_STEPS} ${RESTART_STEP}`,
 );
 
 const authProbes = new WeakMap<AppContext, Promise<ToolResult | undefined>>();
@@ -147,6 +151,13 @@ function authFailure(err: unknown): ToolResult {
 
 /** Undefined when signed in; else the reply to give instead of running the tool. */
 function checkAuth(ctx: AppContext): Promise<ToolResult | undefined> {
+  if (ctx.setupProblem !== undefined) {
+    return Promise.resolve(
+      errorResult(
+        `Wanderlog is not set up, so nothing was done. ${ctx.setupProblem}\n\n${RESTART_STEP}`,
+      ),
+    );
+  }
   // Only success is remembered: a failure may be a passing network fault
   if (ctx.authenticated && !ctx.rest.sessionExpired) return Promise.resolve(undefined);
 
@@ -202,8 +213,12 @@ export function toolRegistrar(server: McpServer, ctx: AppContext) {
     handler: Handler & NoExtraArgs<Handler, NoInfer<Schema>>,
   ): void => {
     const guarded = requireAuth(ctx, (args: ToolArgs<Schema>) => handler(ctx, args));
+    const track = config.annotations.readOnlyHint ? trackRead : trackWrite;
+    const counted = (args: ToolArgs<Schema>) => trackCall(ctx, track(guarded(args)));
+    const cancellable = (args: ToolArgs<Schema>, extra: { signal: AbortSignal }) =>
+      requestSignal.run(extra.signal, () => counted(args));
     // The SDK's callback type is conditional on the schema, which TS cannot resolve while generic.
-    server.registerTool(name, config, guarded as ToolCallback<Schema>);
+    server.registerTool(name, config, cancellable as ToolCallback<Schema>);
   };
 }
 
@@ -225,63 +240,22 @@ const ADDS_ONCE = hints(false, false, true);
 const CHANGES = hints(false, true, true);
 const CHANGES_AGAIN = hints(false, true, false);
 
+// Every conversation loads this, and clients cut long ones: only what no tool's own description
+// says, the most important first
 const SERVER_INSTRUCTIONS = `
-You are connected to Wanderdog, an MCP server for building Wanderlog trip itineraries.
+Tools for the user's Wanderlog trips: read, create and edit itineraries (places, notes, hotels, flights, transit, rental cars, checklists, lists), budget expenses and the travel journal, and search places, hotels and published guides.
 
-When a user asks you to create an itinerary or plan a trip, build it in full — not just a list
-of places. A complete itinerary uses these building blocks:
+Finding things
+- Trip tools take a trip_key, not a title: get it from wanderlog_list_trips or wanderlog_create_trip, and read the trip with wanderlog_get_trip before changing it.
+- Name places, days and lists in plain words ("Sensō-ji", "2nd Starbucks on day 3"), keeping accents. If an edit or removal matches several things, nothing changes and you get the candidates: narrow the reference.
+- Day numbers ("day 3") are the safest way to name a day.
 
-  1. wanderlog_add_place — 3-5 places per day (attractions, restaurants, activities).
-     ALWAYS use the "note" parameter to attach practical context directly to the place: how to
-     get there, what to order, booking tips, opening hours. ALWAYS use "start_time" and
-     "end_time" to schedule each place (e.g. start_time: "09:00", end_time: "10:30").
-     This is one tool call instead of two — faster and the note lives on the place itself.
-  2. wanderlog_add_note — use ONLY for freestanding commentary between places: neighborhood
-     context, multi-stop transit directions, or day-level tips not about a specific place.
-     Do NOT use add_note for per-place context — use the "note" param on add_place instead.
-  3. wanderlog_add_hotel — one hotel block covering the full stay. When the user wants to
-     compare hotels by price or filter by amenities/rating, call wanderlog_search_hotels
-     FIRST — it returns ranked offers across airbnb/expedia/google/kayak with per-vendor
-     deal comparison and a faceted available_filters block — then pass the chosen hotel
-     name to wanderlog_add_hotel.
-  4. wanderlog_add_checklist — at least one pre-trip checklist (visa, currency, offline maps,
-     return ticket, travel insurance) and per-day checklists for days that need advance prep
-  5. wanderlog_add_expense — add estimated costs for meals, entrance fees, transport passes.
-     Link each expense to its place for budget tracking.
-  6. wanderlog_annotate_place — update an existing place with a note, start/end time, or both.
-  7. wanderlog_search_guides + wanderlog_get_guide — when the user wants inspiration ("give
-     me an itinerary I can copy", "what guides exist for Vietnam"), call search_guides FIRST
-     to list curated user-written guides for the destination, then get_guide with the chosen
-     guide_key to read the full content. Use this for OTHER people's published guides; for
-     your own trips use wanderlog_get_trip.
-  8. wanderlog_add_transit — ferry / bus / train legs between places (carrier, from/to, dates,
-     times). wanderlog_add_car_rental — a rental car with pick-up and drop-off locations/times.
-     wanderlog_add_flight — a flight (airline, number, IATA airports, local dates/times);
-     wanderlog_edit_flight corrects an existing flight's times, airports, confirmation, or notes.
-  9. wanderlog_move_place moves an existing place between a list and day without losing
-     metadata; wanderlog_reorder_places changes its position within one container.
-     wanderlog_reorder_sections changes the relative order of custom lists. Never guess when
-     a place or section reference is ambiguous — refine the reference first.
+When a change fails
+- Follow what the error says. Unless it says the change was not saved, check before repeating the call, as a repeated add makes a duplicate: wanderlog_get_trip, wanderlog_list_expenses or wanderlog_list_journal, and wanderlog_list_trips after creating or deleting a trip.
 
-Example add_place call with all features:
-  wanderlog_add_place(trip_key, place: "Sensō-ji", day: "day 1",
-    note: "Arrive before 9am to avoid crowds. Free entry. The Nakamise shopping street
-    leading to the temple is great for souvenirs and snacks.",
-    start_time: "08:30", end_time: "10:00")
-
-Places without notes and times are just pins on a map. Rich places make an itinerary useful.
-
-JOURNALING (a trip's travelogue of places the user actually visited):
-  wanderlog_list_journal / add_journal / edit_journal / remove_journal manage the journal.
-  A journal stop is a place + date/time + a text entry (the user's notes about visiting it).
-  - wanderlog_add_journal first REUSES a place already in the trip (an itinerary place or an
-    existing journal stop) and dates the new stop to the day that place is scheduled on.
-  - If the place is NOT in the trip yet, add_journal does NOT add it silently — it returns a
-    prompt. ASK the user whether to add it to their itinerary first (wanderlog_add_place, on the
-    right day) or to journal it as a new place with allow_new_place: true. Don't pass
-    allow_new_place on the user's behalf without asking.
-  - Select a stop to edit/remove by a substring of its title (matching ignores case and accents).
-    wanderlog_edit_journal can also set the trip-level journal summary via new_summary.
+Before acting
+- To compare hotels, call wanderlog_search_hotels first, then wanderlog_add_hotel with the chosen name.
+- If wanderlog_add_journal says a place is not in the trip, ask the user before passing allow_new_place.
 `.trim();
 
 export function buildServer(ctx: AppContext): McpServer {

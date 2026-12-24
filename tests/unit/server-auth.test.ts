@@ -42,7 +42,7 @@ describe("requireAuth", () => {
     [
       "the login is refused",
       new WanderlogAuthError("secret transport detail"),
-      "Authentication required. Update WANDERLOG_COOKIE with a valid connect.sid cookie from wanderlog.com and restart the server.",
+      "Wanderlog did not accept the sign-in cookie, so nothing was done. In your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app). Then restart Claude (or your MCP app).",
     ],
     [
       "Wanderlog is unreachable",

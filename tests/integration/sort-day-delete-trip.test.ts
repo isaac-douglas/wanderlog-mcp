@@ -4,8 +4,10 @@ import { addNote } from "../../src/tools/add-note.ts";
 import { addPlace } from "../../src/tools/add-place.ts";
 import { deleteTrip } from "../../src/tools/delete-trip.ts";
 import { sortDay } from "../../src/tools/sort-day.ts";
+import type { Block, TripPlan } from "../../src/types.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
 import { must } from "../support/must.ts";
+import { readBack } from "../support/read-back.ts";
 
 /** Live round trip for sort_day and delete_trip on a throwaway trip. */
 describe("sort_day and delete_trip (live round-trip)", () => {
@@ -30,13 +32,16 @@ describe("sort_day and delete_trip (live round-trip)", () => {
     await session?.close();
   });
 
-  async function dayOneBlocks() {
-    const trip = await ctx.rest.getTrip(must(tripKey));
-    const day = trip.itinerary.sections.find(
-      (s) => s.mode === "dayPlan" && s.date === "2099-01-01",
-    );
-    return day?.blocks ?? [];
-  }
+  const blocksIn = (trip: TripPlan) =>
+    trip.itinerary.sections.find((s) => s.mode === "dayPlan" && s.date === "2099-01-01")?.blocks ??
+    [];
+  const dayOneBlocks = (check: (blocks: Block[]) => void) =>
+    readBack(
+      () => ctx.rest.getTrip(must(tripKey)),
+      (trip) => {
+        check(blocksIn(trip));
+      },
+    ).then(blocksIn);
 
   it("sorts timed stops and leaves the day note at the top", async () => {
     const noteResult = await addNote(ctx, {
@@ -65,12 +70,13 @@ describe("sort_day and delete_trip (live round-trip)", () => {
     expect(result.isError).toBeUndefined();
     expect(must(result.content[0]).text).toContain("Sorted day 2099-01-01");
 
-    const blocks = await dayOneBlocks();
-    expect(blocks[0]?.type).toBe("note");
-    const times = blocks
-      .slice(1)
-      .map((block) => (block as { startTime?: string }).startTime ?? null);
-    expect(times).toEqual(["08:30", "12:00", "15:00"]);
+    await dayOneBlocks((blocks) => {
+      expect(blocks[0]?.type).toBe("note");
+      const times = blocks
+        .slice(1)
+        .map((block) => (block as { startTime?: string }).startTime ?? null);
+      expect(times).toEqual(["08:30", "12:00", "15:00"]);
+    });
 
     const again = await sortDay(ctx, { trip_key: must(tripKey), day: "day 1" });
     expect(must(again.content[0]).text).toContain("already in chronological order");
@@ -86,6 +92,15 @@ describe("sort_day and delete_trip (live round-trip)", () => {
 
     const deleted = await deleteTrip(ctx, { trip_key: must(tripKey), confirm_title: title });
     expect(deleted.isError).toBeUndefined();
-    await expect(ctx.rest.getTrip(must(tripKey))).rejects.toThrow(/not found/i);
+    await readBack(
+      () =>
+        ctx.rest.getTrip(must(tripKey)).then(
+          () => "still there",
+          (err: unknown) => String(err),
+        ),
+      (outcome) => {
+        expect(outcome).toMatch(/not found/i);
+      },
+    );
   }, 30_000);
 });

@@ -3,6 +3,10 @@ export interface ErrorOptions {
   followUps?: string[] | undefined;
 }
 
+/** How someone who has never opened developer tools gets the cookie. */
+export const COOKIE_STEPS =
+  "In your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).";
+
 export class WanderlogError extends Error {
   readonly code: string;
   readonly hint?: string | undefined;
@@ -42,10 +46,8 @@ export class WanderlogError extends Error {
 export class WanderlogAuthError extends WanderlogError {
   constructor(message = "Wanderlog session invalid or expired") {
     super(message, "auth_expired", {
-      hint: "Capture a fresh connect.sid cookie from wanderlog.com DevTools (Application → Cookies) and update WANDERLOG_COOKIE in your MCP config.",
-      followUps: [
-        "Ask the user to refresh WANDERLOG_COOKIE in the MCP config, then restart the server.",
-      ],
+      hint: COOKIE_STEPS,
+      followUps: ["Ask the user to do this, then restart Claude (or their MCP app)."],
     });
     this.name = "WanderlogAuthError";
   }
@@ -97,11 +99,14 @@ export class WanderlogValidationError extends WanderlogError {
 }
 
 export class WanderlogNetworkError extends WanderlogError {
-  constructor(message: string) {
-    super(message, "network", {
+  constructor(
+    message: string,
+    options: ErrorOptions = {
       hint: "Check your internet connection and that wanderlog.com is reachable.",
       followUps: ["Retry the same tool call in a moment."],
-    });
+    },
+  ) {
+    super(message, "network", options);
     this.name = "WanderlogNetworkError";
   }
 }
@@ -114,7 +119,8 @@ export class WanderlogNetworkError extends WanderlogError {
 export function loginFailureStatus(err: unknown): 403 | 502 {
   const wanderlogDown =
     err instanceof WanderlogNetworkError ||
-    (err instanceof WanderlogError && err.code === "upstream_error");
+    (err instanceof WanderlogError &&
+      (err.code === "upstream_error" || err.code === "rate_limited"));
   return wanderlogDown ? 502 : 403;
 }
 

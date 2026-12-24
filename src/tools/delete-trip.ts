@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogValidationError } from "../errors.js";
+import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { requireUserId } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
@@ -33,6 +33,24 @@ speculatively or as part of a cleanup sweep.
 
 type Args = z.infer<typeof deleteTripInputSchema>;
 
+/** Errors after which the trip is as it was. */
+const TURNED_AWAY = new Set<string | undefined>(["auth_expired", "rate_limited", "cancelled"]);
+
+const codeOf = (err: unknown) => (err instanceof WanderlogError ? err.code : undefined);
+
+/** Whether the cached trip may no longer exist after a delete that threw `err`. */
+async function mayBeGone(ctx: AppContext, tripKey: string, err: unknown): Promise<boolean> {
+  const code = codeOf(err);
+  if (code !== "refused") return !TURNED_AWAY.has(code);
+  // Wanderlog refuses a delete of a trip that is already gone like any other, so look
+  try {
+    await ctx.rest.getTrip(tripKey);
+  } catch (failure) {
+    return codeOf(failure) === "not_found";
+  }
+  return false;
+}
+
 export async function deleteTrip(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     const trip = await ctx.tripCache.get(args.trip_key);
@@ -56,9 +74,18 @@ export async function deleteTrip(ctx: AppContext, args: Args): Promise<ToolResul
       });
     }
 
-    await ctx.rest.deleteTrip(args.trip_key);
-    ctx.tripCache.invalidate(args.trip_key);
-    ctx.pool.evict(args.trip_key);
+    // Dropping them fails any write under way on the trip, so only when it may be gone
+    const forget = () => {
+      ctx.tripCache.invalidate(args.trip_key);
+      ctx.pool.evict(args.trip_key);
+    };
+    try {
+      await ctx.rest.deleteTrip(args.trip_key);
+    } catch (err) {
+      if (await mayBeGone(ctx, args.trip_key, err)) forget();
+      throw err;
+    }
+    forget();
 
     return textResult(
       `Deleted trip "${trip.title}" (key ${args.trip_key}). This server cannot undo it; wanderlog.com may keep it recoverable for a limited time.`,

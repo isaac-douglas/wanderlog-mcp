@@ -173,8 +173,8 @@ describe("error types", () => {
         code: "auth_expired",
         toUserMessage:
           "Wanderlog session invalid or expired\n\n" +
-          "Capture a fresh connect.sid cookie from wanderlog.com DevTools (Application → Cookies) and update WANDERLOG_COOKIE in your MCP config.\n\n" +
-          "Next steps:\n• Ask the user to refresh WANDERLOG_COOKIE in the MCP config, then restart the server.",
+          "In your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).\n\n" +
+          "Next steps:\n• Ask the user to do this, then restart Claude (or their MCP app).",
       },
     ],
     [
@@ -271,5 +271,11 @@ describe("codeSuffix", () => {
     ["a code that only ends like one", { code: "s%3AERR" }, ""],
   ])("shows %s", (_case, error, suffix) => {
     expect(codeSuffix(error)).toBe(suffix);
+  });
+});
+
+describe("a rate limit at sign-in", () => {
+  it("is Wanderlog's trouble, not the cookie's", () => {
+    expect(loginFailureStatus(new WanderlogError("429", "rate_limited"))).toBe(502);
   });
 });
