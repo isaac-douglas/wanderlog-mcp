@@ -23,8 +23,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// Retry-After of a minute, so that nothing is sent again
 const json = (body: unknown, status = 200) =>
-  Promise.resolve(new Response(JSON.stringify(body), { status }));
+  Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Retry-After": "60" } }));
 
 async function thrown(run: () => Promise<unknown>): Promise<Error> {
   try {
@@ -60,7 +61,7 @@ const failures: Failure[] = [
   [
     "an unexpected status",
     () => fetchSpy.mockImplementation(() => json({}, 429)),
-    (method) => `Unexpected response 429 on ${method} /api/tripPlans/{key}`,
+    (method) => `Wanderlog is rate limiting requests (429 on ${method} /api/tripPlans/{key})`,
   ],
   [
     "an unreadable body",
@@ -93,6 +94,14 @@ describe.each(failures)("after %s", (_what, arrange, message) => {
 });
 
 describe("the endpoint named in an error", () => {
+  it("leaves out what was typed into the destination search", async () => {
+    fetchSpy.mockImplementation(() => json({}, 503));
+
+    await expect(client.geoAutocomplete("12 Home St/Flat 3")).rejects.toThrow(
+      /^Wanderlog server error 503 on GET \/api\/geo\/autocomplete\/\{query\}$/,
+    );
+  });
+
   it.each([
     ["the trip list", () => client.listTrips(), "/api/tripPlans/home"],
     ["a guide list", () => client.getGuidesForGeo(7), "/api/tripPlans/browse/guides/7"],

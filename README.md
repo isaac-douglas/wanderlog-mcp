@@ -308,8 +308,8 @@ Repeat Step 1 above, update your config, and restart your MCP client.
 
 ## Troubleshooting
 
-**Server exits at startup**
-`WANDERLOG_COOKIE` is missing or is not a `connect.sid` value. The error is printed to stderr.
+**Every tool says Wanderlog is not set up**
+`WANDERLOG_COOKIE` is missing or is not a `connect.sid` value. The reply says which; fix it in your config and restart the server.
 
 **Server starts but list_trips returns an auth error**
 Your cookie is expired or wrong. Re-capture it from DevTools and update your config.

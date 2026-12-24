@@ -667,7 +667,7 @@ describe("authentication and upstream failures", () => {
 
   it.each([
     [500, /^Wanderlog server error 500 on GET \/api\/tripPlans\/home\n/],
-    [429, /^Unexpected response 429 on GET \/api\/tripPlans\/home$/],
+    [418, /^Unexpected response 418 on GET \/api\/tripPlans\/home$/],
   ])("reports a REST %i and recovers on the next call", async (status, message) => {
     const w = await world();
     w.fake.failNextRequest("/api/tripPlans/home", status);

@@ -86,9 +86,13 @@ describe("RestClient requests", () => {
     [404, "not_found", WanderlogNotFoundError],
     [500, "upstream_error", WanderlogError],
     [503, "upstream_error", WanderlogError],
-    [429, "unexpected_status", WanderlogError],
+    [429, "rate_limited", WanderlogError],
+    [418, "unexpected_status", WanderlogError],
   ])("maps HTTP %i to a %s error", async (status, code, errorClass) => {
-    respondWith({ success: false }, status);
+    // Told to wait a minute, so nothing is sent again
+    fetchSpy.mockResolvedValueOnce(
+      new Response("{}", { status, headers: { "Retry-After": "60" } }),
+    );
     const error = await client.listTrips().catch((err: unknown) => err);
     expect(error).toBeInstanceOf(errorClass);
     expect(error).toMatchObject({ code });

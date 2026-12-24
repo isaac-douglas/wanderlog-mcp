@@ -73,7 +73,8 @@ describe("deleteTrip", () => {
     });
     const result = await deleteTrip(ctx, { trip_key: "abc", confirm_title: "Iceland 2027" });
     expect(result.isError).toBe(true);
-    expect(calls).toEqual({});
+    // It may have been deleted all the same, so the cached copy must not answer for it
+    expect(calls).toEqual({ invalidatedKey: "abc", evictedKey: "abc" });
   });
 
   it("refuses a trip someone else owns, before anything else and without sending", async () => {
