@@ -302,7 +302,7 @@ It should call `wanderlog_list_trips` and return your account's trips. If it fai
 
 The cookie lasts about a year but can die sooner if you log out of wanderlog.com, change your password, or Wanderlog revokes the session. When that happens every tool call returns:
 
-> **Wanderlog session invalid or expired** — Capture a fresh connect.sid cookie from wanderlog.com DevTools and update WANDERLOG_COOKIE in your MCP config.
+> **Wanderlog session invalid or expired**, followed by how to copy a new `connect.sid` cookie.
 
 Repeat Step 1 above, update your config, and restart your MCP client.
 

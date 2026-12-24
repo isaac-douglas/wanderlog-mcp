@@ -113,7 +113,13 @@ describe("loadConfig values and messages", () => {
       "not a session cookie",
       () => normalizeCookie("xs%3Aabc s:"),
       "WANDERLOG_COOKIE does not look like a connect.sid cookie",
-      "Expected a value starting with 's%3A' or 'connect.sid=s%3A'. Copy the exact value from DevTools → Application → Cookies → wanderlog.com → connect.sid.",
+      "The value should start with s%3A. In your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).",
+    ],
+    [
+      "split by a line break",
+      () => normalizeCookie("s%3Aab\nc"),
+      "WANDERLOG_COOKIE contains a line break or another character that cannot be sent in an HTTP header",
+      "Copy the value as a single line. In your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).",
     ],
   ])("explains how to fix a cookie that is %s", (_case, run, message, hint) => {
     expect(run).toThrow(expect.objectContaining({ message, hint }));

@@ -3,7 +3,7 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
 import { requestSignal } from "./cancellation.js";
 import type { AppContext } from "./context.js";
-import { loginFailureStatus, WanderlogAuthError, WanderlogError } from "./errors.js";
+import { COOKIE_STEPS, loginFailureStatus, WanderlogAuthError, WanderlogError } from "./errors.js";
 import { trackCall, trackRead, trackWrite } from "./lifecycle.js";
 import { errorResult, type ToolResult } from "./tools/tool-result.js";
 import { VERSION } from "./version.js";
@@ -129,8 +129,10 @@ import {
   addCarRentalInputSchema,
 } from "./tools/add-car-rental.js";
 
+const RESTART_STEP = "Then restart Claude (or your MCP app).";
+
 const AUTH_ERROR_RESPONSE = errorResult(
-  "Authentication required. Update WANDERLOG_COOKIE with a valid connect.sid cookie from wanderlog.com and restart the server.",
+  `Wanderlog did not accept the sign-in cookie, so nothing was done. ${COOKIE_STEPS} ${RESTART_STEP}`,
 );
 
 const authProbes = new WeakMap<AppContext, Promise<ToolResult | undefined>>();
@@ -152,7 +154,7 @@ function checkAuth(ctx: AppContext): Promise<ToolResult | undefined> {
   if (ctx.setupProblem !== undefined) {
     return Promise.resolve(
       errorResult(
-        `Wanderlog is not set up, so nothing was done. ${ctx.setupProblem}\n\nThen restart Claude (or your MCP app).`,
+        `Wanderlog is not set up, so nothing was done. ${ctx.setupProblem}\n\n${RESTART_STEP}`,
       ),
     );
   }

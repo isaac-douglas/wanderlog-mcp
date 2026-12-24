@@ -3,6 +3,10 @@ export interface ErrorOptions {
   followUps?: string[] | undefined;
 }
 
+/** How someone who has never opened developer tools gets the cookie. */
+export const COOKIE_STEPS =
+  "In your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).";
+
 export class WanderlogError extends Error {
   readonly code: string;
   readonly hint?: string | undefined;
@@ -42,10 +46,8 @@ export class WanderlogError extends Error {
 export class WanderlogAuthError extends WanderlogError {
   constructor(message = "Wanderlog session invalid or expired") {
     super(message, "auth_expired", {
-      hint: "Capture a fresh connect.sid cookie from wanderlog.com DevTools (Application → Cookies) and update WANDERLOG_COOKIE in your MCP config.",
-      followUps: [
-        "Ask the user to refresh WANDERLOG_COOKIE in the MCP config, then restart the server.",
-      ],
+      hint: COOKIE_STEPS,
+      followUps: ["Ask the user to do this, then restart Claude (or their MCP app)."],
     });
     this.name = "WanderlogAuthError";
   }
