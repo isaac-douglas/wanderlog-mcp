@@ -273,3 +273,9 @@ describe("codeSuffix", () => {
     expect(codeSuffix(error)).toBe(suffix);
   });
 });
+
+describe("a rate limit at sign-in", () => {
+  it("is Wanderlog's trouble, not the cookie's", () => {
+    expect(loginFailureStatus(new WanderlogError("429", "rate_limited"))).toBe(502);
+  });
+});

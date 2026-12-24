@@ -1,7 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createContext } from "../../src/context.ts";
+import { createContext, createUnconfiguredContext } from "../../src/context.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { FakeWanderlog, SESSION_SECRET } from "../support/fake-wanderlog.ts";
+
+describe("createUnconfiguredContext", () => {
+  it("carries the problem, and nothing that could reach Wanderlog", () => {
+    const ctx = createUnconfiguredContext("no cookie");
+
+    expect(ctx.setupProblem).toBe("no cookie");
+    expect(ctx.authenticated).toBe(false);
+    expect(ctx.config).toEqual({ cookieHeader: "", baseUrl: "", wsBaseUrl: "", userAgent: "" });
+  });
+});
 
 describe("createContext", () => {
   afterEach(() => vi.unstubAllEnvs());

@@ -78,8 +78,9 @@ export class TripCache {
     // Auth and not-found errors would have rejected `subscribe` before the
     // timeout, so a late rejection here is a transport problem worth a log line.
     subscribe.catch((err: unknown) => {
-      const { message } = err as Error;
-      console.error(`[wanderdog] background subscribe for a trip failed: ${message}`);
+      // The message can name the trip key, and logs can be public
+      const code = err instanceof WanderlogError ? err.code : "unknown";
+      console.error(`[wanderdog] background subscribe for a trip failed (${code})`);
     });
     return this.rest.getTrip(tripKey);
   }

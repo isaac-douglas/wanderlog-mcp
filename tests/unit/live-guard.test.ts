@@ -398,7 +398,7 @@ describe("trip ownership", () => {
 });
 
 describe("backoff", () => {
-  const rateLimited = new WanderlogError("Unexpected response 429 on GET /x", "unexpected_status");
+  const rateLimited = new WanderlogError("429 on GET /x", "rate_limited");
 
   it.each<[string, WanderlogError]>([
     ["a network failure", new WanderlogNetworkError("down")],
