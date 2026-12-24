@@ -88,7 +88,7 @@ Tool descriptions, parameter docs and error messages are prompts for other agent
 - New trips have an empty budget and journal.
 - Website UI edits and a socket drop mid-write have not been tested.
 
-`tests/support/fake-wanderlog.ts` models the above and is deliberately **stricter** than live: it rejects a wrong `od`/`ld`, an `oi` over an existing key without `od`, a text delta past the end, and any frame sent before `init`. Update its header comment when you learn something new.
+`tests/support/fake-wanderlog.ts` models the above and is deliberately **stricter** than live: it rejects a wrong `od`/`ld`, an `oi` over an existing key without `od`, a text delta past the end, and any frame sent before `init`. Update its header comment when you learn something new. `tests/unit/e2e/real-sharedb.test.ts` runs the same client against the real ShareDB server library (`tests/support/real-sharedb.ts`), for what the protocol itself does.
 
 Also:
 
