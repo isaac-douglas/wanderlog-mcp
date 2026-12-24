@@ -86,14 +86,13 @@ export async function checkedSubmit(
         if (!sent) return;
         const log = await readLog(link.client, sent);
         // No log to go by: all there is to trust is the ack
-        if (!log || (log.length === 1 && isOurs(log[0], sent))) return;
+        if (!log || (log.length === 1 && log.every((logged) => isOurs(logged, sent)))) return;
       }
     }
 
     // Something is off, so only the trip itself can say what happened. No copy of it older
     // than this can: the version we wrote for, or the one our ack promised
-    const known = link.client.version;
-    ctx.tripCache.sawVersion(tripKey, known);
+    const known = link.client.latestVersion;
     const reread = async () => {
       const refresh = () => ctx.tripCache.refresh(tripKey, entry);
       try {
@@ -116,10 +115,9 @@ export async function checkedSubmit(
     const look = async () => {
       await reread();
       const log = await readLog(link.client, sent);
-      const latest = Math.max(known, ...(log ?? []).map((logged) => logged.v + 1));
-      ctx.tripCache.sawVersion(tripKey, latest);
       const verdict = verifyOps(before, ops, entry.snapshot);
-      return { log, verdict, behind: entry.version < latest };
+      // The fetched log shows the client versions the copy may not have reached
+      return { log, verdict, behind: entry.version < Math.max(known, link.client.latestVersion) };
     };
     let seen = await look();
     // Wanderlog's reads can lag behind its writes. A copy older than we know the trip to be is
@@ -159,8 +157,8 @@ export async function checkedSubmit(
   }
 }
 
-const isOurs = (logged: LogEntry | undefined, sent: SentOp) =>
-  logged?.src === sent.src && logged?.seq === sent.seq;
+const isOurs = (logged: LogEntry, sent: SentOp) =>
+  logged.src === sent.src && logged.seq === sent.seq;
 
 /** The log since `sent` was written, if the server gives one that says who wrote what. */
 async function readLog(client: ShareDBClient, sent: SentOp): Promise<LogEntry[] | undefined> {

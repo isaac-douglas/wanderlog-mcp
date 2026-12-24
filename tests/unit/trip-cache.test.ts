@@ -489,3 +489,17 @@ describe("TripCache work that arrives late", () => {
     }
   });
 });
+
+describe("TripCache.applyLocalOp", () => {
+  // Another edit arrived right behind our ack, so ours is no longer the next one
+  it("leaves a copy that is already at the new version, and marks it out of date", async () => {
+    const { cache } = makeCache();
+    const entry = await cache.getEntry("tripA");
+    const before = entry.snapshot;
+
+    cache.applyLocalOp("tripA", [{ p: ["title"], od: before.title, oi: "Ours" }], entry.version);
+
+    expect(entry.outOfDate).toBe(true);
+    expect(entry.snapshot).toBe(before);
+  });
+});

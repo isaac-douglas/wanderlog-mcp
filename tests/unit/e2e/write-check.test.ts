@@ -19,6 +19,7 @@ import {
   noteBlock,
   S,
 } from "../../support/trips.ts";
+import { submitOp } from "../../../src/tools/shared.ts";
 import type { TripPlan } from "../../../src/types.ts";
 
 beforeEach(skipLagWaits);
@@ -118,6 +119,29 @@ describe("a write the server answers wrongly", () => {
     await addNote(w);
 
     w.expectTrip(untouched, ourNote);
+  });
+
+  it("is given up on when its resend is lost as well, after one look for each", async () => {
+    const w = await world();
+    w.fake.loseNextOp();
+    w.fake.loseNextOp();
+    const refresh = vi.spyOn(w.ctx.tripCache, "refresh");
+
+    expect(await addNote(w)).toEqual(notSaved);
+
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(w.fake.ops).toHaveLength(2);
+  });
+
+  it("is reported as rejected although there is no log to read", async () => {
+    const w = await world();
+    w.fake.fetchMode = "error";
+    w.fake.rejectNextOp();
+
+    expect(await addNote(w)).toEqual({
+      isError: true,
+      text: "Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)",
+    });
   });
 
   it("is not made again when only the log lost it", async () => {
@@ -524,5 +548,53 @@ describe("a connection lost while waiting to send again", () => {
     dropDuringWait(w);
 
     expect(await addNote(w)).toEqual(unconfirmed);
+  });
+});
+
+describe("what a look at the trip costs after a lost ack", () => {
+  const lostAck = async (applied: boolean, fetchMode: FetchMode, stale = 0) => {
+    const w = await world();
+    w.fake.fetchMode = fetchMode;
+    const timers = holdTimeouts();
+    w.fake.ignoreNextOp({ applied });
+    w.fake.staleNextSnapshots(stale);
+    const refresh = vi.spyOn(w.ctx.tripCache, "refresh");
+    const pending = addNote(w);
+    await until(() => w.fake.ops.length === 1);
+    timers.expire();
+    return { w, result: await pending, looks: refresh.mock.calls.length };
+  };
+
+  it("is one look when the trip has the write", async () => {
+    const { result, looks } = await lostAck(true, "answer");
+
+    expect(result).toEqual(added);
+    expect(looks).toBe(1);
+  });
+
+  it("is a second one when the first copy lacks it and no log says it is old", async () => {
+    const { result, looks } = await lostAck(true, "error", 1);
+
+    expect(result).toEqual(added);
+    expect(looks).toBe(2);
+  });
+
+  it("names what went wrong in the error's code", async () => {
+    const w = await world();
+    w.fake.fetchMode = "error";
+    const timers = holdTimeouts();
+    w.fake.ignoreNextOp({ applied: false });
+    const write = expect(
+      submitOp(w.ctx, KEY, (_entry, submit) => submit(theirNote(S.day2))),
+    ).rejects.toMatchObject({ code: "unconfirmed" });
+    await until(() => w.fake.ops.length === 1);
+    timers.expire();
+    await write;
+
+    unheard(w);
+    w.fake.storeNextOpTwice();
+    await expect(
+      submitOp(w.ctx, KEY, (_entry, submit) => submit(theirNote(S.day1))),
+    ).rejects.toMatchObject({ code: "stored_twice" });
   });
 });

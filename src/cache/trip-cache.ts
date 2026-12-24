@@ -111,7 +111,7 @@ export class TripCache {
   }
 
   /** Records that `version` of the trip has existed, so that nothing older is current. */
-  sawVersion(tripKey: string, version: number): void {
+  private sawVersion(tripKey: string, version: number): void {
     this.versions.set(tripKey, Math.max(version, this.versions.get(tripKey) ?? 0));
   }
 
@@ -156,7 +156,6 @@ export class TripCache {
         try {
           current.snapshot = applyOp(current.snapshot, ops);
           current.version = version;
-          this.sawVersion(tripKey, version);
         } catch {
           this.deleteEntry(tripKey);
         }
@@ -203,7 +202,6 @@ export class TripCache {
    * entry is marked `outOfDate` and left as it was.
    */
   applyLocalOp(tripKey: string, ops: Json0Op[], newVersion: number): void {
-    this.sawVersion(tripKey, newVersion);
     const entry = this.entries.get(tripKey);
     if (!entry) return;
     // A cached version already this new means another edit arrived right behind our ack

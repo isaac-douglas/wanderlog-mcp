@@ -66,8 +66,10 @@ Decided 2026-12-22: check after each write; retry only what is confirmed missing
 What proves what:
 
 - **The op log** (`{a:"f", c, d, v}` on the open socket), after every acked write: it says who wrote each version. Exactly one entry, ours, means nobody else wrote and we are done. It does not show that the stored snapshot has the change.
-- **The snapshot** (a new subscription), after any sign of trouble: an ack at another version than written for, more than our entry in the log, a rejection, a timeout or a closed socket. `src/ot/verify.ts` judges only what our ops meant to change, matching items by id, so other editors' changes are not failures.
-- A missing write is sent once more, with the same `src` and `seq` (ShareDB's client does this; its server then drops a duplicate), and only if what it relies on is unchanged (`reanchorOps`).
+- **The snapshot** (a new subscription), after any sign of trouble: an ack at another version than written for, more than our entry in the log, a rejection, a timeout or a closed socket. `src/ot/verify.ts` judges only what our ops meant to change, matching items by id, so other editors' changes are not failures. The ops a fetch returns are applied like any others, so they bring an old snapshot up to date.
+- **A copy older than the trip is known to be** (by the ack, the log or anything heard before) settles nothing, either way: an old copy lacks what was added and also what was removed from it. It is asked for again, and if it stays old the answer is "could not confirm". Without an ack, a change that is not there is looked for twice, 750 ms apart.
+- A missing write is sent once more only on the word of a readable log, and only if what it relies on is unchanged (`reanchorOps`). Without a log, a copy behind its own writes looks like a lost write, so the answer is "could not confirm". The resend keeps the first `src` and `seq`, so a ShareDB server drops it if the edit is there after all; once the log shows the edit was taken and the trip lacks it, it goes as a new one, or it would only be acked again.
+- A connection lost while waiting to retry counts as an unknown outcome.
 
 In sharedb 9.0.0 (`lib/agent.js`, read, not observed live) a fetch with `v` is answered by one `op` frame for each op since `v` (ours included) and then `{a:"f", c, d}`; without `v` by `{a:"f", c, d, data:{v, data}}`; a failure by the request echoed with `error`.
 
@@ -76,7 +78,8 @@ In sharedb 9.0.0 (`lib/agent.js`, read, not observed live) a fetch with `v` is a
 Not caught:
 
 - A write lost from, or doubled in, the stored snapshot while the log looks right and nobody else is writing (an `it.fails` test). Fetching without `v` after every write would catch it and costs the whole trip each time: decide once the live test shows the price.
-- An acked write lost between another editor's ops, when no log is available, is reported as unconfirmed, never retried.
+- A snapshot and log that are both behind by more than the retries, after a lost ack, on a server that does not drop a repeated `(src, seq)`: the edit would be sent again and stored twice.
+- A rejected edit that did apply, when no log is available and the copy stays behind without anything showing it: reported as rejected.
 
 Cost, measured against the fake on one machine: one more round trip for each write. Each write now sends two frames, so live rate limiting (never measured) may come sooner.
 
