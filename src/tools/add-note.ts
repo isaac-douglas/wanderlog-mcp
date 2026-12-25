@@ -4,6 +4,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { NOTE_MARKDOWN_HINT } from "../rich-text.js";
 import { buildNoteBlock, findBlockTargetSection, requireUserId, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const addNoteInputSchema = z.object({
   trip_key: z
@@ -62,7 +63,7 @@ export async function addNote(ctx: AppContext, args: Args): Promise<ToolResult> 
         },
       ];
       await submit(insertOps);
-      return { targetLabel: target.label, tripTitle: entry.snapshot.title };
+      return { targetLabel: target.label, tripTitle: titleText(entry.snapshot.title) };
     });
 
     const preview = args.text.length > 60 ? `${args.text.slice(0, 57)}…` : args.text;

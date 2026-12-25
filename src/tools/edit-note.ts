@@ -8,7 +8,7 @@ import { isChecklistBlock, isPlaceBlock } from "../types.js";
 import { deltaOps, quillText, replaceInDelta, richTextEdit, toDelta } from "../rich-text.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const editNoteInputSchema = {
   trip_key: z.string().min(1).describe("The trip to edit."),
@@ -293,12 +293,12 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
       if (ops.length === 0) {
         return {
           response: textResult(
-            `Nothing changed: the ${target.label} in "${trip.title}" already reads that way.${formattingAdvice(target)}`,
+            `Nothing changed: the ${target.label} in "${titleText(trip.title)}" already reads that way.${formattingAdvice(target)}`,
           ),
         };
       }
       await submit(ops);
-      return { targetLabel: target.label, tripTitle: trip.title };
+      return { targetLabel: target.label, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
 

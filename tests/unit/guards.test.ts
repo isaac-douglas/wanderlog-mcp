@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defined, nonEmpty } from "../../src/guards.js";
+import { defined, nonEmpty, titleText } from "../../src/guards.js";
 
 describe("defined", () => {
   it("returns any value that is there, falsy ones included", () => {
@@ -27,5 +27,15 @@ describe("nonEmpty", () => {
     expect(nonEmpty("")).toBeUndefined();
     expect(nonEmpty(null)).toBeUndefined();
     expect(nonEmpty(undefined)).toBeUndefined();
+  });
+});
+
+describe("titleText", () => {
+  it("keeps a title to one line", () => {
+    expect(titleText(" Rome\n\nand\tback ")).toBe("Rome and back");
+  });
+
+  it.each([undefined, null, "", " \n "])("names a title of %j as untitled", (title) => {
+    expect(titleText(title)).toBe("(untitled)");
   });
 });

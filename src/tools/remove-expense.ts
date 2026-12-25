@@ -5,7 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { findExpenseMatches, formatCandidateList, formatExpense } from "./expenses-shared.js";
 import { submitOp, requireDate } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const removeExpenseInputSchema = {
   trip_key: z.string().min(1).describe("The trip to remove the expense from."),
@@ -75,7 +75,7 @@ export async function removeExpense(ctx: AppContext, args: Args): Promise<ToolRe
       if (entry.snapshot.itinerary.budget?.expenses?.some((item) => item.id === expenseId)) {
         throw new WanderlogError("Removed expense is still present", "stale_target");
       }
-      return { expense, tripTitle: trip.title };
+      return { expense, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
 

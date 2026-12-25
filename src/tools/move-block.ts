@@ -10,7 +10,7 @@ import type { Block, Section, TripPlan } from "../types.js";
 import { isPlaceBlock, isTransitBlock } from "../types.js";
 import { submitOp, headingLabel } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const moveBlockInputSchema = z
   .object({
@@ -158,7 +158,7 @@ function buildMove(
     moved: destinationIndex !== sourceIndex,
     blockName: describeBlock(source.block),
     sectionLabel: formatSection(source.section),
-    tripTitle: trip.title,
+    tripTitle: titleText(trip.title),
     fromPosition: sourceIndex + 1,
     toPosition: destinationIndex + 1,
   };
@@ -182,7 +182,7 @@ function buildMove(
       const movedBlock = section?.blocks[destinationIndex];
       if (movedBlock?.id !== originalBlock.id || !isDeepStrictEqual(movedBlock, originalBlock)) {
         throw new WanderlogError(
-          `The move was accepted but could not be verified. It may have been applied; refresh "${trip.title}" before retrying.`,
+          `The move was accepted but could not be verified. It may have been applied; refresh "${titleText(trip.title)}" before retrying.`,
           "move_verification_failed",
           "Use wanderlog_get_trip to inspect the current itinerary order before making another move.",
         );
@@ -196,7 +196,7 @@ function resolveUniqueBlock(trip: TripPlan, ref: string, label: string): PlaceRe
   const result = resolvePlaceRef(trip, ref);
   if (result.kind === "none") {
     throw new WanderlogValidationError(
-      `No itinerary block matching "${ref}" was found in "${trip.title}".`,
+      `No itinerary block matching "${ref}" was found in "${titleText(trip.title)}".`,
       "Use wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.",
     );
   }

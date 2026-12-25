@@ -48,6 +48,15 @@ describe("pickKey with keys that can't be trusted", () => {
     expect(pickKey(trip, mode)).toBeUndefined();
   });
 
+  it("treats a view key that is also the suggest key as missing", () => {
+    for (const viewKey of ["s", " s "]) {
+      expect(pickKey({ ...queenstownTrip, viewKey, suggestKey: "s" }, "view")).toBeUndefined();
+      expect(pickKey({ ...queenstownTrip, viewKey: "s", suggestKey: viewKey }, "view")).toBe(
+        undefined,
+      );
+    }
+  });
+
   it.each(["", "  "])("uses the trip's own key for an edit key of %j", (editKey) => {
     expect(pickKey({ ...queenstownTrip, editKey }, "edit")).toBe(queenstownTrip.key);
   });
@@ -103,6 +112,19 @@ describe("getTripUrl", () => {
     });
   });
 
+  it("does not call the other link an edit link when that is not known", async () => {
+    const w = await toolWorld();
+    const trip = w.fake.trip(KEY);
+    delete trip.editKey;
+    delete trip.viewKey;
+    w.fake.addTrip(trip);
+
+    expect(await w.call("wanderlog_get_trip_url", { trip_key: KEY })).toEqual({
+      isError: true,
+      text: `Wanderlog sent no view-only link for "Lisbon Getaway". The link from mode "edit" may let anyone who has it change the trip: ask the user before using that one.`,
+    });
+  });
+
   describe("for a trip with no view-only or suggest key", () => {
     const world = async () => {
       const w = await toolWorld();
@@ -134,6 +156,22 @@ describe("getTripUrl", () => {
       });
     });
   });
+
+  it.each([undefined, "  "])(
+    "does not call the trip's own key an edit link when the edit key is %j",
+    async (editKey) => {
+      const w = await toolWorld();
+      const trip = w.fake.trip(KEY);
+      delete trip.editKey;
+      w.fake.addTrip({ ...trip, ...(editKey === undefined ? {} : { editKey }) });
+
+      expect(await w.call("wanderlog_get_trip_url", { trip_key: KEY, mode: "edit" })).toEqual(
+        ok(
+          `${w.ctx.config.baseUrl}/plan/${KEY}\n(Wanderlog did not say what this link allows. It may let anyone who has it change the trip.)`,
+        ),
+      );
+    },
+  );
 
   it.each([{ trip_key: "" }, { mode: "admin" }])("refuses %j", async (args) => {
     const w = await toolWorld();

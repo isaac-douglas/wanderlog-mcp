@@ -6,7 +6,7 @@ import type { Expense } from "../types.js";
 import { findExpenseMatches, formatCandidateList, formatExpense } from "./expenses-shared.js";
 import { submitOp, requireDate } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const editExpenseInputSchema = {
   trip_key: z.string().min(1).describe("The trip whose expense to edit."),
@@ -210,7 +210,7 @@ export async function editExpense(ctx: AppContext, args: Args): Promise<ToolResu
         };
       }
       await submit(ops);
-      return { changes, expense, tripTitle: trip.title };
+      return { changes, expense, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
 

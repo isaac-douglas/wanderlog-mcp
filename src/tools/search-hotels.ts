@@ -438,7 +438,8 @@ export async function findHotels(
   changed?: (currency: string, confirmed: boolean) => void,
 ): Promise<HotelSearchResult> {
   const norm = validateArgs(args);
-  const fallback = norm.currency ?? configuredCurrency(ctx);
+  // Passing `currency` would change the account, so it is not offered as the remedy
+  const fallback = norm.currency ?? configuredCurrency(ctx, "Correct that setting.");
   const { geo, alternative_geos } = await resolveGeo(ctx, norm);
   // WHY: currencyPreference is stored on the SHARED server-side Wanderlog
   // session (POST /api/sessionStore), so setting it mutates global state for

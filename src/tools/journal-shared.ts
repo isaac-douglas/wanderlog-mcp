@@ -1,7 +1,7 @@
 import { deltaPlainText } from "../rich-text.js";
 import type { JournalStop, PlaceData, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
-import { nonEmpty } from "../guards.js";
+import { nonEmpty, oneLine } from "../guards.js";
 
 /** A located journal stop: its index in the stops array plus the stop itself. */
 export interface StopMatch {
@@ -103,7 +103,9 @@ function preview(text: string): string {
 
 /** One-line label, e.g. `Marina Bay Sands — 2026-06-14 09:00 — "journal testing!"`. */
 export function formatStop(stop: JournalStop): string {
-  const title = nonEmpty(stop.title?.trim()) ?? nonEmpty(stop.place?.name) ?? "(untitled stop)";
+  const title = oneLine(
+    nonEmpty(stop.title?.trim()) ?? nonEmpty(stop.place?.name) ?? "(untitled stop)",
+  );
   const when =
     typeof stop.dateTime === "string" ? stop.dateTime.replace("T", " ").slice(0, 16) : "(no date)";
   const body = deltaPlainText(stop.text).trim();

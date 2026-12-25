@@ -3,7 +3,7 @@ import type { CacheEntry } from "../cache/trip-cache.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { type DaySection, resolveDay } from "../resolvers/day.js";
-import { defined } from "../guards.js";
+import { defined, titleText, oneLine } from "../guards.js";
 import { type DeltaOp, LINE_FORMATS, markdownToDelta } from "../rich-text.js";
 import type {
   AirportEndpoint,
@@ -150,7 +150,7 @@ export function requireSectionByRef(trip: TripPlan, ref: string): SectionMatch {
   if (resolved.kind === "unique") return resolved.match;
   if (resolved.kind === "none") {
     throw new WanderlogValidationError(
-      `Section "${ref}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
+      `Section "${ref}" not found in trip "${titleText(trip.title)}". Use wanderlog_get_trip to see available sections.`,
     );
   }
   const [list, ...others] = resolved.candidates.filter((each) => each.section.mode !== "dayPlan");
@@ -163,7 +163,7 @@ export function requireSectionByRef(trip: TripPlan, ref: string): SectionMatch {
 
 /** How a reply names the list it added to: an untitled one is never passed off as another. */
 export function listLabel(section: Section, heading: string): string {
-  return section.heading ? heading : "the (untitled) list";
+  return section.heading ? oneLine(heading) : "the (untitled) list";
 }
 
 export interface SectionMatch {
@@ -223,7 +223,7 @@ export function isCustomSection(trip: TripPlan, index: number): boolean {
  */
 export function headingLabel(section: { heading?: string; type?: string }): string {
   const { heading, type = "" } = section;
-  if (heading) return heading;
+  if (heading) return oneLine(heading);
   return SYSTEM_SECTION_TYPES.has(type) ? type : "(untitled)";
 }
 
@@ -427,7 +427,7 @@ export function findBlockTargetSection(
     const found = requireSectionByRef(trip, target.section);
     if (found.section.mode === "dayPlan") {
       throw new WanderlogValidationError(
-        `Section "${found.section.heading || target.section}" is a dated section. Use the "day" parameter to add a ${blockLabel} to an itinerary day.`,
+        `Section "${oneLine(found.section.heading || target.section)}" is a dated section. Use the "day" parameter to add a ${blockLabel} to an itinerary day.`,
       );
     }
     return {
@@ -615,7 +615,7 @@ export async function resolveEndpointPlace(
   const center = findTripCenter(trip, geos);
   if (!center) {
     throw new WanderlogValidationError(
-      `Cannot resolve "${query}" in "${trip.title}" because no location anchor is available`,
+      `Cannot resolve "${query}" in "${titleText(trip.title)}" because no location anchor is available`,
       "This trip has no associated geo and no existing places.",
     );
   }
@@ -628,7 +628,7 @@ export async function resolveEndpointPlace(
   const [prediction] = predictions;
   if (prediction === undefined) {
     throw new WanderlogError(
-      `No place found matching "${query}" near ${trip.title}`,
+      `No place found matching "${query}" near ${titleText(trip.title)}`,
       "place_not_found",
       "Try a more specific name or check the spelling.",
     );
@@ -719,14 +719,20 @@ export function describeTimes(start: string | undefined, end: string | undefined
   return `${start}–${end}${overnight}`;
 }
 
-/** WANDERLOG_DEFAULT_CURRENCY, or USD. Only an argument goes through a schema. */
-export function configuredCurrency(ctx: AppContext): string {
+/**
+ * WANDERLOG_DEFAULT_CURRENCY, or USD. Only an argument goes through a schema.
+ * `remedy` is what to do about a setting that is no currency code.
+ */
+export function configuredCurrency(
+  ctx: AppContext,
+  remedy = "Pass currency, or correct that setting.",
+): string {
   const set = ctx.config.defaultCurrency?.trim();
   if (!set) return "USD";
   if (!/^[a-z]{3}$/i.test(set)) {
     throw new WanderlogValidationError(
       `WANDERLOG_DEFAULT_CURRENCY is "${set}", which is not a three-letter currency code`,
-      "Pass currency, or correct that setting.",
+      remedy,
     );
   }
   return set.toUpperCase();

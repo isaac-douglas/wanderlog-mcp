@@ -25,6 +25,7 @@ import {
 import { blockName } from "./move-block.js";
 import { extractDeltaText } from "./remove-note.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText, oneLine } from "../guards.js";
 
 export const annotatePlaceInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the place."),
@@ -108,7 +109,7 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       const resolved = resolvePlaceRef(entry.snapshot, args.place);
       if (resolved.kind === "none") {
         throw new WanderlogError(
-          `No place matching "${args.place}" found in "${entry.snapshot.title}"`,
+          `No place matching "${args.place}" found in "${titleText(entry.snapshot.title)}"`,
           "place_ref_not_found",
           {
             hint: "Check the place name or use wanderlog_get_trip to see what's in the itinerary.",
@@ -127,7 +128,9 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
         );
         const lines = resolved.candidates.map((c, i) => {
           const name = describeBlock(c.block);
-          const loc = c.section.date ? `day ${c.section.date}` : c.section.heading || "untitled";
+          const loc = c.section.date
+            ? `day ${c.section.date}`
+            : oneLine(c.section.heading || "untitled");
           return `  ${String(i + 1)}. ${name} (${loc})${String(notes[i])}`;
         });
         return {
@@ -212,7 +215,7 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       ) {
         throw new WanderlogError("Updated place fields could not be verified", "stale_target");
       }
-      return { placeName, times, twins, tripTitle: entry.snapshot.title };
+      return { placeName, times, twins, tripTitle: titleText(entry.snapshot.title) };
     });
     if ("response" in result) return result.response;
 

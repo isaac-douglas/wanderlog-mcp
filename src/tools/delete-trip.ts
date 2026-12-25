@@ -3,6 +3,7 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { requireUserId } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const deleteTripInputSchema = z.object({
   trip_key: z.string().min(1).describe("The unique trip key from wanderlog_list_trips."),
@@ -10,7 +11,7 @@ export const deleteTripInputSchema = z.object({
     .string()
     .min(1)
     .describe(
-      "The trip's exact current title, as a confirmation guard. Look it up with wanderlog_list_trips or wanderlog_get_trip first; the call fails without deleting anything if it doesn't match exactly.",
+      "The trip's exact current title, as a confirmation guard. Look it up with wanderlog_list_trips or wanderlog_get_trip first; the call fails without deleting anything if it doesn't match (spacing aside).",
     ),
 });
 
@@ -24,7 +25,7 @@ A trip someone else owns is refused: there, Wanderlog's delete request would rem
 the trip instead. So is a trip whose owner cannot be confirmed.
 
 Confirmation guard: pass the trip's exact current title in 'confirm_title'. Look it up with
-wanderlog_list_trips or wanderlog_get_trip first. If the title doesn't match exactly, the call
+wanderlog_list_trips or wanderlog_get_trip first. If the title doesn't match, spacing aside, the call
 fails and nothing is deleted.
 
 Only use this when the user explicitly asks to delete a whole trip. Never call it
@@ -58,19 +59,20 @@ export async function deleteTrip(ctx: AppContext, args: Args): Promise<ToolResul
     const ownerId: unknown = trip.userId;
     if (typeof ownerId !== "number") {
       throw new WanderlogValidationError(
-        `Nothing was deleted: could not confirm that you own "${trip.title}".`,
+        `Nothing was deleted: could not confirm that you own "${titleText(trip.title)}".`,
         "If it is yours, delete it on wanderlog.com.",
       );
     }
     if (ownerId !== requireUserId(ctx)) {
       throw new WanderlogValidationError(
-        `Nothing was deleted: you do not own "${trip.title}". For anyone but the owner, Wanderlog's delete request removes them from the trip instead of deleting it, so it was not sent.`,
+        `Nothing was deleted: you do not own "${titleText(trip.title)}". For anyone but the owner, Wanderlog's delete request removes them from the trip instead of deleting it, so it was not sent.`,
         'Only the owner can delete this trip. To leave it, use "Leave trip" on wanderlog.com.',
       );
     }
-    if (trip.title !== args.confirm_title) {
+    // Compared as shown, which is all a caller has seen of it
+    if (titleText(trip.title) !== titleText(args.confirm_title)) {
       throw new WanderlogValidationError("confirm_title does not match the trip's current title.", {
-        hint: `The trip is titled "${trip.title}". Pass that exact string as confirm_title to proceed.`,
+        hint: `The trip is titled "${titleText(trip.title)}". Pass that exact string as confirm_title to proceed.`,
       });
     }
 
@@ -88,7 +90,7 @@ export async function deleteTrip(ctx: AppContext, args: Args): Promise<ToolResul
     forget();
 
     return textResult(
-      `Deleted trip "${trip.title}" (key ${args.trip_key}). This server cannot undo it; wanderlog.com may keep it recoverable for a limited time.`,
+      `Deleted trip "${titleText(trip.title)}" (key ${args.trip_key}). This server cannot undo it; wanderlog.com may keep it recoverable for a limited time.`,
     );
   });
 }

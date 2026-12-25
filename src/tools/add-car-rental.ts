@@ -10,6 +10,7 @@ import {
   validateChronology,
 } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const addCarRentalInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the rental car to."),
@@ -95,7 +96,7 @@ export async function addCarRental(ctx: AppContext, args: Args): Promise<ToolRes
         notes: args.notes,
       });
       await submit([sectionInsertOp(lockedEntry.snapshot, "rentalCars", block)]);
-      return lockedEntry.snapshot.title;
+      return titleText(lockedEntry.snapshot.title);
     });
 
     const text = `Added rental car to "${tripTitle}" · pick-up ${pickPlace.name} ${args.pickup_date} ${args.pickup_time} → drop-off ${dropPlace.name} ${args.dropoff_date} ${args.dropoff_time}.`;

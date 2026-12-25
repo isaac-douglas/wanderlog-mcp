@@ -18,3 +18,8 @@ export function nonEmpty(value: string | null | undefined): string | undefined {
 export function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
+
+/** A title as one line of a reply: others write them, and one may be missing. */
+export function titleText(title: string | null | undefined): string {
+  return oneLine(title ?? "") || "(untitled)";
+}

@@ -3,6 +3,7 @@ import type { AppContext } from "../context.js";
 import type { Json0Op } from "../ot/apply.js";
 import { buildChecklistBlock, findBlockTargetSection, requireUserId, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const addChecklistInputSchema = {
   trip_key: z
@@ -74,7 +75,7 @@ export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolRes
         },
       ];
       await submit(ops);
-      return { targetLabel: target.label, tripTitle: trip.title };
+      return { targetLabel: target.label, tripTitle: titleText(trip.title) };
     });
 
     const titlePart = args.title ? `"${args.title}" ` : "";

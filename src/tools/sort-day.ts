@@ -6,7 +6,7 @@ import { resolveDay } from "../resolvers/day.js";
 import type { Block } from "../types.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const sortDayInputSchema = z.object({
   trip_key: z.string().min(1).describe("The trip containing the day to sort."),
@@ -111,7 +111,7 @@ export async function sortDay(ctx: AppContext, args: Args): Promise<ToolResult> 
         }
       }
 
-      return { date: found.section.date, moves: ops.length, tripTitle: trip.title };
+      return { date: found.section.date, moves: ops.length, tripTitle: titleText(trip.title) };
     });
 
     const text =

@@ -1346,7 +1346,7 @@ describe("search_hotels as the assistant reads it", () => {
 
       expect(reply(await searchHotels(searched, ARGS))).toEqual(
         failure(
-          `WANDERLOG_DEFAULT_CURRENCY is "${configured}", which is not a three-letter currency code\n\nPass currency, or correct that setting.`,
+          `WANDERLOG_DEFAULT_CURRENCY is "${configured}", which is not a three-letter currency code\n\nCorrect that setting.`,
         ),
       );
     },

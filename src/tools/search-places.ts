@@ -4,6 +4,7 @@ import { WanderlogValidationError } from "../errors.js";
 import type { PlaceSuggestion } from "../types.js";
 import { findTripCenter } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const searchPlacesInputSchema = {
   trip_key: z
@@ -60,7 +61,7 @@ export async function searchPlaces(ctx: AppContext, args: Args): Promise<ToolRes
 
     if (predictions.length === 0) {
       return textResult(
-        `No results for "${args.query}" near ${trip.title}. Try broadening the query.`,
+        `No results for "${args.query}" near ${titleText(trip.title)}. Try broadening the query.`,
       );
     }
 

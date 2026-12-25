@@ -7,7 +7,7 @@ import { deltaPlainText } from "../rich-text.js";
 import type { NoteBlock, RichText, TripPlan } from "../types.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const removeNoteInputSchema = {
   trip_key: z.string().min(1).describe("The trip to remove from."),
@@ -116,7 +116,7 @@ export async function removeNote(ctx: AppContext, args: Args): Promise<ToolResul
         section.blocks.some((candidate) => candidate.id === blockId),
       );
       if (remains) throw new WanderlogError("Removed note is still present", "stale_target");
-      return { plainText, tripTitle: trip.title };
+      return { plainText, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
     const text = `Removed note "${notePreview(result.plainText)}" from "${result.tripTitle}".`;

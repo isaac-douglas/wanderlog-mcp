@@ -20,7 +20,7 @@ import {
   validateTimeInputs,
 } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const addPlaceInputSchema = {
   trip_key: z
@@ -123,7 +123,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       const center = findTripCenter(entry.snapshot, entry.geos);
       if (!center) {
         throw new WanderlogValidationError(
-          `Cannot add places to "${entry.snapshot.title}" because no location anchor is available`,
+          `Cannot add places to "${titleText(entry.snapshot.title)}" because no location anchor is available`,
           "This trip has no associated geo and no existing places. Add a place via the Wanderlog UI first.",
         );
       }
@@ -137,7 +137,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       const [topPrediction] = predictions;
       if (topPrediction === undefined) {
         throw new WanderlogError(
-          `No place found matching "${query}" near ${entry.snapshot.title}`,
+          `No place found matching "${query}" near ${titleText(entry.snapshot.title)}`,
           "place_not_found",
           {
             hint: "Try a more specific name, or widen the search with wanderlog_search_places first.",
@@ -245,7 +245,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       }
       return {
         labelList: targets.map((target) => target.label).join(" and "),
-        tripTitle: trip.title,
+        tripTitle: titleText(trip.title),
       };
     });
 

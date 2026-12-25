@@ -8,7 +8,7 @@ import { isChecklistBlock } from "../types.js";
 import { describeSection, findDaySectionByDate, resolveSectionRef, submitOp } from "./shared.js";
 import { extractDeltaText } from "./remove-note.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const setChecklistItemInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the checklist."),
@@ -163,7 +163,7 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
 
       const target = defined(targets[0]);
       if (target.checked === checked && target.hasCheckedField) {
-        return { target, tripTitle: trip.title, changed: false };
+        return { target, tripTitle: titleText(trip.title), changed: false };
       }
       const op: Json0Op = {
         p: [
@@ -180,7 +180,7 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
       };
       if (target.hasCheckedField) op.od = target.storedChecked;
       await submit([op]);
-      return { target, tripTitle: trip.title, changed: true };
+      return { target, tripTitle: titleText(trip.title), changed: true };
     });
     if ("response" in result) return result.response;
 

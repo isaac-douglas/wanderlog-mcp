@@ -4,6 +4,7 @@ import { WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { buildSectionObject, resolveSectionRef, requireUserId, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const addSectionInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the section to."),
@@ -58,7 +59,7 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
         );
       if (duplicate) {
         throw new WanderlogValidationError(
-          `A section named "${heading || "(untitled)"}" already exists in trip "${trip.title}". Choose a unique heading so future mutations can target it safely.`,
+          `A section named "${heading || "(untitled)"}" already exists in trip "${titleText(trip.title)}". Choose a unique heading so future mutations can target it safely.`,
         );
       }
       let insertIndex: number;
@@ -66,7 +67,7 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
         const resolved = resolveSectionRef(trip, args.after_section);
         if (resolved.kind === "none") {
           throw new WanderlogValidationError(
-            `Section "${args.after_section}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
+            `Section "${args.after_section}" not found in trip "${titleText(trip.title)}". Use wanderlog_get_trip to see available sections.`,
           );
         }
         if (resolved.kind === "ambiguous") {
@@ -83,7 +84,7 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
         { p: ["itinerary", "sections", insertIndex], li: buildSectionObject(heading) },
       ];
       await submit(ops);
-      return trip.title;
+      return titleText(trip.title);
     });
 
     const headingLabel = heading || "(untitled)";

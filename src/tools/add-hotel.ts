@@ -12,6 +12,7 @@ import {
   requireDate,
 } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const addHotelInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the hotel to."),
@@ -60,7 +61,7 @@ export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult>
     const center = findTripCenter(entry.snapshot, entry.geos);
     if (!center) {
       throw new WanderlogValidationError(
-        `Cannot add hotel to "${entry.snapshot.title}" because no location anchor is available`,
+        `Cannot add hotel to "${titleText(entry.snapshot.title)}" because no location anchor is available`,
         "This trip has no associated geo and no existing places.",
       );
     }
@@ -74,7 +75,7 @@ export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult>
     const [prediction] = predictions;
     if (prediction === undefined) {
       throw new WanderlogError(
-        `No hotel found matching "${args.hotel}" near ${entry.snapshot.title}`,
+        `No hotel found matching "${args.hotel}" near ${titleText(entry.snapshot.title)}`,
         "hotel_not_found",
         "Try a more specific name or check the spelling.",
       );
@@ -119,7 +120,7 @@ export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult>
         ops.push({ p: [...blockPath, "imageKeys"], oi: imageKeys });
       }
       await submit(ops);
-      return trip.title;
+      return titleText(trip.title);
     });
 
     const text = `Added ${detail.name} to "${tripTitle}" · check-in ${args.check_in} → check-out ${args.check_out}.`;

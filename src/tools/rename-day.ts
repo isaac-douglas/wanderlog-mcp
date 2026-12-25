@@ -5,6 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText, oneLine } from "../guards.js";
 
 export const renameDayInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the day to rename."),
@@ -60,11 +61,11 @@ export async function renameDay(ctx: AppContext, args: Args): Promise<ToolResult
         },
       ];
       await submit(ops);
-      return { date: daySection.date, oldHeading, tripTitle: trip.title };
+      return { date: daySection.date, oldHeading, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
 
-    const oldLabel = result.oldHeading || "(auto-generated)";
+    const oldLabel = oneLine(result.oldHeading) || "(auto-generated)";
     const newLabel = newHeading || "(auto-generated)";
     const text = `Renamed day ${result.date} in "${result.tripTitle}": "${oldLabel}" → "${newLabel}"`;
     return textResult(text);

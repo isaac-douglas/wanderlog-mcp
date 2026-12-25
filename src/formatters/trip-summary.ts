@@ -13,7 +13,7 @@ import type {
   TripPlan,
   TripPlanSummary,
 } from "../types.js";
-import { defined, nonEmpty } from "../guards.js";
+import { defined, nonEmpty, oneLine, titleText } from "../guards.js";
 
 export type ResponseFormat = "concise" | "detailed";
 
@@ -31,7 +31,7 @@ export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat)
       .map((t) => {
         const dates = t.startDate && t.endDate ? ` · ${t.startDate} → ${t.endDate}` : "";
         const places = t.placeCount != null ? ` · ${counted(t.placeCount, "place")}` : "";
-        return `• ${t.title}${dates}${places} [key: ${t.key}]`;
+        return `• ${titleText(t.title)}${dates}${places} [key: ${t.key}]`;
       })
       .join("\n");
   }
@@ -39,13 +39,13 @@ export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat)
   return trips
     .map((t) => {
       const lines = [
-        `Title:    ${t.title}`,
+        `Title:    ${titleText(t.title)}`,
         `Key:      ${t.key}`,
         `ID:       ${String(t.id)}`,
         `Dates:    ${t.startDate ?? "?"} → ${t.endDate ?? "?"}`,
         `Places:   ${String(t.placeCount ?? 0)}`,
       ];
-      if (t.user) lines.push(`Owner:    ${t.user.username}`);
+      if (t.user) lines.push(`Owner:    ${oneLine(t.user.username)}`);
       if (t.editedAt) lines.push(`Edited:   ${t.editedAt}`);
       return lines.join("\n");
     })
@@ -132,7 +132,7 @@ function blocksOf(section: { blocks?: Block[] }): Block[] {
 }
 
 function headingOf(section: { heading?: string }): string {
-  return section.heading?.trim() ?? "";
+  return oneLine(section.heading ?? "");
 }
 
 function sectionIcon(section: Section): string {
@@ -170,12 +170,12 @@ function sectionDefaultHeading(section: Section): string {
 // The forwarding address is left to its own tool: whoever has it can add to the trip
 function formatTripHeader(trip: TripPlan, format: ResponseFormat, isGuide: boolean): string {
   const dates = `${trip.startDate} → ${trip.endDate}`;
-  const base = `${trip.title} · ${dates} · ${counted(trip.days, "day")} · ${counted(trip.placeCount, "place")}`;
+  const base = `${titleText(trip.title)} · ${dates} · ${counted(trip.days, "day")} · ${counted(trip.placeCount, "place")}`;
   if (format === "concise") return base;
 
   const ids = isGuide ? [] : [`Key: ${trip.key}`, `ID: ${String(trip.id)}`];
   const extras: string[] = [base, ...ids, `Privacy: ${trip.privacy}`];
-  const contributorNames = trip.contributors?.map((c) => c.username).join(", ");
+  const contributorNames = trip.contributors?.map((c) => oneLine(c.username)).join(", ");
   if (contributorNames) extras.push(`Contributors: ${contributorNames}`);
   return extras.join("\n");
 }
@@ -187,7 +187,7 @@ function formatDay(
   omitted: Omitted,
 ): string {
   const label = formatDayLabel(section);
-  const header = `${trip.title} — ${label}`;
+  const header = `${titleText(trip.title)} — ${label}`;
   const lines = dayLines(section, format, omitted);
   if (lines.length === 0) {
     return `${header}\n(no plans for this day yet)`;
@@ -238,7 +238,7 @@ function formatPlaceBlock(
   const hasNote = inlineNote.length > 0;
   // A place with no name is listed only for the note on it
   const p: Partial<PlaceData> = block.place ?? {};
-  const name = nonEmpty(p.name) ?? (hasNote ? "(unnamed place)" : "");
+  const name = nonEmpty(oneLine(p.name ?? "")) ?? (hasNote ? "(unnamed place)" : "");
   if (!name) return null;
 
   const time = block.startTime
@@ -254,7 +254,12 @@ function formatPlaceBlock(
   }
 
   const parts = [`${time}${name}`];
-  if (p.rating) parts.push(`★${String(p.rating)} (${String(p.user_ratings_total ?? 0)} reviews)`);
+  if (p.rating) {
+    const count = p.user_ratings_total;
+    // Loose on purpose: Wanderlog may send null
+    const reviews = count == null ? "" : ` (${String(count)} reviews)`;
+    parts.push(`★${String(p.rating)}${reviews}`);
+  }
   if (p.types?.length) parts.push(`[${p.types.slice(0, 3).join(", ")}]`);
   if (p.formatted_address) parts.push(p.formatted_address);
   if (p.international_phone_number) parts.push(p.international_phone_number);
@@ -318,7 +323,7 @@ function formatChecklistBlock(
   const items = block.items ?? [];
   if (items.length === 0 && !block.title) return null;
 
-  const titlePrefix = block.title ? `${block.title}: ` : "";
+  const titlePrefix = block.title ? `${oneLine(block.title)}: ` : "";
 
   if (format === "concise") {
     const checked = items.filter((i) => i.checked).length;
@@ -373,9 +378,9 @@ const TRANSIT_ICON: Record<TransitBlock["type"], string> = { train: "🚆", ferr
 
 function formatTransitBlock(block: TransitBlock, format: ResponseFormat, omitted: Omitted): string {
   const icon = TRANSIT_ICON[block.type];
-  const carrier = block.carrier ?? block.type;
-  const from = block.depart?.place?.name ?? "?";
-  const to = block.arrive?.place?.name ?? "?";
+  const carrier = oneLine(block.carrier ?? block.type);
+  const from = oneLine(block.depart?.place?.name ?? "?");
+  const to = oneLine(block.arrive?.place?.name ?? "?");
   const departDate = block.depart?.date ?? "";
   const departTime = block.depart?.time ? ` ${block.depart.time}` : "";
   const note = deltaToMarkdown(block.text).replace(/\s+/g, " ").trim();
@@ -401,8 +406,8 @@ function formatRentalCarBlock(
   omitted: Omitted,
 ): string {
   const note = deltaToMarkdown(block.text).replace(/\s+/g, " ").trim();
-  const pickPlace = block.pickUp?.place?.name ?? "?";
-  const dropPlace = block.dropOff?.place?.name ?? "?";
+  const pickPlace = oneLine(block.pickUp?.place?.name ?? "?");
+  const dropPlace = oneLine(block.dropOff?.place?.name ?? "?");
   const pick =
     `${block.pickUp?.date ?? ""}${block.pickUp?.time ? ` ${block.pickUp.time}` : ""}`.trim();
   const drop =
@@ -428,7 +433,7 @@ function formatUnknownBlock(block: { type?: string }): string {
 
 function formatAirport(endpoint: FlightBlock["depart"]): string {
   const iata = endpoint?.airport?.iata;
-  const name = endpoint?.airport?.cityName ?? endpoint?.airport?.name ?? "?";
+  const name = oneLine(endpoint?.airport?.cityName ?? endpoint?.airport?.name ?? "?");
   return iata ? `${name} (${iata})` : name;
 }
 

@@ -5,7 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { findStopMatches, formatStop, formatStopCandidateList } from "./journal-shared.js";
 import { submitOp, requireDate } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const removeJournalInputSchema = {
   trip_key: z.string().min(1).describe("The trip to remove the journal stop from."),
@@ -57,7 +57,7 @@ export async function removeJournal(ctx: AppContext, args: Args): Promise<ToolRe
       if (entry.snapshot.itinerary.journal?.stops?.some((item) => item.id === stopId)) {
         throw new WanderlogError("Removed journal stop is still present", "stale_target");
       }
-      return { stop, tripTitle: trip.title };
+      return { stop, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
 
