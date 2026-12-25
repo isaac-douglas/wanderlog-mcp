@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { describeBlock, isBookedAs } from "../../src/resolvers/booking.ts";
-import type { Block } from "../../src/types.ts";
+import { describeBlock, hasExpense, isBookedAs, twinNote } from "../../src/resolvers/booking.ts";
+import type { Block, TripPlan } from "../../src/types.ts";
+import { must } from "../support/must.ts";
 
 describe("describeBlock", () => {
   const place = (name: string) => ({ name, place_id: "p" });
@@ -56,5 +57,38 @@ describe("isBookedAs", () => {
     const flight = { id: 1, type: "flight", flightInfo: { number: 1 } } as Block;
     expect(isBookedAs(flight, "ua1")).toBe(false);
     expect(isBookedAs(flight, "1")).toBe(true);
+  });
+});
+
+describe("a flight's cities, label and twins", () => {
+  const flight = (extra: object) => ({ id: 1, type: "flight", ...extra }) as Block;
+
+  it("does not take a missing city for a name", () => {
+    const bare = flight({ depart: { airport: {} }, arrive: {} });
+    expect(isBookedAs(bare, "stryker to was")).toBe(false);
+    expect(isBookedAs(flight({ depart: {}, arrive: { airport: {} } }), "stryker to was")).toBe(
+      false,
+    );
+  });
+
+  it("leaves 'flight' alone inside an airline's name", () => {
+    const block = flight({ flightInfo: { airline: { name: "Red flight " }, number: 5 } });
+    expect(describeBlock(block)).toBe("flight Red flight  5 ? → ?");
+  });
+
+  const tripWith = (blocks: Block[], budget?: object) =>
+    ({ itinerary: { sections: [{ blocks }], budget } }) as unknown as TripPlan;
+  const room = (id: number, confirmationNumber = "a") => flight({ id, confirmationNumber });
+
+  it("counts only the identical entries", () => {
+    const blocks = [room(1), room(2), room(3, "b")];
+    expect(twinNote(tripWith(blocks), must(blocks[0]))).toContain("one of 2 identical");
+  });
+
+  it("finds the one expense among others that is linked", () => {
+    const blocks = [room(1), room(2)];
+    const budget = { expenses: [{ blockId: 99 }, { blockId: 2 }] };
+    expect(twinNote(tripWith(blocks, budget), must(blocks[0]))).toBe("");
+    expect(hasExpense(tripWith(blocks, {}), must(blocks[0]))).toBe(false);
   });
 });

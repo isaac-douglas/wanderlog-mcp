@@ -381,3 +381,18 @@ describe("the third review", () => {
     ]);
   });
 });
+
+describe("a name that starts with an ordinal", () => {
+  it("is not given a second one", () => {
+    const tried: string[] = [];
+    const section = { type: "normal", mode: "placeList", heading: "", date: null, blocks: [] };
+    const block = { type: "place", place: { name: "The Second Cup" } } as Block;
+    retryAdvice(lisbonTrip(), [{ section, block } as never], "it", (ref) => {
+      tried.push(ref);
+      return { kind: "none" };
+    });
+
+    expect(tried).toContain("The Second Cup");
+    expect(tried).not.toContain("1st The Second Cup");
+  });
+});
