@@ -154,11 +154,11 @@ async function run(seed: number) {
     expect(reply.text.includes("Someone moved"), told).toBe(astray.length > 0);
   } else if (!reply.text.includes("Could not confirm")) {
     // Every other error says what is not there, and it is not
-    expect(reply.text, told).toMatch(/not added|not in the trip|not saved/);
+    expect(reply.text, told).toMatch(/not added|not in the trip|not on the copy/);
     if (/not added|not in the trip/.test(reply.text)) {
       expect(found.length, told).toBeLessThan(wanted);
     }
-    if (reply.text.includes("not saved on the copy")) {
+    if (reply.text.includes("not on the copy")) {
       expect(bare.length, told).toBeGreaterThan(0);
     } else {
       expect(bare, told).toEqual([]);

@@ -383,23 +383,28 @@ describe("a place moved between being added and getting its note and times", () 
   const args = { trip_key, place: "time out", day: "day 2" };
   const timed = { note: "Try the **tarts**", start_time: "12:00", end_time: "13:00" };
   const annotate =
-    "\n\nCheck the trip with wanderlog_get_trip, and set what is missing with wanderlog_annotate_place rather than adding the place again.";
-  const unsaved = (parts: string) => ({
+    "\n\nCheck the trip with wanderlog_get_trip. If nothing else was written there, set it with wanderlog_annotate_place rather than adding the place again.";
+  const unsaved = (parts: readonly string[]) => ({
     isError: true,
-    text: `Only part of the change was saved: Time Out Market was added, but ${parts} not saved on the copy in ${food}. Someone moved it to ${food} at the same moment.${annotate}`,
+    text: `Only part of the change was saved: Time Out Market was added, but ${String(parts[0])} not on the copy in ${food} (${String(parts[1])}, or someone changed ${String(parts[2])}). Someone moved it to ${food} at the same moment.${annotate}`,
   });
 
   it.each([
-    ["the note", { note: timed.note }, 1, "its note was"],
+    ["the note", { note: timed.note }, 1, ["its note is", "it was not saved", "it"]],
     [
       "the times",
       { start_time: "12:00", end_time: "13:00" },
       1,
-      "its start time and end time were",
+      ["its start time and end time are", "they were not saved", "them"],
     ],
-    ["one time", { end_time: "13:00" }, 1, "its end time was"],
-    ["only the times, the note being in", timed, 2, "its start time and end time were"],
-    ["all of it", timed, 1, "its note was"],
+    ["one time", { end_time: "13:00" }, 1, ["its end time is", "it was not saved", "it"]],
+    [
+      "only the times, the note being in",
+      timed,
+      2,
+      ["its start time and end time are", "they were not saved", "them"],
+    ],
+    ["all of it", timed, 1, ["its note is", "it was not saved", "it"]],
   ])("says %s did not get there", async (_, extra, passing, parts) => {
     const w = await world();
     asWeWrite(w, moveNewBlock(S.food), passing);

@@ -125,9 +125,11 @@ export class Added {
         }
         const lacks = written ? missing(found.block, written) : [];
         if (lacks.length > 0) {
-          const named = `its ${lacks.join(" and ")}`;
+          // Never written, or written and since rewritten: the trip cannot say which
+          const [are, they, them] =
+            lacks.length > 1 ? ["are", "they were", "them"] : ["is", "it was", "it"];
           unsaved.add(
-            `${named} ${lacks.length > 1 ? "were" : "was"} not saved on the copy in ${describeSection(found.section)}`,
+            `its ${lacks.join(" and ")} ${are} not on the copy in ${describeSection(found.section)} (${they} not saved, or someone changed ${them})`,
           );
         }
         continue;
@@ -155,7 +157,7 @@ export class Added {
     }
     const advice =
       unsaved.size > 0
-        ? "Check the trip with wanderlog_get_trip, and set what is missing with wanderlog_annotate_place rather than adding the place again."
+        ? "Check the trip with wanderlog_get_trip. If nothing else was written there, set it with wanderlog_annotate_place rather than adding the place again."
         : "Check the trip with wanderlog_get_trip before adding it again.";
     return errorResult(`${prefix}${wrong.join("; and ")}.${notes}\n\n${advice}`);
   }
