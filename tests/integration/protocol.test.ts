@@ -45,15 +45,18 @@ function request(path: string, cookie?: string): Promise<Response> {
   });
 }
 
-/** A raw socket, to see exactly what the server says. It can only reach our own trip. */
-function openSocket(cookie?: string) {
+/**
+ * A raw socket, to see exactly what the server says. It can only reach our own trip: `key` is
+ * that trip's key or another of its keys, and `cookie` of null sends none, as a stranger would.
+ */
+function openSocket(cookie?: string | null, key = tripKey) {
   must(session).assertOwned(tripKey);
   const { config } = must(session).ctx;
   const ws = new WebSocket(
-    `${config.wsBaseUrl}/api/tripPlans/wsOverall/${tripKey}?clientSchemaVersion=2`,
+    `${config.wsBaseUrl}/api/tripPlans/wsOverall/${key}?clientSchemaVersion=2`,
     {
       headers: {
-        Cookie: cookie ?? config.cookieHeader,
+        ...(cookie === null ? {} : { Cookie: cookie ?? config.cookieHeader }),
         Origin: config.baseUrl,
         "User-Agent": config.userAgent,
       },
@@ -435,5 +438,94 @@ describe("Protocol facts the fake server relies on (live)", () => {
       const stored = block.text?.ops?.map((op) => (typeof op.insert === "string" ? op.insert : ""));
       expect(stored?.join("")).toBe("Bring water\n");
     });
+  });
+
+  // get_trip_url calls this key's link view-only. Comparisons are booleans, so that a failure
+  // cannot print a key into a public log
+  it("gives a new trip a view key that a stranger cannot write with", async () => {
+    const owner = await subscribe();
+    const { editKey, viewKey } = owner.trip;
+    expect(typeof editKey === "string" && editKey !== "").toBe(true);
+    expect(typeof viewKey === "string" && viewKey !== "").toBe(true);
+    const view = must(viewKey);
+    expect(view === editKey || view === tripKey || view === owner.trip.suggestKey).toBe(false);
+    /** Whether an answer names a key that writes. */
+    const leaks = (answer: unknown) => {
+      const text = JSON.stringify(answer ?? null);
+      return text.includes(tripKey) || text.includes(must(editKey));
+    };
+
+    const { config } = must(session).ctx;
+    const read = await fetch(`${config.baseUrl}/api/tripPlans/${view}?clientSchemaVersion=2`, {
+      headers: { Origin: config.baseUrl, "User-Agent": config.userAgent },
+    }).catch(() => {
+      // The error can quote the address
+      throw new Error("the signed-out read got no answer");
+    });
+    const text = await read.text();
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = undefined;
+    }
+    console.log(
+      `Signed out, read by view key: HTTP ${String(read.status)} ` +
+        `${body === undefined ? "not JSON" : shapeOf(body)}; names a key that writes: ${String(leaks(text))}`,
+    );
+    expect(leaks(text)).toBe(false);
+
+    const stranger = openSocket(null, view);
+    const intruder = 9_101;
+    /** Sends a frame and waits a while for its answer, which may never come. */
+    const ask = async (frame: object, answers: (f: Frame) => boolean) => {
+      const from = stranger.frames.length;
+      if (stranger.ws.readyState === WebSocket.OPEN) stranger.send(frame);
+      for (let waited = 0; waited < 5_000; waited += 25) {
+        const found = stranger.frames.slice(from).find(answers);
+        if (found || stranger.ws.readyState === WebSocket.CLOSED) return found;
+        await sleep(25);
+      }
+      return undefined;
+    };
+    for (let waited = 0; waited < 5_000; waited += 25) {
+      if (stranger.frames.length > 0 || stranger.ws.readyState === WebSocket.CLOSED) break;
+      await sleep(25);
+    }
+    await ask({ a: "hs", id: null, protocol: 1, protocolMinor: 2 }, (f) => f.a === "hs");
+    const snapshot = await ask({ a: "s", c: "TripPlans", d: view }, (f) => f.a === "s");
+    const ack = await ask(
+      {
+        a: "op",
+        c: "TripPlans",
+        d: view,
+        v: owner.version,
+        seq: 1,
+        x: {},
+        op: insertNote(owner.trip, intruder),
+      },
+      (f) => f.a === "op" || f.error !== undefined,
+    );
+    const taken = ack !== undefined && ack.error === undefined && ack.a === "op";
+    console.log(
+      `Signed out, socket by view key: subscribe ${snapshot?.data ? "answered" : "not answered"}, ` +
+        `write ${taken ? "acknowledged" : "not acknowledged"}`,
+    );
+    expect(leaks(snapshot?.data)).toBe(false);
+    expect(taken).toBe(false);
+
+    // The same write from the owner is taken, so the stranger's was not refused for its shape
+    const own = await subscribe();
+    const reply = await own.submit(own.version, insertNote(own.trip, 9_102));
+    expect(reply.error).toBeUndefined();
+    const idsIn = (trip: TripPlan) =>
+      must(trip.itinerary.sections[defaultList(trip)]).blocks.map((block) => block.id);
+    const after = await readBack(
+      async () => (await subscribe()).trip,
+      (trip) => {
+        expect(idsIn(trip)).toContain(9_102);
+      },
+    );
+    expect(idsIn(after)).not.toContain(intruder);
   });
 });

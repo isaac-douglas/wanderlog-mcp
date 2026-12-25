@@ -861,6 +861,7 @@ export class FakeWanderlog {
     const trip: TripPlan = {
       id: 9000 + n,
       key: `newtripkey${String(n)}`,
+      editKey: `newtripkey${String(n)}`,
       viewKey: `newviewkey${String(n)}`,
       title: args.title ?? `Trip to ${String(geo?.name)}`,
       userId: this.user.id,

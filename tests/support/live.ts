@@ -208,7 +208,7 @@ export async function removeRunTrips(
  * Makes `ctx` refuse writes outside the trips it creates, whatever tool or test asks. Returns
  * the keys of those trips that still exist.
  */
-function guardContext(ctx: AppContext, created: Set<string>): Set<string> {
+function guardContext(ctx: AppContext, created: Set<string>) {
   const owned = new Set<string>();
   const refuse = (what: string) =>
     new Error(`Live-test guard: refusing to ${what} a trip this run did not create`);
@@ -232,6 +232,7 @@ function guardContext(ctx: AppContext, created: Set<string>): Set<string> {
     owned.delete(key);
   };
 
+  const setCurrency = rest.setCurrencyPreference.bind(rest);
   rest.setCurrencyPreference = () =>
     Promise.reject(new Error("Live-test guard: account settings are not to be changed"));
 
@@ -248,7 +249,7 @@ function guardContext(ctx: AppContext, created: Set<string>): Set<string> {
     return client;
   };
 
-  return owned;
+  return { owned, setCurrency };
 }
 
 interface NewTrip {
@@ -263,6 +264,11 @@ export interface LiveSession {
   user: User;
   /** Creates an empty private throwaway trip and returns its key. */
   createTrip(trip: NewTrip, onResult?: (text: string) => void): Promise<string>;
+  /**
+   * The one account setting a test may change, on the proven test account and only by asking
+   * here; code under test that tries through `ctx` is still refused.
+   */
+  setTestCurrency: (currency: string) => Promise<void>;
   /** For code that writes around `ctx`, such as a raw socket. */
   assertOwned(key: string): void;
   /** Deletes every trip this session created; throws if one could not be deleted. */
@@ -274,7 +280,7 @@ export async function openLiveSession(): Promise<LiveSession> {
   assertCookieShape(env["WANDERLOG_COOKIE"]);
   const ctx = createContext();
   const created = new Set<string>();
-  const owned = guardContext(ctx, created);
+  const { owned, setCurrency } = guardContext(ctx, created);
   const user = await assertTestAccount(ctx.rest, env["WANDERLOG_TEST_USERNAME"]);
   ctx.userId = user.id;
   const runId = env["WANDERLOG_TEST_RUN_ID"] ?? newRunId(env);
@@ -298,6 +304,7 @@ export async function openLiveSession(): Promise<LiveSession> {
       onResult?.(text);
       return key;
     },
+    setTestCurrency: setCurrency,
     assertOwned(key) {
       if (!owned.has(key)) {
         throw new Error("Live-test guard: refusing to touch a trip this run did not create");
