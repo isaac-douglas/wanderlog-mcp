@@ -185,7 +185,7 @@ const DASHES = /[\u2010-\u2015\u2212]/g;
  * mutation tools can fail safely when a trip contains duplicate list names.
  */
 export function resolveSectionRef(trip: TripPlan, ref: string): SectionRefResult {
-  const normalized = ref.trim().toLowerCase();
+  const normalized = oneLine(ref).toLowerCase();
   if (normalized === "places to visit" || normalized === "places") {
     const found = findPlacesToVisitSection(trip);
     return found ? { kind: "unique", match: found } : { kind: "none" };
@@ -193,14 +193,12 @@ export function resolveSectionRef(trip: TripPlan, ref: string): SectionRefResult
 
   const headed = (fold: (heading: string) => string): SectionMatch[] =>
     trip.itinerary.sections.flatMap((section, index) =>
-      fold(section.heading.trim().toLowerCase()) === fold(normalized) ? [{ index, section }] : [],
+      fold(oneLine(section.heading).toLowerCase()) === fold(normalized) ? [{ index, section }] : [],
     );
-  // After one spelled exactly: the heading as replies show it, with spacing collapsed, and
-  // then with a hyphen typed for an en or em dash
-  const exact = headed((heading) => heading);
-  const shown = exact.length > 0 ? exact : headed(oneLine);
-  const candidates =
-    shown.length > 0 ? shown : headed((heading) => oneLine(heading).replace(DASHES, "-"));
+  // Spacing is compared as replies show it, so two that read the same are both found. A
+  // hyphen typed for an en or em dash finds the heading, after one with the same dashes
+  const shown = headed((heading) => heading);
+  const candidates = shown.length > 0 ? shown : headed((heading) => heading.replace(DASHES, "-"));
   const [first, ...others] = candidates;
   if (!first) return { kind: "none" };
   if (others.length === 0) return { kind: "unique", match: first };

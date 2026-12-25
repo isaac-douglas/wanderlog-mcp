@@ -2,7 +2,12 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { findExpenseMatches, formatCandidateList, formatExpense } from "./expenses-shared.js";
+import {
+  findExpenseMatches,
+  formatCandidateList,
+  formatExpense,
+  cannotPickExpense,
+} from "./expenses-shared.js";
 import { submitOp, requireDate } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined, titleText } from "../guards.js";
@@ -64,7 +69,7 @@ export async function removeExpense(ctx: AppContext, args: Args): Promise<ToolRe
       if (matches.length > 1) {
         return {
           response: errorResult(
-            `"${args.description}" matches ${String(matches.length)} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.`,
+            `"${args.description}" matches ${String(matches.length)} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.${cannotPickExpense(matches)}`,
           ),
         };
       }

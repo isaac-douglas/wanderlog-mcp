@@ -11,7 +11,12 @@ import {
   requireDate,
   requireTime,
 } from "./shared.js";
-import { findTripPlaces, getJournalStops, placeItineraryDate } from "./journal-shared.js";
+import {
+  findTripPlaces,
+  cannotPickPlace,
+  getJournalStops,
+  placeItineraryDate,
+} from "./journal-shared.js";
 import { errorResult, runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
 import { defined, oneLine, titleText } from "../guards.js";
 
@@ -129,7 +134,7 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
           .join("\n");
         return {
           response: errorResult(
-            `"${args.place}" matches ${String(existing.length)} places already in "${titleText(trip.title)}":\n${lines}\n\nRe-call with a more specific name.`,
+            `"${args.place}" matches ${String(existing.length)} places already in "${titleText(trip.title)}":\n${lines}\n\nRe-call with a more specific name.${cannotPickPlace(existing)}`,
           ),
         };
       }

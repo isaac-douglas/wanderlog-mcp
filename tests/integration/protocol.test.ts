@@ -27,6 +27,7 @@ interface Frame {
   src?: string;
   op?: unknown[];
   error?: unknown;
+  code?: number;
   data?: { v: number; data: TripPlan };
 }
 
@@ -188,7 +189,10 @@ async function strangerWrites(
     `Signed out, socket by ${kind} key: subscribe ${subscribed?.data ? "gave a trip" : "gave no trip"}, ` +
       `write ${taken ? "acknowledged" : "not acknowledged"}`,
   );
-  return { taken, snapshot: subscribed?.data };
+  // Turned away for asking too much, which says nothing about what the key may do
+  const limited = stranger.frames.some((f) => f.code === 4001);
+  if (limited) console.log(`Signed out, socket by ${kind} key: rate limited`);
+  return { taken, limited, snapshot: subscribed?.data };
 }
 
 describe("Protocol facts the fake server relies on (live)", () => {
@@ -528,9 +532,11 @@ describe("Protocol facts the fake server relies on (live)", () => {
     // The control: the same socket and write with the key that does edit
     const byEdit = await strangerWrites("edit", edit, owner, 9_102);
     console.log(
-      byEdit.taken
-        ? "View key proven view-only for a signed-out stranger: the edit key's write was taken"
-        : "View key not proven view-only: a signed-out write was refused with the edit key too",
+      byView.limited || byEdit.limited
+        ? "View key not proven view-only: a signed-out socket was rate limited"
+        : byEdit.taken
+          ? "View key proven view-only for a signed-out stranger: the edit key's write was taken"
+          : "View key not proven view-only: a signed-out write was refused with the edit key too",
     );
 
     // The owner's write marks a point by which the strangers' would have shown

@@ -2,7 +2,12 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { findStopMatches, formatStop, formatStopCandidateList } from "./journal-shared.js";
+import {
+  findStopMatches,
+  formatStop,
+  formatStopCandidateList,
+  cannotPickStop,
+} from "./journal-shared.js";
 import { submitOp, requireDate } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined, titleText } from "../guards.js";
@@ -46,7 +51,7 @@ export async function removeJournal(ctx: AppContext, args: Args): Promise<ToolRe
       if (matches.length > 1) {
         return {
           response: errorResult(
-            `"${args.title}" matches ${String(matches.length)} journal stops:\n${formatStopCandidateList(matches)}\n\nRe-call with a more specific title, or add a date filter to pick one.`,
+            `"${args.title}" matches ${String(matches.length)} journal stops:\n${formatStopCandidateList(matches)}\n\nRe-call with a more specific title, or add a date filter to pick one.${cannotPickStop(matches)}`,
           ),
         };
       }

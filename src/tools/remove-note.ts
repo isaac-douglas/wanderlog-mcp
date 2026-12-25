@@ -7,7 +7,7 @@ import { deltaPlainText } from "../rich-text.js";
 import type { NoteBlock, RichText, TripPlan } from "../types.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined, titleText, holding } from "../guards.js";
+import { defined, titleText, holding, cannotPick } from "../guards.js";
 
 export const removeNoteInputSchema = {
   trip_key: z.string().min(1).describe("The trip to remove from."),
@@ -79,6 +79,10 @@ export function findNoteMatches(trip: TripPlan, query: string, day?: string): No
   return holding(matches, lowerQuery, (m) => m.plainText.toLowerCase());
 }
 
+function dayOf(trip: TripPlan, { sectionIndex }: NoteMatch): string | null | undefined {
+  return trip.itinerary.sections[sectionIndex]?.date;
+}
+
 function notePreview(plainText: string): string {
   const flat = plainText.replace(/\n/g, " ").trim();
   return flat.length > 60 ? `${flat.slice(0, 57)}…` : flat;
@@ -93,14 +97,25 @@ export async function removeNote(ctx: AppContext, args: Args): Promise<ToolResul
         throw new WanderlogNotFoundError("Note", args.text);
       }
       if (matches.length > 1) {
+        // Only a day narrows, and only where they differ in it
+        const byDay = !args.day && new Set(matches.map((m) => dayOf(trip, m))).size > 1;
         const lines = matches
           .slice(0, 5)
-          .map((m, i) => `  ${String(i + 1)}. "${notePreview(m.plainText)}"`)
+          .map((m, i) => {
+            const date = byDay && dayOf(trip, m);
+            return `  ${String(i + 1)}. "${notePreview(m.plainText)}"${date ? ` (day ${date})` : ""}`;
+          })
           .join("\n");
         const suffix = matches.length > 5 ? `\n  (${String(matches.length - 5)} more…)` : "";
+        const stuck = cannotPick(
+          matches,
+          (m) => m.plainText.toLowerCase(),
+          (wanted, other) =>
+            byDay && !!dayOf(trip, wanted) && dayOf(trip, other) !== dayOf(trip, wanted),
+        );
         return {
           response: errorResult(
-            `"${args.text}" matches ${String(matches.length)} notes:\n${lines}${suffix}\n\nCall again with a more specific substring to identify the one you want.`,
+            `"${args.text}" matches ${String(matches.length)} notes:\n${lines}${suffix}\n\nCall again with a more specific substring to identify the one you want${byDay ? ", or add 'day'" : ""}.${stuck}`,
           ),
         };
       }

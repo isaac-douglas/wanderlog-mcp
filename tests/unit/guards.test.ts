@@ -43,12 +43,19 @@ describe("titleText", () => {
 describe("holding", () => {
   const find = (items: string[], query: string) => holding(items, query, (item) => item);
 
-  it("takes those that hold the words as stored over those that only read that way", () => {
-    expect(find(["a  b", "a b c"], "a b")).toEqual(["a b c"]);
-  });
-
-  it("else takes those that read that way, spacing collapsed on both sides", () => {
+  it("matches on collapsed spacing on both sides, however either is stored", () => {
+    expect(find(["a  b", "a b c"], "a b")).toEqual(["a  b", "a b c"]);
     expect(find(["a \n b", "ab"], "a  b")).toEqual(["a \n b"]);
     expect(find(["ab"], "a b")).toEqual([]);
+  });
+
+  it("does not trim what is at the ends of either", () => {
+    expect(find(["buttermilk", "buy milk", "milk"], " milk")).toEqual(["buy milk"]);
+    expect(find(["milkshake", "milk powder"], "milk\n")).toEqual(["milk powder"]);
+    expect(find(["milk\n"], "milk ")).toEqual(["milk\n"]);
+  });
+
+  it.each(["", " ", "  ", "\n\t"])("matches nothing for a query of %j", (query) => {
+    expect(find(["a b", " ", ""], query)).toEqual([]);
   });
 });

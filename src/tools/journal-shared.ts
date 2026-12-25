@@ -1,7 +1,7 @@
 import { deltaPlainText } from "../rich-text.js";
 import type { JournalStop, PlaceData, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
-import { nonEmpty, oneLine, holding } from "../guards.js";
+import { nonEmpty, oneLine, holding, cannotPick } from "../guards.js";
 
 /** A located journal stop: its index in the stops array plus the stop itself. */
 export interface StopMatch {
@@ -75,11 +75,9 @@ export function findTripPlaces(trip: TripPlan, query: string): PlaceData[] {
   }
   for (const { stop } of getJournalStops(trip)) collect(stop.place);
   const all = [...byKey.values()];
-  const exact = all.filter((p) => fold(p.name) === q);
-  if (exact.length > 0) return exact;
-  // Its whole name as a reply showed it, before any that only contains what was given
-  const shown = all.filter((p) => oneLine(fold(p.name)) === q);
-  return shown.length > 0 ? shown : holding(all, q, (p) => fold(p.name));
+  // A whole name before those that only contain it, both as replies show them
+  const whole = all.filter((p) => oneLine(fold(p.name)) === oneLine(q));
+  return whole.length > 0 ? whole : holding(all, q, (p) => fold(p.name));
 }
 
 /**
@@ -123,4 +121,19 @@ export function formatStopCandidateList(matches: StopMatch[], limit = 10): strin
     .join("\n");
   const suffix = matches.length > limit ? `\n  (${String(matches.length - limit)} more…)` : "";
   return `${lines}${suffix}`;
+}
+
+/** What to add to a list of stops of which one cannot be picked: a date is all that narrows. */
+export function cannotPickStop(matches: StopMatch[]): string {
+  return cannotPick(
+    matches,
+    ({ stop }) => fold(stop.title ?? ""),
+    ({ stop }, other) => stopDate(stop) !== "" && stopDate(other.stop) !== stopDate(stop),
+  );
+}
+
+/** The same for places: a whole name is taken first, so only two that read the same are stuck. */
+export function cannotPickPlace(places: PlaceData[]): string {
+  const name = (place: PlaceData) => oneLine(fold(place.name));
+  return cannotPick(places, name, (wanted, other) => name(wanted) !== name(other));
 }

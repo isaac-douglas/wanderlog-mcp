@@ -24,13 +24,38 @@ export function titleText(title: string | null | undefined): string {
   return oneLine(title ?? "") || "(untitled)";
 }
 
+/** Spacing as a reply shows it, but with what is at the ends kept. */
+const collapsed = (text: string): string => text.replace(/\s+/g, " ");
+
 /**
- * Those of `items` whose text holds `query` as stored, else as a reply shows it, with
- * spacing collapsed on both sides. A caller's folding of case goes on both before this.
+ * Those of `items` whose text holds `query`, spacing collapsed on both sides, so that one
+ * stored as typed is never taken over one that only reads that way. A blank query names
+ * nothing. A caller's folding of case goes on both before this.
  */
 export function holding<T>(items: T[], query: string, textOf: (item: T) => string): T[] {
-  const find = (spacing: (text: string) => string) =>
-    items.filter((item) => spacing(textOf(item)).includes(spacing(query)));
-  const stored = find((text) => text);
-  return stored.length > 0 ? stored : find(oneLine);
+  const wanted = collapsed(query);
+  if (wanted.trim() === "") return [];
+  return items.filter((item) => collapsed(textOf(item)).includes(wanted));
+}
+
+/**
+ * A sentence for a list of matches, if one of them cannot be picked: another holds all of its
+ * text, and `toldApart` finds nothing by which a call could leave that one out.
+ */
+export function cannotPick<T>(
+  matches: T[],
+  textOf: (item: T) => string,
+  toldApart: (wanted: T, other: T) => boolean,
+): string {
+  const stuck = matches.some((wanted) =>
+    matches.some(
+      (other) =>
+        other !== wanted &&
+        !toldApart(wanted, other) &&
+        holding([other], oneLine(textOf(wanted)), textOf).length > 0,
+    ),
+  );
+  return stuck
+    ? " Some of these read too much alike to be picked here: change those on wanderlog.com."
+    : "";
 }

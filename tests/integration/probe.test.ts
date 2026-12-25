@@ -588,18 +588,27 @@ describe.runIf(asked)("Whether a hotel search shows the account's currency (live
       return;
     }
     const other = before === "EUR" ? "GBP" : "EUR";
-    let during = "(not searched)";
+    let during = "unknown";
     try {
       await setTestCurrency(other);
       during = await shown();
+    } catch {
+      // The error could quote the server, so it is not logged
     } finally {
-      await withBackoff(() => setTestCurrency(before));
-      const restored = await shown();
+      // Even after a refusal: the preference may have been taken all the same
+      let restored = "unknown";
+      try {
+        await withBackoff(() => setTestCurrency(before));
+        restored = await shown();
+      } catch {
+        report("g", `the test account's currency may be left at ${other}, not ${before}`);
+      }
+      const answered = during !== "unknown" && restored !== "unknown";
       report(
         "g",
         `search without currency: ${before}; after setting ${other}: ${during}; ` +
           `after setting ${before} again: ${restored}; follows the preference: ` +
-          String(during === other && restored === before),
+          (answered ? String(during === other && restored === before) : "unknown"),
       );
     }
   });

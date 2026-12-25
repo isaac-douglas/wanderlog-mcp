@@ -4,7 +4,12 @@ import type { AppContext } from "../context.js";
 import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { JournalStop } from "../types.js";
-import { findStopMatches, formatStop, formatStopCandidateList } from "./journal-shared.js";
+import {
+  findStopMatches,
+  formatStop,
+  formatStopCandidateList,
+  cannotPickStop,
+} from "./journal-shared.js";
 import { missingContainer, submitOp, requireDate, requireTime } from "./shared.js";
 import { errorResult, runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
 import { defined, titleText } from "../guards.js";
@@ -155,7 +160,7 @@ export async function editJournal(ctx: AppContext, args: Args): Promise<ToolResu
         if (matches.length > 1) {
           return {
             response: errorResult(
-              `"${args.title}" matches ${String(matches.length)} journal stops:\n${formatStopCandidateList(matches)}\n\nRe-call with a more specific title, or add a date filter to pick one.`,
+              `"${args.title}" matches ${String(matches.length)} journal stops:\n${formatStopCandidateList(matches)}\n\nRe-call with a more specific title, or add a date filter to pick one.${cannotPickStop(matches)}`,
             ),
           };
         }

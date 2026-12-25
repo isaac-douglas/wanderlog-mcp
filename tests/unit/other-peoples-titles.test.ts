@@ -267,18 +267,6 @@ describe("a name typed as it was shown", () => {
     expect(result.text).not.toMatch(/No (matching|journal|expenses)|not found/i);
   });
 
-  it("finds the heading spelled exactly before one that only reads the same", async () => {
-    const trip = spacedTrip();
-    must(trip.itinerary.sections[S.sights]).heading = SHOWN;
-    const w = await toolWorld(trip);
-
-    const result = await w.call("wanderlog_delete_section", { trip_key: KEY, section: SHOWN });
-
-    expect(result.isError, result.text).toBe(false);
-    expect(w.fake.trip(KEY).itinerary.sections.map((s) => s.heading)).toContain(SPACED);
-    expect(w.fake.trip(KEY).itinerary.sections.map((s) => s.heading)).not.toContain(SHOWN);
-  });
-
   it("is refused as a new heading where one already reads that way", async () => {
     const w = await toolWorld(spacedTrip());
 
@@ -319,10 +307,14 @@ function stayedAt(...names: string[]): TripPlan {
 
 describe("a journal place or heading that only reads like another", () => {
   it.each([
-    [["Food Court", "Food  Court"], "Food Court"],
-    [["Food  Court", "Food Court Annex"], "Food  Court"],
+    // Both read as what was typed, so neither is taken over the other
+    [
+      ["Food Court", "Food  Court"],
+      ["Food Court", "Food  Court"],
+    ],
+    [["Food  Court", "Food Court Annex"], ["Food  Court"]],
   ])("is taken by its whole name among %j", (names, expected) => {
-    expect(findTripPlaces(stayedAt(...names), "food court").map((p) => p.name)).toEqual([expected]);
+    expect(findTripPlaces(stayedAt(...names), "food court").map((p) => p.name)).toEqual(expected);
   });
 
   it("is not merged with a heading that differs by its dash", async () => {
@@ -351,5 +343,161 @@ describe("a journal place or heading that only reads like another", () => {
     const result = await w.call("wanderlog_delete_section", { trip_key: KEY, section: "Walks" });
 
     expect(result.isError, result.text).toBe(true);
+  });
+});
+
+describe("two places of the trip whose names read the same", () => {
+  it("are listed by add_journal, which says no name picks either", async () => {
+    const trip = lisbonTrip();
+    const places = trip.itinerary.sections
+      .flatMap((section) => section.blocks)
+      .filter((block) => block.type === "place") as unknown as { place: { name: string } }[];
+    must(places[0]).place.name = "Food Court";
+    must(places[1]).place.name = "Food  Court";
+    const w = await toolWorld(trip);
+
+    const result = await w.call("wanderlog_add_journal", { trip_key: KEY, place: "Food Court" });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("matches 2 places");
+    expect(result.text).toContain("read too much alike to be picked here");
+    expect(w.fake.ops).toEqual([]);
+  });
+});
+
+describe("two lists that read the same", () => {
+  it.each([
+    ["wanderlog_delete_section", { section: SHOWN }],
+    ["wanderlog_delete_section", { section: SPACED }],
+    ["wanderlog_update_section", { section: SHOWN, heading: "Meals" }],
+    ["wanderlog_reorder_sections", { section: SHOWN, position: 1 }],
+    ["wanderlog_add_note", { text: "x", section: SHOWN }],
+    ["wanderlog_add_checklist", { items: ["x"], section: SHOWN }],
+    ["wanderlog_add_place", { place: "Time Out Market", section: SHOWN }],
+    ["wanderlog_add_section", { heading: "Later", after_section: SHOWN }],
+    ["wanderlog_set_checklist_item", { item: "wine", section: SHOWN }],
+    ["wanderlog_move_block", { block: "Castle", target_section: SHOWN, position: 1 }],
+    ["wanderlog_move_place", { place_ref: "Castle", target_section: SHOWN }],
+  ])("are ambiguous to %s with %j, though one is stored as typed", async (tool, args) => {
+    const trip = spacedTrip();
+    must(trip.itinerary.sections[S.sights]).heading = SHOWN;
+    const w = await toolWorld(trip);
+
+    const result = await w.call(tool, { trip_key: KEY, ...args });
+
+    expect(result.isError, result.text).toBe(true);
+    expect(result.text).toMatch(/ambiguous|matches 2 sections/);
+    expect(w.fake.ops).toEqual([]);
+  });
+});
+
+describe("a blank reference", () => {
+  it.each([
+    ["wanderlog_remove_note", { text: " " }],
+    ["wanderlog_remove_expense", { description: " " }],
+    ["wanderlog_edit_expense", { description: "  ", new_amount: 1 }],
+    ["wanderlog_remove_journal", { title: " " }],
+    ["wanderlog_edit_journal", { title: "\n", new_title: "x" }],
+    ["wanderlog_set_checklist_item", { item: " " }],
+    ["wanderlog_set_checklist_item", { item: "wine", checklist: " " }],
+    ["wanderlog_remove_place", { place_ref: " " }],
+  ])("picks nothing for %s with %j", async (tool, args) => {
+    const trip = spacedTrip();
+    must(trip.itinerary.sections[S.food]).heading = "";
+    const w = await toolWorld(trip);
+
+    const result = await w.call(tool, { trip_key: KEY, ...args });
+
+    expect(result.isError, result.text).toBe(true);
+    expect(w.fake.ops).toEqual([]);
+  });
+});
+
+const note = (id: number, value: string) => ({
+  id,
+  type: "note",
+  text: { ops: [{ insert: `${value}\n` }] },
+});
+
+/** Pairs where one stored spelling would fit what was typed and the other only reads so. */
+function alikeTrip(): TripPlan {
+  const trip = lisbonTrip();
+  const { sections } = trip.itinerary;
+  must(sections[S.day2]).blocks = [note(971, "Buy milk")];
+  must(sections[S.day3]).blocks = [note(972, "Buy  milk")];
+  const list = (id: number, title: string, item: string) => ({
+    id,
+    type: "checklist",
+    title,
+    items: [{ id: id + 100, checked: false, text: { ops: [{ insert: `${item}\n` }] } }],
+  });
+  must(sections[S.food]).blocks = [list(973, "Cellar", "Red  wine")];
+  must(sections[S.sights]).blocks = [list(974, "Table", "Red wine glasses")];
+  const [expense] = must(must(trip.itinerary.budget).expenses);
+  must(trip.itinerary.budget).expenses = [
+    { ...must(expense), id: 975, description: "Taxi  home", date: "2026-05-03" },
+    { ...must(expense), id: 976, description: "Taxi home late", date: "2026-05-04" },
+  ];
+  const [stop] = must(must(trip.itinerary.journal).stops);
+  must(trip.itinerary.journal).stops = [
+    { ...must(stop), id: 977, title: "Food  Hall", dateTime: "2026-05-03T10:00" },
+    { ...must(stop), id: 978, title: "Food Hall Annex", dateTime: "2026-05-04T10:00" },
+  ];
+  return trip;
+}
+
+describe("names of which one is stored as typed and another only reads so", () => {
+  it.each([
+    ["wanderlog_remove_note", { text: "Buy milk" }, { day: "2026-05-05" }],
+    ["wanderlog_remove_expense", { description: "Taxi home" }, { date: "2026-05-03" }],
+    ["wanderlog_remove_journal", { title: "Food Hall" }, { date: "2026-05-03" }],
+    ["wanderlog_set_checklist_item", { item: "Red wine", remove: true }, { checklist: "Cellar" }],
+  ])("are listed by %s with %j, and reached with %j", async (tool, args, filter) => {
+    const w = await toolWorld(alikeTrip());
+
+    const listed = await w.call(tool, { trip_key: KEY, ...args });
+
+    expect(listed.isError, listed.text).toBe(true);
+    expect(listed.text).toMatch(/matches 2 /);
+    for (const value of Object.values(filter)) {
+      if (value !== "2026-05-05") expect(listed.text).toContain(value);
+    }
+    expect(w.fake.ops).toEqual([]);
+
+    const picked = await w.call(tool, { trip_key: KEY, ...args, ...filter });
+    expect(picked.isError, picked.text).toBe(false);
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  it("says which day each note is in", async () => {
+    const w = await toolWorld(alikeTrip());
+
+    const { text } = await w.call("wanderlog_remove_note", { trip_key: KEY, text: "Buy milk" });
+
+    expect(text).toBe(
+      `"Buy milk" matches 2 notes:\n  1. "Buy milk" (day 2026-05-04)\n  2. "Buy  milk" (day 2026-05-05)\n\nCall again with a more specific substring to identify the one you want, or add 'day'.`,
+    );
+  });
+
+  it.each([
+    ["wanderlog_remove_note", { text: "Buy milk" }],
+    ["wanderlog_remove_expense", { description: "Taxi home" }],
+    ["wanderlog_remove_journal", { title: "Food Hall" }],
+    ["wanderlog_set_checklist_item", { item: "Red wine" }],
+  ])("says so when %s with %j has no way to pick one", async (tool, args) => {
+    const trip = alikeTrip();
+    // Everything that could tell them apart made the same
+    const { sections } = trip.itinerary;
+    must(sections[S.day2]).blocks.push(...must(sections[S.day3]).blocks.splice(0));
+    must(sections[S.food]).blocks.push(...must(sections[S.sights]).blocks.splice(0));
+    const [cellar, table] = must(sections[S.food]).blocks as { title?: string }[];
+    must(table).title = must(cellar).title ?? "";
+    must(must(trip.itinerary.budget).expenses?.[1]).date = "2026-05-03";
+    must(must(trip.itinerary.journal).stops?.[1]).dateTime = "2026-05-03T10:00";
+    const w = await toolWorld(trip);
+
+    const { text } = await w.call(tool, { trip_key: KEY, ...args });
+
+    expect(text).toContain("read too much alike to be picked here");
   });
 });
