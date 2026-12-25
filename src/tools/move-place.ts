@@ -107,7 +107,7 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
         };
       }
 
-      if (!sameSection) checkMayLeave(source.section, sourceBlock, target.section);
+      checkMayLeave(source.section, sourceBlock, target.section);
 
       const ops: Json0Op[] = sameSection
         ? [

@@ -114,6 +114,17 @@ describe("a day's own note counts as content", () => {
     expect((await shorten(w)).text).toContain('2026-05-05: 1 block(s), its own note "Fly home"');
   });
 
+  it("counts an image in it", async () => {
+    const trip = lisbonTrip();
+    must(trip.itinerary.sections[S.day3]).text = {
+      ops: [{ insert: { image: "https://example.com/a.png" } }, { insert: "\n" }],
+    };
+    const w = await startWorld(trip);
+
+    expect((await shorten(w)).text).toContain('2026-05-05: its own note ""');
+    expect(w.fake.ops).toEqual([]);
+  });
+
   it.each([text("\n"), { ops: [] }])("is nothing when it says nothing: %j", async (empty) => {
     const trip = lisbonTrip();
     must(trip.itinerary.sections[S.day3]).text = empty;
@@ -136,6 +147,32 @@ describe("small things", () => {
     const result = await call(w, "wanderlog_set_checklist_item", { item: "Only", remove: true });
 
     expect(result.text).toContain("no items or title left");
+  });
+
+  it("shows what is left of an untitled checklist", async () => {
+    const trip = lisbonTrip();
+    blocksOf(trip, S.food).push({
+      id: 800,
+      type: "checklist",
+      items: [
+        { id: 801, text: text("Gone\n") },
+        { id: 802, text: text("Stays\n") },
+      ],
+    });
+    const w = await startWorld(trip);
+
+    const result = await call(w, "wanderlog_set_checklist_item", { item: "Gone", remove: true });
+
+    expect(result.text).toMatch(/It now reads: \[ \] Stays$/);
+  });
+
+  it("says nothing of the sort while a title is left", async () => {
+    const w = await startWorld(lisbonTrip());
+    await call(w, "wanderlog_set_checklist_item", { item: "camera", remove: true });
+
+    const result = await call(w, "wanderlog_set_checklist_item", { item: "transit", remove: true });
+
+    expect(result.text).toMatch(/It now reads: \(no items\)$/);
   });
 
   it("moves a note out of a booking list", async () => {
