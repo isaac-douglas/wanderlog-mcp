@@ -153,8 +153,9 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
     const text = result.changed
       ? `Updated flight in "${result.tripTitle}" · ${result.label}.`
       : `Flight ${result.label} in "${result.tripTitle}" already has those values; nothing changed.`;
-    const notes = result.changed && args.notes !== undefined;
-    return textResult(notes ? `${text} Notes now: "${quoted(args.notes ?? "")}"` : text);
+    const { notes } = args;
+    if (!result.changed || notes === undefined) return textResult(text);
+    return textResult(`${text} Notes now: "${quoted(notes)}"`);
   });
 }
 

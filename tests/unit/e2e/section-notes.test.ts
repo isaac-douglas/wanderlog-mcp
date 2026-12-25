@@ -138,3 +138,54 @@ describe("a list's or day's own note", () => {
     },
   );
 });
+
+it("sends a named day's note to wanderlog_rename_day", async () => {
+  const trip = lisbonTrip();
+  must(trip.itinerary.sections[S.day2]).heading = "Sintra";
+  const w = await startWorld(trip);
+
+  const result = await call(w, "wanderlog_update_section", { section: "Sintra", note: "x" });
+
+  expect(result.text).toContain(
+    "Day sections are changed with wanderlog_rename_day, which also takes 'note'. Nothing was changed.",
+  );
+  expect(w.fake.ops).toEqual([]);
+});
+
+describe("annotating a place with what it already has", () => {
+  const annotate = (w: World, args: Record<string, unknown>) =>
+    call(w, "wanderlog_annotate_place", { place: "Belem Tower", ...args });
+  const same = { note: "Buy tickets online", start_time: "14:00", end_time: "15:00" };
+
+  it.each<[Record<string, unknown>, string]>([
+    [same, "note"],
+    [{ start_time: "14:00" }, "time"],
+    [{ end_time: "15:00" }, "time"],
+  ])("sends nothing for %j", async (args, what) => {
+    const w = await startWorld(lisbonTrip());
+
+    const result = await annotate(w, args);
+
+    expect(result.text).toBe(
+      `Nothing changed: Belem Tower in "Lisbon Getaway" already has that ${what}.`,
+    );
+    expect(result.isError).toBe(false);
+    expect(w.fake.ops).toEqual([]);
+  });
+
+  it.each([
+    { note: "**Buy** tickets online" },
+    { start_time: "13:00" },
+    { end_time: "16:00" },
+    { ...same, start_time: "13:00" },
+    { ...same, end_time: "16:00" },
+    { ...same, note: "Other" },
+  ])("writes %j", async (args) => {
+    const w = await startWorld(lisbonTrip());
+
+    const result = await annotate(w, args);
+
+    expect(result.text).toContain("Updated Belem Tower");
+    expect(w.fake.ops.length).toBeGreaterThan(0);
+  });
+});

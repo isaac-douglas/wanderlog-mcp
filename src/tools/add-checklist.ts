@@ -4,7 +4,7 @@ import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import { defined } from "../guards.js";
 import type { Json0Op } from "../ot/apply.js";
 import { deltaPlainText } from "../rich-text.js";
-import { type ChecklistItem, isChecklistBlock, type TripPlan } from "../types.js";
+import { type Block, type ChecklistItem, isChecklistBlock, type TripPlan } from "../types.js";
 import {
   blockInsertionIndex,
   blockName,
@@ -104,12 +104,12 @@ function findChecklist(trip: TripPlan, args: Args, existing: string) {
       isChecklistBlock(block) ? [{ section, sectionIndex, block, blockIndex }] : [],
     );
   });
-  const titled = all.filter(({ block }) => flat(block.title ?? "") === wanted);
+  const titled = all.filter(({ block }) => block.title && flat(block.title) === wanted);
   const found = titled.length
     ? titled
     : all.filter(({ block }) =>
-        [block.title ?? "", ...block.items.map((item) => deltaPlainText(item.text))].some((text) =>
-          flat(text).includes(wanted),
+        [block.title, ...block.items.map((item) => deltaPlainText(item.text))].some(
+          (text) => text && flat(text).includes(wanted),
         ),
       );
   const [first] = found;
@@ -164,7 +164,7 @@ async function addItems(
     const path = ["itinerary", "sections", found.sectionIndex, "blocks", found.blockIndex, "items"];
     const name = blockName(block);
     await submit(added.map((item, i) => ({ p: [...path, at + i], li: item })));
-    const now = checklistText(findBlockById(entry.snapshot, block.id)?.block);
+    const now = checklistText(defined(findBlockById(entry.snapshot, block.id)).block);
     return `Added ${String(added.length)} items to ${name} in ${describeSection(section)} of "${trip.title}". It now reads: ${now}`;
   });
   return textResult(text);
@@ -196,7 +196,7 @@ export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolRes
       return {
         targetLabel: target.label,
         tripTitle: trip.title,
-        reads: checklistText(findBlockById(entry.snapshot, block["id"] as number)?.block),
+        reads: checklistText(block as unknown as Block),
       };
     });
 

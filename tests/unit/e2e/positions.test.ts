@@ -258,3 +258,115 @@ it("says when the place shown under our name has no address", async () => {
 
   expect(result.text).toContain('Added Ours (Google\'s "Spot", no address) to places to visit');
 });
+
+describe("naming a checklist and its items", () => {
+  const add = (w: World, existing: string, extra: Record<string, unknown> = {}) =>
+    call(w, "wanderlog_add_checklist", { existing, items: ["A", "B"], ...extra });
+
+  it("ignores case and spacing, and keeps the order of what is added", async () => {
+    const trip = twoChecklists();
+    (must(trip.itinerary.sections[S.day2]).blocks.at(-1) as ChecklistBlock).title = "Day one bag";
+    const w = await startWorld(trip);
+
+    await add(w, "  DAY   One ", { position: "before  TRANSIT card" });
+
+    expect(items(w).map(([text]) => text)).toEqual([
+      "A\n",
+      "B\n",
+      "Buy transit card\n",
+      "Charge camera\n",
+    ]);
+  });
+
+  it("prefers the item with the whole text", async () => {
+    const trip = lisbonTrip();
+    const list = must(trip.itinerary.sections[S.day1]).blocks.at(-1) as ChecklistBlock;
+    list.items.push({ id: 3, text: { ops: [{ insert: "Camera\n" }] } });
+    const w = await startWorld(trip);
+
+    await add(w, "Day one", { position: "before camera" });
+
+    expect(items(w).map(([text]) => text)).toEqual([
+      "Buy transit card\n",
+      "Charge camera\n",
+      "A\n",
+      "B\n",
+      "Camera\n",
+    ]);
+  });
+
+  it("says how to narrow a choice", async () => {
+    const trip = lisbonTrip();
+    for (let id = 900; id < 906; id++) {
+      must(trip.itinerary.sections[S.food]).blocks.push({
+        id,
+        type: "checklist",
+        title: "Bag",
+        items: [],
+      });
+    }
+    const w = await startWorld(trip);
+
+    const many = await add(w, "bag");
+    const item = await add(w, "Day one", { position: "after Narnia" });
+
+    expect(many.text).toContain(
+      '"bag" matches 6 checklists, and nothing was changed:\n  1. checklist "Bag" in',
+    );
+    expect(many.text).toContain('\n  2. checklist "Bag" in');
+    expect(many.text).not.toContain("6. ");
+    expect(many.text).toContain(
+      "Call again with its whole title or a piece of an item only it has, or add 'day' or 'section'.",
+    );
+    expect(item.text).toContain("Name one of its items by a piece of its text.");
+  });
+});
+
+it("writes nothing when the named item is not in every place the new one goes", async () => {
+  const w = await world();
+
+  const result = await call(w, "wanderlog_add_place", {
+    place_id: "pid-time-out-market",
+    day: "day 1",
+    section: "Food",
+    position: "before Belem",
+  });
+
+  expect(result.isError).toBe(true);
+  expect(w.fake.ops).toEqual([]);
+});
+
+it("shows an already ticked item on one line", async () => {
+  const trip = lisbonTrip();
+  const list = must(trip.itinerary.sections[S.day1]).blocks.at(-1) as ChecklistBlock;
+  must(list.items[1]).text = { ops: [{ insert: "Charge   camera\n" }] };
+  const w = await startWorld(trip);
+
+  const result = await call(w, "wanderlog_set_checklist_item", { item: "camera" });
+
+  expect(result.text).toContain('"Charge camera" is already ticked');
+});
+
+it("matches an item's words whole, not run together", async () => {
+  const w = await world();
+  const add = (existing: string) => call(w, "wanderlog_add_checklist", { existing, items: ["x"] });
+
+  expect((await add("Dayone")).text).toContain("Checklist 'Dayone' not found");
+  const trip = must(w.fake.trips.get(KEY)).doc;
+  const list = must(trip.itinerary.sections[S.day1]).blocks.at(-1) as ChecklistBlock;
+  list.title = "Straße";
+  w.ctx.tripCache.clear();
+  w.ctx.pool.closeAll();
+  expect((await add("strasse")).isError).toBe(true);
+});
+
+it("quotes a removed item of sixty characters whole", async () => {
+  const trip = lisbonTrip();
+  const list = must(trip.itinerary.sections[S.day1]).blocks.at(-1) as ChecklistBlock;
+  must(list.items[0]).text = { ops: [{ insert: `${"e".repeat(60)}\n` }] };
+  const w = await startWorld(trip);
+
+  const result = await call(w, "wanderlog_set_checklist_item", { item: "eee", remove: true });
+
+  expect(result.text).toContain(`Removed "${"e".repeat(60)}" from`);
+});

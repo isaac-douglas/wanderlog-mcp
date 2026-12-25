@@ -191,7 +191,7 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
         ) as ChecklistBlock;
         const blockId = block.id;
         await submit([{ p: [...path, target.itemIndex], ld: block.items[target.itemIndex] }]);
-        const left = checklistText(findBlockById(entry.snapshot, blockId)?.block);
+        const left = checklistText(defined(findBlockById(entry.snapshot, blockId)).block);
         return {
           response: textResult(
             `Removed "${flat(target.itemText)}" from the checklist in ${target.location} of "${trip.title}". It now reads: ${left}`,
@@ -226,9 +226,10 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
       changed: boolean;
     };
     const state = checked ? "ticked" : "unticked";
+    const shown = quoted(target.itemText.replace(/\s+/g, " "));
     const text = changed
-      ? `Marked "${quoted(target.itemText.replace(/\s+/g, " "))}" as ${state} in ${target.location} of "${tripTitle}".`
-      : `"${quoted(target.itemText.replace(/\s+/g, " "))}" is already ${state} in ${target.location} of "${tripTitle}". No change made.`;
+      ? `Marked "${shown}" as ${state} in ${target.location} of "${tripTitle}".`
+      : `"${shown}" is already ${state} in ${target.location} of "${tripTitle}". No change made.`;
     return textResult(text);
   });
 }

@@ -94,7 +94,7 @@ function candidatesFor(trip: TripPlan, ref: string): PlaceRefMatch[] {
   const prefix = KIND_PREFIX.exec(ref.trim());
   if (prefix) {
     const rest = `${prefix[1] ?? ""}${ref.trim().slice(prefix[0].length)}`;
-    return textMatches(trip, rest, prefix[2]?.toLowerCase());
+    return textMatches(trip, rest, defined(prefix[2]).toLowerCase());
   }
   const named = resolvePlaceRef(trip, ref);
   if (named.kind === "unique") return [named.match];
@@ -161,8 +161,8 @@ export function insertionIndex(
       `Unknown position "${given}". Use 'first', 'last', 'before <item>' or 'after <item>'. Nothing was changed.`,
     );
   }
-  const [, side = "", ref = ""] = beside;
-  return indexOf(ref) + (side.toLowerCase() === "after" ? 1 : 0);
+  const after = defined(beside[1]).toLowerCase() === "after";
+  return indexOf(defined(beside[2])) + (after ? 1 : 0);
 }
 
 /** Where `position` puts a new block in the section with `sectionId`. */
@@ -180,8 +180,8 @@ export function blockInsertionIndex(
 }
 
 /** A checklist's items as quoted back. */
-export function checklistText(block: Block | undefined): string {
-  if (!block || !isChecklistBlock(block) || block.items.length === 0) return "(no items)";
+export function checklistText(block: Block): string {
+  if (!isChecklistBlock(block) || block.items.length === 0) return "(no items)";
   const lines = block.items.map(
     (item) => `${item.checked === true ? "[x]" : "[ ]"} ${flat(deltaPlainText(item.text))}`,
   );
