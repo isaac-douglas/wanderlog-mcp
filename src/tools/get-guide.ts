@@ -47,7 +47,7 @@ export async function getGuide(ctx: AppContext, args: GetGuideArgs): Promise<Too
     }
     const trip = await ctx.rest.getGuideContent(args.guide_key);
     const day = args.day ? resolveDay(trip, args.day) : undefined;
-    const text = formatTrip(trip, args.response_format ?? "concise", day, "guide");
+    const text = formatTrip(trip, args.response_format ?? "concise", day, true);
     return textResult(`${STRANGERS_TEXT}\n\n${text}`);
   });
 }

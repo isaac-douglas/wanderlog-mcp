@@ -770,7 +770,7 @@ describe("search_guides with what Wanderlog leaves out or writes oddly", () => {
     const result = await show({ ...guide, ...fields });
 
     expect(result.isError).toBe(false);
-    expect(result.text).toContain("\n1. (untitled)\n   by unknown");
+    expect(result.text).toContain("\n1. (untitled)\n   by unknown\n");
   });
 
   it("keeps the distinction, edit date and place names to their lines", async () => {

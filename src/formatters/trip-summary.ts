@@ -52,17 +52,17 @@ export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat)
     .join("\n\n");
 }
 
-/** 'guide' is someone else's published trip, whose key and id are not the reader's to use. */
+/** A guide is someone else's published trip, whose key and id are not the reader's to use. */
 export function formatTrip(
   trip: TripPlan,
   format: ResponseFormat,
   dayFilter?: Section,
-  source: "own" | "guide" = "own",
+  isGuide = false,
 ): string {
   const omitted = new Omitted();
   if (dayFilter) return formatDay(trip, dayFilter, format, omitted) + omittedNotice(omitted);
 
-  const parts: string[] = [formatTripHeader(trip, format, source)];
+  const parts: string[] = [formatTripHeader(trip, format, isGuide)];
 
   for (const section of trip.itinerary.sections) {
     const rendered = renderSection(section, format, omitted);
@@ -168,12 +168,12 @@ function sectionDefaultHeading(section: Section): string {
 }
 
 // The forwarding address is left to its own tool: whoever has it can add to the trip
-function formatTripHeader(trip: TripPlan, format: ResponseFormat, source: "own" | "guide"): string {
+function formatTripHeader(trip: TripPlan, format: ResponseFormat, isGuide: boolean): string {
   const dates = `${trip.startDate} → ${trip.endDate}`;
   const base = `${trip.title} · ${dates} · ${counted(trip.days, "day")} · ${counted(trip.placeCount, "place")}`;
   if (format === "concise") return base;
 
-  const ids = source === "own" ? [`Key: ${trip.key}`, `ID: ${String(trip.id)}`] : [];
+  const ids = isGuide ? [] : [`Key: ${trip.key}`, `ID: ${String(trip.id)}`];
   const extras: string[] = [base, ...ids, `Privacy: ${trip.privacy}`];
   const contributorNames = trip.contributors?.map((c) => c.username).join(", ");
   if (contributorNames) extras.push(`Contributors: ${contributorNames}`);

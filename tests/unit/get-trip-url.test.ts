@@ -42,6 +42,7 @@ describe("pickKey with keys that can't be trusted", () => {
     for (const value of ["  ", edit, ` ${String(edit)} `]) {
       expect(pickKey({ ...queenstownTrip, [field]: value }, mode)).toBeUndefined();
     }
+    expect(pickKey({ ...queenstownTrip, editKey: "e", [field]: "e" }, mode)).toBeUndefined();
     // The trip's own key edits too, whatever the edit key says
     const trip = { ...queenstownTrip, key: "own", [field]: "own" };
     expect(pickKey(trip, mode)).toBeUndefined();

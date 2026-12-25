@@ -106,7 +106,7 @@ describe("getGuide output", () => {
     const { result } = await read({ guide_key: "abc", response_format: "detailed" });
 
     expect(result).toEqual(
-      success(`${NOTICE}${formatTrip(lisbonTrip(), "detailed", undefined, "guide")}`),
+      success(`${NOTICE}${formatTrip(lisbonTrip(), "detailed", undefined, true)}`),
     );
   });
 

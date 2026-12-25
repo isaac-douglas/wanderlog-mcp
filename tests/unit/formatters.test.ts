@@ -689,7 +689,7 @@ describe("formatTrip – whole output", () => {
   it("leaves a guide's key and id out, as they are not the reader's to use", () => {
     const contributors = [{ id: 1, username: "ann" }];
 
-    expect(formatTrip(tripOf([], { contributors }), "detailed", undefined, "guide")).toBe(
+    expect(formatTrip(tripOf([], { contributors }), "detailed", undefined, true)).toBe(
       `${header}\nPrivacy: private\nContributors: ann`,
     );
   });
