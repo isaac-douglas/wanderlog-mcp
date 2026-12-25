@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defined, nonEmpty, titleText } from "../../src/guards.js";
+import { defined, nonEmpty, titleText, holding } from "../../src/guards.js";
 
 describe("defined", () => {
   it("returns any value that is there, falsy ones included", () => {
@@ -37,5 +37,18 @@ describe("titleText", () => {
 
   it.each([undefined, null, "", " \n "])("names a title of %j as untitled", (title) => {
     expect(titleText(title)).toBe("(untitled)");
+  });
+});
+
+describe("holding", () => {
+  const find = (items: string[], query: string) => holding(items, query, (item) => item);
+
+  it("takes those that hold the words as stored over those that only read that way", () => {
+    expect(find(["a  b", "a b c"], "a b")).toEqual(["a b c"]);
+  });
+
+  it("else takes those that read that way, spacing collapsed on both sides", () => {
+    expect(find(["a \n b", "ab"], "a  b")).toEqual(["a \n b"]);
+    expect(find(["ab"], "a b")).toEqual([]);
   });
 });

@@ -224,17 +224,13 @@ export function nthOf<T extends Filed>(candidates: T[], position: number | "last
 
 /** A block as listed among candidates: its name, and what tells it from its like. */
 export function describeBlock(block: Block): string {
-  return oneLine(blockParts(block));
-}
-
-function blockParts(block: Block): string {
   if (isPlaceBlock(block)) {
     const { checkIn, checkOut } = block.hotel ?? {};
     const stay = [
       checkIn ? `check-in ${checkIn}` : "",
       checkOut ? `check-out ${checkOut}` : "",
     ].filter(Boolean);
-    const name = block.place.name || "(unnamed place)";
+    const name = oneLine(block.place.name ?? "") || "(unnamed place)";
     return stay.length > 0 ? `${name} (${stay.join(", ")})` : name;
   }
   // A flight with no code is already called "flight"
@@ -254,18 +250,18 @@ function describeLeg(
   to: TransitBlock["arrive"],
 ): string {
   const kind = block.type === "rentalCar" ? "rental car" : block.type;
-  const places = `${from?.place?.name ?? "?"} → ${to?.place?.name ?? "?"}`;
+  const places = `${oneLine(from?.place?.name ?? "?")} → ${oneLine(to?.place?.name ?? "?")}`;
   const when = [from?.date, from?.time].filter(Boolean).join(" ");
-  return `${carrier ? `${carrier} ` : ""}${kind} ${places}${when ? ` ${when}` : ""}`;
+  return `${carrier ? `${oneLine(carrier)} ` : ""}${kind} ${places}${when ? ` ${when}` : ""}`;
 }
 
 /** Human-readable flight label, e.g. "UA 3553 EWR → YYZ 2027-01-28 07:45". */
 export function describeFlight(block: FlightBlock): string {
-  const airline = block.flightInfo?.airline?.iata ?? block.flightInfo?.airline?.name ?? "";
+  const airline = oneLine(block.flightInfo?.airline?.iata ?? block.flightInfo?.airline?.name ?? "");
   const number = block.flightInfo?.number != null ? String(block.flightInfo.number) : "";
   const code = [airline, number].filter(Boolean).join(" ") || "flight";
   const from = block.depart?.airport?.iata ?? "?";
   const to = block.arrive?.airport?.iata ?? "?";
   const when = [block.depart?.date, block.depart?.time].filter(Boolean).join(" ");
-  return oneLine(`${code} ${from} → ${to}${when ? ` ${when}` : ""}`);
+  return `${code} ${from} → ${to}${when ? ` ${when}` : ""}`;
 }

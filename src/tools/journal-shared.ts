@@ -74,10 +74,12 @@ export function findTripPlaces(trip: TripPlan, query: string): PlaceData[] {
     }
   }
   for (const { stop } of getJournalStops(trip)) collect(stop.place);
-  const matches = holding([...byKey.values()], q, (p) => fold(p.name));
-  const exact = matches.filter((p) => fold(p.name) === q);
-  const shown = exact.length > 0 ? exact : matches.filter((p) => oneLine(fold(p.name)) === q);
-  return shown.length > 0 ? shown : matches;
+  const all = [...byKey.values()];
+  const exact = all.filter((p) => fold(p.name) === q);
+  if (exact.length > 0) return exact;
+  // Its whole name as a reply showed it, before any that only contains what was given
+  const shown = all.filter((p) => oneLine(fold(p.name)) === q);
+  return shown.length > 0 ? shown : holding(all, q, (p) => fold(p.name));
 }
 
 /**

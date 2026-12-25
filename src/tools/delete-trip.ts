@@ -70,8 +70,8 @@ export async function deleteTrip(ctx: AppContext, args: Args): Promise<ToolResul
       );
     }
     // Compared as shown, which is all a caller has seen of it
-    const confirmed = oneLine(args.confirm_title);
-    if (confirmed === "" || confirmed !== titleText(trip.title)) {
+    // A blank one collapses to "", which no title does: a missing one is "(untitled)"
+    if (oneLine(args.confirm_title) !== titleText(trip.title)) {
       throw new WanderlogValidationError("confirm_title does not match the trip's current title.", {
         hint: `The trip is titled "${titleText(trip.title)}". Pass that exact string as confirm_title to proceed.`,
       });
