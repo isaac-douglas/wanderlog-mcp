@@ -1,7 +1,7 @@
 import { deltaPlainText } from "../rich-text.js";
 import type { JournalStop, PlaceData, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
-import { nonEmpty, oneLine, holding, cannotPick } from "../guards.js";
+import { nonEmpty, oneLine, holding, cannotPick, defined } from "../guards.js";
 
 /** A located journal stop: its index in the stops array plus the stop itself. */
 export interface StopMatch {
@@ -127,7 +127,7 @@ export function formatStopCandidateList(matches: StopMatch[], limit = 10): strin
 export function cannotPickStop(matches: StopMatch[]): string {
   return cannotPick(
     matches,
-    ({ stop }) => fold(stop.title ?? ""),
+    ({ stop }) => fold(defined(stop.title)),
     ({ stop }, other) => stopDate(stop) !== "" && stopDate(other.stop) !== stopDate(stop),
   );
 }

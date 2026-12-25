@@ -111,7 +111,7 @@ const REMOVERS: [
 describe.each(REMOVERS)("%s by random names", (tool, argument, put, left, more) => {
   it("removes only what alone fits the reference", { timeout: 60_000 }, async () => {
     let removed = 0;
-    for (let round = 0; round < 80; round++) {
+    for (let round = 0; round < 300; round++) {
       // Item text is trimmed before it is matched
       const stored = [name(), name(), name()];
       const names = tool.endsWith("item") ? stored.map((each) => each.trim()) : stored;

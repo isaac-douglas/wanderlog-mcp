@@ -1,5 +1,5 @@
 import type { Expense, TripPlan } from "../types.js";
-import { nonEmpty, oneLine, holding, cannotPick } from "../guards.js";
+import { nonEmpty, oneLine, holding, cannotPick, defined } from "../guards.js";
 
 /** A located expense: the live array index plus the expense object itself. */
 export interface ExpenseMatch {
@@ -81,7 +81,7 @@ export function cannotPickExpense(matches: ExpenseMatch[]): string {
   ];
   return cannotPick(
     matches,
-    ({ expense }) => (expense.description ?? "").toLowerCase(),
+    ({ expense }) => defined(expense.description).toLowerCase(),
     (wanted, other) => {
       const others = filters(other);
       return filters(wanted).some((value, i) => Boolean(value) && value !== others[i]);

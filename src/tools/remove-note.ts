@@ -80,7 +80,7 @@ export function findNoteMatches(trip: TripPlan, query: string, day?: string): No
 }
 
 function dayOf(trip: TripPlan, { sectionIndex }: NoteMatch): string | null | undefined {
-  return trip.itinerary.sections[sectionIndex]?.date;
+  return defined(trip.itinerary.sections[sectionIndex]).date;
 }
 
 function notePreview(plainText: string): string {
