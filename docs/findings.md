@@ -70,6 +70,7 @@ What proves what:
 - **A copy older than the trip is known to be** (by the ack, the log or anything heard before) settles nothing, either way: an old copy lacks what was added and also what was removed from it. It is asked for again, and if it stays old the answer is "could not confirm". Without an ack, a change that is not there is looked for twice, 750 ms apart.
 - A missing write is sent once more only on the word of a readable log, and only if what it relies on is unchanged (`reanchorOps`). Without a log, a copy behind its own writes looks like a lost write, so the answer is "could not confirm". The resend keeps the first `src` and `seq`, so a ShareDB server drops it if the edit is there after all; once the log shows the edit was taken and the trip lacks it, it goes as a new one, or it would only be acked again.
 - A connection lost while waiting to retry counts as an unknown outcome.
+- "Wanderlog did not save this change" is said only after an ack, whose version the copy without it has reached. A send never acked ends as done or "could not confirm". A rejection is Wanderlog's own word and is passed on, with advice to look first when the log cannot be read or others' changes stand in the way of a retry.
 
 In sharedb 9.0.0 (`lib/agent.js`, read, not observed live) a fetch with `v` is answered by one `op` frame for each op since `v` (ours included) and then `{a:"f", c, d}`; without `v` by `{a:"f", c, d, data:{v, data}}`; a failure by the request echoed with `error`.
 
@@ -79,7 +80,7 @@ Not caught:
 
 - A write lost from, or doubled in, the stored snapshot while the log looks right and nobody else is writing (an `it.fails` test). Fetching without `v` after every write would catch it and costs the whole trip each time: decide once the live test shows the price.
 - A snapshot and log that are both behind by more than the retries, after a lost ack, on a server that does not drop a repeated `(src, seq)`: the edit would be sent again and stored twice.
-- A rejected edit that did apply, when no log is available and the copy stays behind without anything showing it: reported as rejected.
+- A rejected edit that did apply, while the copy stays behind without anything showing it: reported as rejected (with advice to look first where the log cannot be read).
 
 Cost, measured against the fake on one machine: one more round trip for each write. Each write now sends two frames, so live rate limiting (never measured) may come sooner.
 

@@ -25,6 +25,16 @@ const unconfirmed = () =>
     LOOK_FIRST,
   );
 
+/** Wanderlog has applied ops it reported as rejected, and without the log only its word is left. */
+const rejectedSoLook = (rejection: unknown) => {
+  const { message, code } = rejection as WanderlogError;
+  return new WanderlogError(
+    message,
+    code,
+    "Check the trip with wanderlog_get_trip before trying again, in case the change was made all the same.",
+  );
+};
+
 const notSaved = () =>
   new WanderlogError(
     "Wanderlog did not save this change.",
@@ -143,12 +153,19 @@ export async function checkedSubmit(
     const [first] = mine;
     if (first && log?.some((logged) => logged.v > first.v)) throw unconfirmed();
     // A plain rejection, with nobody else writing, is an answer rather than an accident
-    if (failure?.rejected && !log?.length) throw failure.error;
+    if (failure?.rejected && !log?.length) {
+      throw log ? failure.error : rejectedSoLook(failure.error);
+    }
     // Without the log, a copy behind its own writes would look just like this
     if (!log) throw unconfirmed();
 
     const again = attempt < MAX_SENDS ? reanchorOps(before, ops, entry.snapshot) : undefined;
-    if (!again) throw failure?.rejected ? failure.error : notSaved();
+    if (!again) {
+      // Only an ack says which version must have the change, and so that a copy without it is
+      // not merely behind
+      if (!failure) throw notSaved();
+      throw failure.rejected ? rejectedSoLook(failure.error) : unconfirmed();
+    }
     ops = again;
     // Under the same identity, so that a server which has it after all does not apply it twice.
     // Once the log shows it was taken and the trip that it is not there, that would only get

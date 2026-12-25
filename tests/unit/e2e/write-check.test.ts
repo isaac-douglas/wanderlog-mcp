@@ -133,14 +133,14 @@ describe("a write the server answers wrongly", () => {
     expect(w.fake.ops).toHaveLength(2);
   });
 
-  it("is reported as rejected although there is no log to read", async () => {
+  it("is reported as rejected, and worth a look, when there is no log to read", async () => {
     const w = await world();
     w.fake.fetchMode = "error";
     w.fake.rejectNextOp();
 
     expect(await addNote(w)).toEqual({
       isError: true,
-      text: "Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)",
+      text: "Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)\n\nCheck the trip with wanderlog_get_trip before trying again, in case the change was made all the same.",
     });
   });
 
@@ -190,12 +190,13 @@ describe("a write the server answers wrongly", () => {
     expect(w.fake.ops).toHaveLength(1);
   });
 
-  it("gives up after sending twice", async () => {
+  // Nothing was ever acked, so no read can prove that neither send will yet show up
+  it("gives up after sending twice, without saying which way it went", async () => {
     const w = await world();
     w.fake.dropOnNextOp({ applied: false });
     w.fake.dropOnNextOp({ applied: false });
 
-    expect(await addNote(w)).toEqual(notSaved);
+    expect(await addNote(w)).toEqual(unconfirmed);
 
     expect(w.fake.ops).toHaveLength(2);
     w.expectTrip(untouched);
@@ -217,8 +218,32 @@ describe("a write the server answers wrongly", () => {
         section: "Places to visit",
         position: 1,
       }),
-    ).toEqual(notSaved);
+    ).toEqual(unconfirmed);
 
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  // A rejection is Wanderlog's own word, so it is passed on, with advice to look
+  it("repeats a rejection when what it would change has changed", async () => {
+    const w = await world();
+    w.fake.editAsOtherClient(
+      KEY,
+      [{ p: ["itinerary", "sections", S.places, "blocks", 2], li: noteBlock(900, "Theirs\n") }],
+      0,
+    );
+    w.fake.rejectNextOp("Nope");
+
+    const result = await w.call("wanderlog_reorder_places", {
+      trip_key,
+      place_ref: "Aquarium",
+      section: "Places to visit",
+      position: 1,
+    });
+
+    expect(result).toEqual({
+      isError: true,
+      text: "Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)\n\nCheck the trip with wanderlog_get_trip before trying again, in case the change was made all the same.",
+    });
     expect(w.fake.ops).toHaveLength(1);
   });
 
