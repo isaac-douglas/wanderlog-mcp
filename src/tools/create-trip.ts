@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNetworkError, WanderlogValidationError } from "../errors.js";
 import { requireDate } from "./shared.js";
+import { counted } from "../formatters/trip-summary.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const createTripInputSchema = {
@@ -32,24 +33,10 @@ export const createTripInputSchema = {
 };
 
 export const createTripDescription = `
-Creates a new Wanderlog trip for the given destination and date range. The trip is created
-empty (no places yet) with one pre-generated day section per day in the range.
+Creates a new Wanderlog trip for the given destination and date range, with one empty day section
+per day. Returns the new trip's key.
 
-After creating a trip, populate each day using ALL of these tools together — places alone
-make a flat list, but notes and checklists are what make an itinerary actually useful:
-
-1. wanderlog_add_place — add attractions, restaurants, and activities
-2. wanderlog_add_note — add between places for transit directions, practical tips, time
-   warnings, or local recommendations (e.g. "Walk 10 min south along the river to the next
-   stop" or "Closed Mondays — check hours before visiting")
-3. wanderlog_add_hotel — add accommodation with check-in/check-out dates
-4. wanderlog_add_checklist — add a packing list to the trip, or per-day task lists
-   (e.g. "Day 1 prep: print tickets, charge camera, pack umbrella")
-
-A good itinerary has notes after most places — think of them as the connective tissue that
-turns a list of pins on a map into a real travel plan.
-
-Returns the new trip key so you can reference it in subsequent tool calls.
+The new trip has no places, notes, hotels or checklists. Add what the user asks for and no more.
 `.trim();
 
 interface Args {
@@ -106,14 +93,9 @@ export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResul
         (new Date(args.end_date).getTime() - new Date(args.start_date).getTime()) / 86_400_000,
       ) + 1;
     const text = [
-      `Created "${result.title}" for ${locationLabel}. Dates: ${args.start_date} → ${args.end_date} (${String(days)} days). Key: ${result.key}`,
+      `Created "${result.title}" for ${locationLabel}. Dates: ${args.start_date} → ${args.end_date} (${counted(days, "day")}). Key: ${result.key}`,
       ``,
-      `Now build the itinerary. For each day, follow this pattern:`,
-      `  1. wanderlog_add_place — add 3-5 places (attractions, food, activities)`,
-      `  2. wanderlog_add_note — add a note after each place with transit directions, practical tips, or local advice`,
-      `  3. wanderlog_add_checklist — add a day-specific task list if useful (e.g. "bring cash", "book ahead")`,
-      `Also call wanderlog_add_hotel for accommodation, and wanderlog_add_checklist (no day) for a packing list.`,
-      `A great itinerary interleaves places and notes — don't add all places first and skip the notes.`,
+      `It has no places yet. Add only what the user asks for.`,
     ].join("\n");
     return textResult(text);
   });

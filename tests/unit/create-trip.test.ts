@@ -29,16 +29,11 @@ const created = (where: string, rest = "(3 days). Key: newkey") =>
   [
     `Created "Trip to Lisbon" for ${where}. Dates: 2026-05-03 → 2026-05-05 ${rest}`,
     "",
-    "Now build the itinerary. For each day, follow this pattern:",
-    "  1. wanderlog_add_place — add 3-5 places (attractions, food, activities)",
-    "  2. wanderlog_add_note — add a note after each place with transit directions, practical tips, or local advice",
-    '  3. wanderlog_add_checklist — add a day-specific task list if useful (e.g. "bring cash", "book ahead")',
-    "Also call wanderlog_add_hotel for accommodation, and wanderlog_add_checklist (no day) for a packing list.",
-    "A great itinerary interleaves places and notes — don't add all places first and skip the notes.",
+    "It has no places yet. Add only what the user asks for.",
   ].join("\n");
 
 describe("create_trip", () => {
-  it("creates a private, untitled trip for the best match and says how to build it", async () => {
+  it("creates a private, untitled trip for the best match and asks for no edits nobody wanted", async () => {
     const world = setup([LISBON, { ...LISBON, id: 56, name: "Other" }]);
 
     const result = await createTrip(world.ctx, DATES);
@@ -102,8 +97,7 @@ describe("create_trip", () => {
 
     const result = await createTrip(world.ctx, { ...DATES, end_date: "2026-05-03" });
 
-    // "1 days" is a known cosmetic bug, so either wording will do
-    expect(reply(result).text).toMatch(/2026-05-03 → 2026-05-03 \(1 days?\)/);
+    expect(reply(result).text).toContain("2026-05-03 → 2026-05-03 (1 day). Key: newkey");
   });
 
   it("refuses an end before the start without searching", async () => {

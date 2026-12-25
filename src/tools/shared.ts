@@ -719,6 +719,19 @@ export function describeTimes(start: string | undefined, end: string | undefined
   return `${start}–${end}${overnight}`;
 }
 
+/** WANDERLOG_DEFAULT_CURRENCY, or USD. Only an argument goes through a schema. */
+export function configuredCurrency(ctx: AppContext): string {
+  const set = ctx.config.defaultCurrency?.trim();
+  if (!set) return "USD";
+  if (!/^[a-z]{3}$/i.test(set)) {
+    throw new WanderlogValidationError(
+      `WANDERLOG_DEFAULT_CURRENCY is "${set}", which is not a three-letter currency code`,
+      "Pass currency, or correct that setting.",
+    );
+  }
+  return set.toUpperCase();
+}
+
 /** Refuses a date that is given but is not one on the calendar. */
 export function requireDate(field: string, value: string | undefined): void {
   if (value === undefined || isValidDate(value)) return;

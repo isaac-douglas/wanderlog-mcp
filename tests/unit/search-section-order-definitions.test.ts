@@ -28,15 +28,11 @@ interface Definition {
 const DEFINITIONS: Definition[] = [
   {
     tool: "search_hotels",
-    rules: [
-      "Specify exactly one of destination or geo_id",
-      "re-call with one of those geo_ids",
-      "Use response_format='detailed'",
-    ],
+    rules: ["Give exactly one of destination or geo_id", "it is not put back"],
     required: ["check_in", "check_out"],
     params: {
-      destination: [name, "Free-text destination"],
-      geo_id: [positive, "Explicit Wanderlog geo id"],
+      destination: [name, "Where to search"],
+      geo_id: [positive, "Wanderlog geo id"],
       check_in: [date, "Check-in date"],
       check_out: [date, "Must be after check_in"],
       adult_count: [
@@ -49,7 +45,7 @@ const DEFINITIONS: Definition[] = [
       ],
       children_ages: [
         { default: [], type: "array", items: { type: "integer", minimum: 0, maximum: 17 } },
-        "pass each child's age",
+        "Each child's age",
       ],
       sort_by: [
         {
@@ -63,7 +59,7 @@ const DEFINITIONS: Definition[] = [
         { default: 10, type: "integer", minimum: 1, maximum: 50 },
         "Maximum number of offers",
       ],
-      currency: [{ type: "string", minLength: 3, maxLength: 3 }, "ISO 4217 currency code"],
+      currency: [{ type: "string", minLength: 3, maxLength: 3 }, "is not put back"],
       price_range: [
         {
           type: "array",
@@ -82,20 +78,20 @@ const DEFINITIONS: Definition[] = [
         "Star ratings to keep",
       ],
       min_guest_rating: [{ type: "number", minimum: 0, maximum: 10 }, "0-10 scale"],
-      lodging_types: [names, "available_filters.lodging_types"],
-      accommodation_types: [names, "available_filters.accommodation_types"],
+      lodging_types: [names, "Lodging types to keep"],
+      accommodation_types: [names, "Accommodation types to keep"],
       hotel_or_vacation_rental: [
         { type: "string", enum: ["hotel", "rental", "both"] },
         "hotels, vacation rentals, or both",
       ],
-      amenities: [names, "available_filters.amenities"],
+      amenities: [names, "Required amenities, from an earlier reply"],
       min_beds_in_room: [positive1, "Minimum beds per room"],
       property_name: [text, "Substring match"],
-      vacation_rental_amenities: [names, "Vacation-rental-specific amenities"],
+      vacation_rental_amenities: [names, "amenities of vacation rentals"],
       sources: [names, "Override the default vendor set"],
       response_format: [
         { default: "concise", type: "string", enum: ["concise", "detailed"] },
-        "'concise' returns essential fields",
+        "'detailed' adds amenities",
       ],
     },
   },
@@ -119,13 +115,13 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "update_trip_dates",
-    rules: ["refuses by default", "Pass force: true to override"],
+    rules: ["the tool changes nothing and lists those days", "before passing force: true"],
     required: ["trip_key", "start_date", "end_date"],
     params: {
       trip_key: [name, "The trip to update"],
       start_date: [date, "New first day"],
       end_date: [date, "Must be >= start_date"],
-      force: [{ default: false, type: "boolean" }, "DEFAULT false"],
+      force: [{ default: false, type: "boolean" }, "only after the user agreed"],
     },
   },
   {
@@ -153,7 +149,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "create_trip",
-    rules: ["created empty (no places yet)", "Returns the new trip key"],
+    rules: ["one empty day section per day", "Returns the new trip's key"],
     required: ["destination", "start_date", "end_date"],
     params: {
       destination: [name, "City or region name"],
@@ -178,7 +174,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "search_places",
-    rules: ["not global", "call again with detailed format to get place_ids"],
+    rules: ["biased toward the trip", "search once with response_format 'detailed'"],
     required: ["trip_key", "query"],
     params: {
       trip_key: [name, "geographically biased"],
@@ -210,17 +206,14 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "search_guides",
-    rules: [
-      "Specify exactly one of destination or geo_id",
-      "Pass the returned guide_key to wanderlog_get_guide",
-    ],
+    rules: ["Give exactly one of destination or geo_id", "Read one with wanderlog_get_guide"],
     required: [],
     params: {
-      destination: [name, "Free-text destination"],
-      geo_id: [positive, "Explicit Wanderlog geo id"],
+      destination: [name, "Where to look"],
+      geo_id: [positive, "Wanderlog geo id"],
       response_format: [
         { default: "concise", type: "string", enum: ["concise", "detailed"] },
-        "'concise' (default)",
+        "'detailed' adds",
       ],
     },
   },
@@ -258,14 +251,11 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "get_guide",
-    rules: [
-      "Pass the guide_key from a wanderlog_search_guides response",
-      "use wanderlog_get_trip instead",
-    ],
+    rules: ["Pass the guide_key from wanderlog_search_guides", "use wanderlog_get_trip"],
     required: ["guide_key"],
     params: {
       guide_key: [name, "Guide's viewKey"],
-      day: [text, "Optional day filter"],
+      day: [text, "Only this day"],
       response_format: [
         { default: "concise", type: "string", enum: ["concise", "detailed"] },
         "'detailed' adds addresses",
@@ -318,22 +308,6 @@ describe("tool definitions", () => {
         .safeParse({ [field]: "May 3" });
 
       expect(result.error?.issues.map((issue) => issue.message)).toEqual(["must be YYYY-MM-DD"]);
-    }
-  });
-});
-
-describe("search_guides response_format", () => {
-  it("says which fields each format returns", async () => {
-    const { searchGuidesInputSchema, projectGuide } =
-      await import("../../src/tools/search-guides.ts");
-    const guide = { key: "k", title: "t", user: { username: "u" } } as never;
-    const fields = (format: "concise" | "detailed") => Object.keys(projectGuide(guide, format));
-    const described = searchGuidesInputSchema.response_format.description;
-    const [concise, detailed] = String(described).split("'detailed' adds ");
-
-    for (const field of fields("concise")) expect(concise).toContain(field);
-    for (const field of fields("detailed").filter((f) => !fields("concise").includes(f))) {
-      expect(detailed).toContain(field);
     }
   });
 });

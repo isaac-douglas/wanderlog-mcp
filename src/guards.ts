@@ -13,3 +13,8 @@ export function defined<T>(value: T | null | undefined): T {
 export function nonEmpty(value: string | null | undefined): string | undefined {
   return value === "" ? undefined : (value ?? undefined);
 }
+
+/** Text from elsewhere on one line, so that it can't pass itself off as other lines. */
+export function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}

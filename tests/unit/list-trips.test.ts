@@ -13,12 +13,12 @@ describe("listTrips", () => {
     });
   });
 
-  it("gives ids and the forwarding address when detailed", async () => {
+  it("gives ids, but no forwarding address, when detailed", async () => {
     const w = await toolWorld();
     const result = await w.call("wanderlog_list_trips", { response_format: "detailed" });
     expect(result).toEqual(
       ok(
-        "Title:    Lisbon Getaway\nKey:      lisbontripkey\nID:       1234\nDates:    2026-05-03 → 2026-05-05\nPlaces:   5\nEmail:    trip+1234@wanderlog.com\nOwner:    traveller\nEdited:   2026-04-02T00:00:00Z",
+        "Title:    Lisbon Getaway\nKey:      lisbontripkey\nID:       1234\nDates:    2026-05-03 → 2026-05-05\nPlaces:   5\nOwner:    traveller\nEdited:   2026-04-02T00:00:00Z",
       ),
     );
   });

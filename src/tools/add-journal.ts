@@ -21,7 +21,7 @@ export const addJournalInputSchema = {
     .string()
     .min(1)
     .describe(
-      "The place this journal stop is about (e.g. 'Marina Bay Sands', 'Gardens by the Bay'). Reuses a matching place already in the trip; if none matches, you'll be prompted to add it to the itinerary first (or pass allow_new_place).",
+      "The place this stop is about (e.g. 'Gardens by the Bay'). A matching place already in the trip is reused.",
     ),
   title: z.string().min(1).optional().describe("Title for the stop. Defaults to the place name."),
   text: z
@@ -32,7 +32,9 @@ export const addJournalInputSchema = {
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "must be YYYY-MM-DD")
     .optional()
-    .describe("Date of the stop, YYYY-MM-DD. Defaults to today."),
+    .describe(
+      "Date of the stop, YYYY-MM-DD. Defaults to the day the trip schedules the place, else today.",
+    ),
   time: z
     .string()
     .regex(/^\d{2}:\d{2}$/, "must be HH:mm")
@@ -42,18 +44,17 @@ export const addJournalInputSchema = {
     .boolean()
     .optional()
     .describe(
-      "Set true to journal a place that isn't in your itinerary — it's searched and added as a new (unplanned) place. Leave unset to be prompted instead.",
+      "Journal a place that isn't in the trip, searching for it, without adding it to the itinerary. Pass true only after the user agreed.",
     ),
 };
 
 export const addJournalDescription = `
-Adds a stop to a Wanderlog trip's journal (travelogue). A stop pins a place with a date/time and
-an optional text entry, and appears in the trip's journal timeline.
+Adds a stop to a Wanderlog trip's journal (travelogue): a place with a date, a time and optionally
+some text.
 
-Place handling: the tool first reuses a place already in the trip (an itinerary place or an
-existing journal stop) that matches the name. If the place isn't in the trip yet, it does NOT
-add it silently — it returns a prompt suggesting you add it to the itinerary first
-(wanderlog_add_place), or re-call with allow_new_place: true to journal it as a new place.
+A place already in the trip that matches the name is reused. Otherwise nothing is added. Ask the
+user before either adding the place to the trip (wanderlog_add_place) or passing
+allow_new_place: true.
 `.trim();
 
 interface Args {
@@ -135,7 +136,7 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
       if (existing.length === 0 && !args.allow_new_place) {
         return {
           response: errorResult(
-            `"${args.place}" isn't a place in "${trip.title}" yet. Add it to the trip first with wanderlog_add_place and then journal it, or re-call wanderlog_add_journal with allow_new_place: true to add it as a new (unplanned) journal place.`,
+            `"${args.place}" isn't a place in "${trip.title}" yet, so nothing was added. Ask the user which they want: add it to the trip with wanderlog_add_place and then journal it, or journal it without adding it to the itinerary (wanderlog_add_journal with allow_new_place: true).`,
           ),
         };
       }

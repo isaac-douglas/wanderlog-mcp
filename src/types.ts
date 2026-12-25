@@ -466,7 +466,8 @@ export interface LodgingSearchResponse {
 
 export interface HotelDeal {
   vendor: string;
-  price: number;
+  price: number | null;
+  currency: string;
   url: string;
   free_cancellation: boolean;
   member_deal: boolean;
@@ -477,8 +478,9 @@ export interface HotelOffer {
   url: string;
   rating: number | null;
   rating_count: number | null;
-  price_min: number;
-  price_max: number;
+  /** Of the prices in `currency`; null when the offer has none. */
+  price_min: number | null;
+  price_max: number | null;
   currency: string;
   location: { lat: number; lng: number };
   thumbnail: string | null;

@@ -258,11 +258,12 @@ describe("refusal wording", () => {
 });
 
 describe("add_expense defaults", () => {
-  it("is in US dollars and uncategorised unless told otherwise", () => {
+  it("is uncategorised, with the currency left to the server's setting, unless told otherwise", () => {
     const parsed = z
       .object(addExpense.addExpenseInputSchema)
       .parse({ trip_key: "k", amount: 1, description: "d" });
 
-    expect(parsed).toMatchObject({ currency: "USD", category: "other" });
+    expect(parsed).toMatchObject({ category: "other" });
+    expect(parsed).not.toHaveProperty("currency");
   });
 });

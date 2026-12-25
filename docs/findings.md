@@ -192,3 +192,18 @@ Cost: a clean write sends two frames (`op`, `f`), up to four if the fetch is thr
 ## Bugs found while covering bookings, budget and journal tools (marked `it.fails`)
 
 ## Bugs found while covering search, section and ordering tools (marked `it.fails`)
+
+## Tool results stay text, without structuredContent (decided 2026-12-25)
+
+No tool declares an `outputSchema`; search_hotels and search_guides answer in plain text. Why:
+
+- With an `outputSchema`, every successful result must carry matching `structuredContent`, which server and client validate. Wanderlog's replies are unchecked, so a strict schema could turn a read that works today into an error.
+- The spec (2025-11-25) says the same JSON should also be returned as text, and the schemas join the tool list, so this costs size twice over.
+- User reports say Claude Code sends the model the `structuredContent` instead of the text (anthropics/claude-code#103809, closed without a maintainer's answer). A third-party report (blockscout/mcp-server#324) says Claude Desktop chat reads only `content`. We found no official statement either way.
+- Nothing consumes the results as data today.
+
+Revisit if a program or an MCP Apps view needs them: search_hotels and search_guides first (`findHotels` and `findGuides` already return the data), then list_trips, search_places, list_expenses and list_journal. Write tools and get_trip would gain little.
+
+## search_hotels and the currency preference (2026-12-25)
+
+`currency` is applied by `POST /api/sessionStore {key: "currencyPreference"}`, which outlasts the search. No request that reads the old value is known, so it is not put back; the description and the reply say so. If that POST itself times out or fails in Wanderlog, it may still have taken effect, and the reply says the preference may have been changed. Not confirmed live: whether the website shows the changed preference, and whether a search without it returns prices in the preference (if so, a search made first would reveal the old value, and it could be restored).

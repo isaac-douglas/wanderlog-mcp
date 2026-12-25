@@ -35,7 +35,6 @@ describe("place, note, checklist and trip tool metadata", () => {
   it.each<[string, string, unknown]>([
     ["get_trip", "response_format", "concise"],
     ["list_trips", "response_format", "concise"],
-    ["get_trip_url", "mode", "edit"],
     ["set_checklist_item", "checked", true],
   ])("tells the agent what %s assumes for %s", async (name, param, value) => {
     const w = await startWorld();

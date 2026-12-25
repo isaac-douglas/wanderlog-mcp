@@ -1,15 +1,17 @@
+import { WanderlogAuthError, WanderlogError, WanderlogNetworkError } from "../../src/errors.ts";
 import { describe, expect, it, vi } from "vitest";
 import {
   aggregateFacets,
   buildSearchBody,
   pollSearch,
   projectOffer,
+  findHotels,
   searchHotels,
 } from "../../src/tools/search-hotels.ts";
-import type { HotelSearchResult, LodgingOffer } from "../../src/types.ts";
+import type { LodgingOffer } from "../../src/types.ts";
 import type { AppContext } from "../../src/context.ts";
 import { must } from "../support/must.ts";
-import { failure, reply } from "../support/tool-context.ts";
+import { failure, reply, success } from "../support/tool-context.ts";
 
 const GEO = {
   geo_id: 80,
@@ -460,7 +462,7 @@ describe("searchHotels (handler)", () => {
     expect(res.isError).toBe(true);
   });
 
-  it("returns JSON with offers, geo, and facets for a successful search", async () => {
+  it("finds offers, geo, and facets for a successful search", async () => {
     const offer: LodgingOffer = {
       lodging: {
         id: { type: "google", lodgingId: "x" },
@@ -492,14 +494,12 @@ describe("searchHotels (handler)", () => {
         ]),
       searchLodgings: () => Promise.resolve({ isComplete: true, offers: [offer] }),
     });
-    const res = await searchHotels(ctx, {
+    const parsed = await findHotels(ctx, {
       destination: "Pattaya",
       check_in: "2026-06-01",
       check_out: "2026-06-03",
       limit: 5,
     });
-    expect(res.isError).toBeUndefined();
-    const parsed = JSON.parse(must(res.content[0]).text) as HotelSearchResult;
     expect(parsed.geo.geo_id).toBe(80);
     expect(parsed.offers).toHaveLength(1);
     expect(must(parsed.offers[0]).name).toBe("Hotel Pattaya");
@@ -534,13 +534,13 @@ describe("searchHotels (handler)", () => {
         }),
       searchLodgings: () => Promise.resolve({ isComplete: true, offers }),
     });
-    const res = await searchHotels(ctx, {
+    const parsed = await findHotels(ctx, {
       geo_id: 80,
       check_in: "2026-06-01",
       check_out: "2026-06-03",
       limit: 5,
     });
-    const parsed = JSON.parse(must(res.content[0]).text) as HotelSearchResult;
+
     expect(parsed.total_results).toBe(25);
     expect(parsed.returned).toBe(5);
     expect(parsed.offers).toHaveLength(5);
@@ -584,14 +584,14 @@ describe("searchHotels (handler)", () => {
         return Promise.resolve();
       },
     });
-    const res = await searchHotels(ctx, {
+    const parsed = await findHotels(ctx, {
       geo_id: 80,
       check_in: "2026-06-01",
       check_out: "2026-06-03",
     });
     // No explicit currency => never touch the global session preference.
     expect(calls).toEqual([]);
-    const parsed = JSON.parse(must(res.content[0]).text) as HotelSearchResult;
+
     // With no offers and no config default, the response label falls back to USD.
     expect(parsed.currency).toBe("USD");
   });
@@ -629,13 +629,13 @@ describe("searchHotels (handler)", () => {
           ],
         }),
     });
-    const res = await searchHotels(ctx, {
+    const parsed = await findHotels(ctx, {
       geo_id: 80,
       check_in: "2026-06-01",
       check_out: "2026-06-03",
     });
     expect(calls).toEqual([]);
-    const parsed = JSON.parse(must(res.content[0]).text) as HotelSearchResult;
+
     expect(parsed.currency).toBe("THB");
   });
 
@@ -671,33 +671,20 @@ describe("searchHotels (handler)", () => {
       searchLodgings: () => Promise.resolve({ isComplete: true, offers: [offer] }),
     });
 
-    const detailed = await searchHotels(ctx, {
-      geo_id: 80,
-      check_in: "2026-06-01",
-      check_out: "2026-06-03",
-      response_format: "detailed",
-    });
-    const detailedJson = JSON.parse(must(detailed.content[0]).text) as HotelSearchResult;
-    expect(must(detailedJson.offers[0]).amenities).toEqual(["pool", "wifi"]);
-    expect(must(detailedJson.offers[0]).hotel_class).toBe(5);
-    expect(must(detailedJson.offers[0]).lodging_type).toBe("hotel");
-    expect(must(detailedJson.offers[0]).accommodation_type).toBe("entire_place");
-    expect(must(detailedJson.offers[0]).thumbnail).toBe("thumb");
+    const stay = { geo_id: 80, check_in: "2026-06-01", check_out: "2026-06-03" };
+    const lines = async (format?: "detailed") =>
+      reply(await searchHotels(ctx, { ...stay, response_format: format })).text.split("\n");
+    const detail = [
+      "   5-star · hotel · entire_place",
+      "   Amenities: pool, wifi",
+      "   Photo: thumb",
+    ];
 
-    const concise = await searchHotels(ctx, {
-      geo_id: 80,
-      check_in: "2026-06-01",
-      check_out: "2026-06-03",
-    });
-    const conciseJson = JSON.parse(must(concise.content[0]).text) as HotelSearchResult;
-    expect(must(conciseJson.offers[0]).amenities).toBeUndefined();
-    expect(must(conciseJson.offers[0]).hotel_class).toBeUndefined();
-    expect(must(conciseJson.offers[0]).lodging_type).toBeUndefined();
-    expect(must(conciseJson.offers[0]).accommodation_type).toBeUndefined();
-    expect(must(conciseJson.offers[0]).thumbnail).toBeUndefined();
-    // Essentials still present:
-    expect(must(conciseJson.offers[0]).name).toBe("Hotel Pattaya");
-    expect(must(conciseJson.offers[0]).deals).toHaveLength(1);
+    const detailed = await lines("detailed");
+    const concise = await lines();
+
+    expect(detailed).toEqual(expect.arrayContaining(detail));
+    expect(concise).toEqual(detailed.filter((line) => !detail.includes(line)));
   });
 });
 
@@ -764,10 +751,10 @@ describe("search_hotels request and reply", () => {
   it("sends the defaults and reports an empty result in full", async () => {
     const { ctx, bodies } = searching();
 
-    const result = await searchHotels(ctx, { geo_id: 80, ...STAY });
+    const result = await findHotels(ctx, { geo_id: 80, ...STAY });
 
     expect(bodies).toEqual([PLAIN_BODY]);
-    expect(JSON.parse(must(result.content[0]).text)).toStrictEqual({
+    expect(result).toStrictEqual({
       geo: { geo_id: 80, name: "Pattaya", country: null, bounds: BOUNDS },
       alternative_geos: [],
       currency: "USD",
@@ -791,9 +778,9 @@ describe("search_hotels request and reply", () => {
     const offers = Array.from({ length: 11 }, (_, i) => makeOffer(String(i)));
     const { ctx } = searching([{ isComplete: true, offers }]);
 
-    const result = await searchHotels(ctx, { geo_id: 80, ...STAY });
+    const result = await findHotels(ctx, { geo_id: 80, ...STAY });
 
-    expect(JSON.parse(must(result.content[0]).text)).toMatchObject({
+    expect(result).toMatchObject({
       total_results: 11,
       returned: 10,
     });
@@ -815,30 +802,26 @@ describe("search_hotels request and reply", () => {
     };
     const { ctx } = searching();
 
-    const result = await searchHotels(ctx, { geo_id: 80, ...STAY, ...filters });
+    const result = await findHotels(ctx, { geo_id: 80, ...STAY, ...filters });
 
-    expect((JSON.parse(must(result.content[0]).text) as HotelSearchResult).applied_filters).toEqual(
-      filters,
-    );
+    expect(result.applied_filters).toEqual(filters);
   });
 
   it("leaves an empty property name out of the applied filters", async () => {
     const { ctx } = searching();
 
-    const result = await searchHotels(ctx, { geo_id: 80, ...STAY, property_name: "" });
+    const result = await findHotels(ctx, { geo_id: 80, ...STAY, property_name: "" });
 
-    expect((JSON.parse(must(result.content[0]).text) as HotelSearchResult).applied_filters).toEqual(
-      {},
-    );
+    expect(result.applied_filters).toEqual({});
   });
 
   it("labels an empty result with the configured currency", async () => {
     const { ctx } = searching();
     Object.assign(ctx.config, { defaultCurrency: "CHF" });
 
-    const result = await searchHotels(ctx, { geo_id: 80, ...STAY });
+    const result = await findHotels(ctx, { geo_id: 80, ...STAY });
 
-    expect((JSON.parse(must(result.content[0]).text) as HotelSearchResult).currency).toBe("CHF");
+    expect(result.currency).toBe("CHF");
   });
 
   it("asks again after 800 ms while the search is incomplete", async () => {
@@ -948,7 +931,14 @@ describe("offer projection edges", () => {
       location: { lat: 1, lng: 2 },
       thumbnail: null,
       deals: [
-        { vendor: "Google", price: 10, url: "u", free_cancellation: false, member_deal: false },
+        {
+          vendor: "Google",
+          price: 10,
+          currency: "USD",
+          url: "u",
+          free_cancellation: false,
+          member_deal: false,
+        },
       ],
       amenities: [],
       hotel_class: null,
@@ -967,13 +957,31 @@ describe("offer projection edges", () => {
   it.each([
     ["no rate field", bare("h1")],
     ["an empty rate list", bare("h1", { priceRates: [] })],
-  ])("rejects an offer with %s", (_case, offer) => {
-    expect(() => projectOffer(offer)).toThrow(
-      expect.objectContaining({
-        message: "Lodging offer h1 has no priceRate(s)",
-        code: "missing_price_rate",
-      }) as Error,
-    );
+  ])("keeps an offer with %s, without a price", (_case, offer) => {
+    expect(projectOffer(offer)).toMatchObject({
+      name: "h1",
+      price_min: null,
+      price_max: null,
+      url: "",
+      currency: "",
+      deals: [],
+    });
+  });
+
+  it("compares prices only within one currency", () => {
+    const offer = bare("x", {
+      priceRates: [
+        { ...rate(900, "First"), currencyCode: "THB" },
+        { ...rate(30, "Second"), currencyCode: "USD" },
+      ],
+    });
+
+    expect(projectOffer(offer)).toMatchObject({
+      url: "https://example.com/first",
+      currency: "THB",
+      price_min: 900,
+      price_max: 900,
+    });
   });
 });
 
@@ -1070,5 +1078,284 @@ describe("pollSearch waits", () => {
 
     expect(calls).toBe(0);
     expect(result).toEqual({ offers: [], complete: false });
+  });
+});
+
+describe("search_hotels as the assistant reads it", () => {
+  const lodging = (name: string, extra: object = {}) => ({
+    id: { type: "google" as const, lodgingId: name },
+    name,
+    location: { latitude: 1.5, longitude: 2 },
+    ...extra,
+  });
+  const offers: LodgingOffer[] = [
+    {
+      lodging: lodging("Sea\n2. View", {
+        rating: { source: "Google", value: 4.5 },
+        ratingCount: 1,
+        hotelClass: 4,
+        lodgingType: "hotel",
+        amenities: [{ name: "pool", category: null }],
+      }),
+      priceRates: [
+        { amount: 120, currencyCode: "EUR", site: "kayak", bookingUrl: "https://k" },
+        {
+          amount: 100,
+          currencyCode: "EUR",
+          site: "expedia",
+          bookingUrl: "https://e",
+          hasFreeCancellation: true,
+          hasMemberDeal: true,
+        },
+      ],
+    },
+    {
+      lodging: lodging("Plain"),
+      priceRate: { amount: 300, currencyCode: "EUR", site: "google", bookingUrl: "https://g" },
+    },
+  ];
+  const ctx = (extra: Partial<AppContext["rest"]> = {}) =>
+    handlerCtx({
+      geoAutocomplete: () =>
+        Promise.resolve([
+          {
+            id: 80,
+            name: "Pattaya",
+            countryName: "Thailand",
+            popularity: 9,
+            latitude: 0,
+            longitude: 0,
+            bounds: [1, 2, 3, 4],
+          },
+          { id: 81, name: "Pattaya Bay", latitude: 0, longitude: 0 },
+          { id: 82, name: "Pattani", latitude: 0, longitude: 0 },
+        ]),
+      searchLodgings: () => Promise.resolve({ isComplete: true, offers }),
+      setCurrencyPreference: () => Promise.resolve(),
+      ...extra,
+    });
+  const ARGS = { destination: "Pattaya", ...STAY };
+  const SET =
+    "This search set the currency preference of your Wanderlog login to EUR. It was not put back.";
+
+  it("lays out offers, cheapest vendor first, and the filters that would narrow them", async () => {
+    const result = reply(
+      await searchHotels(ctx(), {
+        ...ARGS,
+        hotel_classes: [4, 5],
+        min_guest_rating: 0,
+        limit: 5,
+      }),
+    );
+
+    expect(result).toEqual(
+      success(
+        [
+          "Pattaya, Thailand (geo_id 80) · 2026-06-01 → 2026-06-03",
+          "2 of 2 offers",
+          "Other matches for that name: Pattaya Bay (geo_id 81); Pattani (geo_id 82)",
+          "Filters applied: hotel_classes 4, 5; min_guest_rating 0",
+          "",
+          "1. Sea 2. View · rated 4.5 (1 review) · at 1.5,2",
+          "   - expedia EUR 100 (free cancellation, member deal): https://e",
+          "   - kayak EUR 120: https://k",
+          "",
+          "2. Plain · at 1.5,2",
+          "   - google EUR 300: https://g",
+          "",
+          "Filters for these results (offers with each):",
+          "  hotel_classes: 4 (1)",
+          "  amenities: pool (1)",
+          "  lodging_types: hotel (1)",
+          "  sources: kayak (1), expedia (1), google (1)",
+          "  price_range, in EUR: 120 to 300 (1), 300 or more (1)",
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("adds no detail lines for a property Wanderlog tells nothing more about", async () => {
+    const plain = ctx({
+      searchLodgings: () => Promise.resolve({ isComplete: true, offers: offers.slice(1) }),
+    });
+
+    const result = reply(
+      await searchHotels(plain, { ...ARGS, currency: "EUR", response_format: "detailed" }),
+    );
+
+    expect(result.text.split("\n\n")[1]).toBe(
+      "1. Plain · at 1.5,2\n   - google EUR 300: https://g",
+    );
+  });
+
+  it("finds hotels in a currency for a caller that asks to hear nothing of it", async () => {
+    const found = await findHotels(ctx(), { ...ARGS, currency: "EUR" });
+
+    expect(found.currency).toBe("EUR");
+  });
+
+  it("labels a price that arrives without a currency with the configured one", async () => {
+    const unlabelled = ctx({
+      searchLodgings: () =>
+        Promise.resolve({
+          isComplete: true,
+          offers: [
+            {
+              lodging: lodging("Bare"),
+              priceRate: { amount: 7, currencyCode: "", site: "google", bookingUrl: "https://g" },
+            },
+          ],
+        }),
+    });
+    Object.assign(unlabelled.config, { defaultCurrency: "chf" });
+
+    const result = reply(await searchHotels(unlabelled, ARGS));
+
+    expect(result.text).toContain("   - google CHF 7: https://g");
+    expect(result.text).toContain("price_range, in CHF: 7 or more (1)");
+  });
+
+  it("says when the search had not finished, and leaves empty parts out", async () => {
+    vi.useFakeTimers();
+    const unfinished = ctx({
+      searchLodgings: () => Promise.resolve({ isComplete: false, offers: [] }),
+    });
+
+    const done = searchHotels(unfinished, { ...ARGS, currency: "EUR" });
+    await vi.runAllTimersAsync();
+
+    expect(reply(await done)).toEqual(
+      success(
+        [
+          "Pattaya, Thailand (geo_id 80) · 2026-06-01 → 2026-06-03",
+          "0 of 0 offers (Wanderlog had not finished searching: asking again may find more)",
+          "Other matches for that name: Pattaya Bay (geo_id 81); Pattani (geo_id 82)",
+          "",
+          SET,
+        ].join("\n"),
+      ),
+    );
+    vi.useRealTimers();
+  });
+
+  it("says the currency was set even when the search then fails", async () => {
+    const failing = ctx({ searchLodgings: () => Promise.reject(new Error("socket hang up")) });
+
+    expect(reply(await searchHotels(failing, { ...ARGS, currency: "EUR" }))).toEqual(
+      failure(`Unexpected error: socket hang up\n\n${SET}`),
+    );
+  });
+
+  it.each([
+    ["refused it", new WanderlogError("Wanderlog refused it", "refused")],
+    ["turned it away unread", new WanderlogError("Slow down", "rate_limited")],
+    ["wants a new login", new WanderlogAuthError()],
+  ])("claims no change when Wanderlog %s", async (_how, error) => {
+    const refused = ctx({ setCurrencyPreference: () => Promise.reject(error) });
+
+    expect(reply(await searchHotels(refused, { ...ARGS, currency: "EUR" }))).toEqual(
+      failure(error.toUserMessage()),
+    );
+  });
+
+  const MAYBE =
+    "The currency preference of your Wanderlog login may have been changed to EUR: Wanderlog did not confirm it, and it is not put back.";
+
+  it.each([
+    ["the reply never came", new WanderlogNetworkError("timed out")],
+    ["its server failed", new WanderlogError("500", "upstream_error")],
+    ["something unforeseen broke", new Error("socket hang up")],
+  ])("says the currency may have changed when %s", async (_how, error) => {
+    const failing = ctx({ setCurrencyPreference: () => Promise.reject(error) });
+
+    const result = reply(await searchHotels(failing, { ...ARGS, currency: "EUR" }));
+
+    expect(result.isError).toBe(true);
+    expect(result.text.endsWith(`\n\n${MAYBE}`)).toBe(true);
+  });
+
+  const mixed: LodgingOffer[] = [
+    {
+      lodging: lodging("Mixed"),
+      priceRates: [
+        { amount: 900, currencyCode: "THB", site: "kayak", bookingUrl: "https://k" },
+        { amount: 30, currencyCode: "USD", site: "expedia", bookingUrl: "https://e" },
+      ],
+    },
+    { lodging: lodging("Unpriced") },
+    {
+      lodging: lodging("Half"),
+      priceRates: [
+        { amount: null as never, currencyCode: "USD", site: "google", bookingUrl: "https://g" },
+        { amount: 5, currencyCode: "USD", site: "kayak", bookingUrl: "https://k2" },
+      ],
+    },
+  ];
+
+  it("shows each price in its own currency, unsorted unless they compare", async () => {
+    const searched = ctx({
+      searchLodgings: () => Promise.resolve({ isComplete: true, offers: mixed }),
+    });
+
+    const result = reply(await searchHotels(searched, ARGS));
+
+    expect(result.text.split("\n\n").slice(1, 4)).toEqual([
+      "1. Mixed · at 1.5,2\n   - kayak THB 900: https://k\n   - expedia USD 30: https://e",
+      "2. Unpriced · at 1.5,2\n   no price",
+      "3. Half · at 1.5,2\n   - google no price: https://g\n   - kayak USD 5: https://k2",
+    ]);
+    // Price buckets across currencies would mean nothing
+    expect(result.text).not.toContain("price_range");
+  });
+
+  it("keeps everything Wanderlog's partners wrote to its own line", async () => {
+    const odd = "a\nb";
+    const said: LodgingOffer[] = [
+      {
+        lodging: lodging(odd, {
+          lodgingType: odd,
+          accommodationType: odd,
+          amenities: [{ name: odd, category: null }],
+          images: [{ url: "u", thumbnailUrl: odd }],
+        }),
+        priceRate: { amount: 1, currencyCode: odd, site: odd, bookingUrl: odd },
+      },
+    ];
+    const searched = ctx({
+      geoAutocomplete: () =>
+        Promise.resolve([
+          { id: 1, name: odd, countryName: odd, latitude: 0, longitude: 0, bounds: [1, 2, 3, 4] },
+          { id: 2, name: odd, latitude: 0, longitude: 0 },
+        ]),
+      searchLodgings: () => Promise.resolve({ isComplete: true, offers: said }),
+    });
+
+    const result = reply(await searchHotels(searched, { ...ARGS, response_format: "detailed" }));
+
+    expect(result.text).not.toMatch(/^b/m);
+    expect(result.text).toContain("   - a b a b 1: a b");
+  });
+
+  it.each(["rupees", "U$D"])(
+    "refuses a default currency of %j before searching",
+    async (configured) => {
+      const searched = ctx({
+        geoAutocomplete: () => Promise.reject(new Error("should not be asked")),
+      });
+      Object.assign(searched.config, { defaultCurrency: configured });
+
+      expect(reply(await searchHotels(searched, ARGS))).toEqual(
+        failure(
+          `WANDERLOG_DEFAULT_CURRENCY is "${configured}", which is not a three-letter currency code\n\nPass currency, or correct that setting.`,
+        ),
+      );
+    },
+  );
+
+  it("does not mind that setting when a currency is passed", async () => {
+    const searched = ctx();
+    Object.assign(searched.config, { defaultCurrency: "rupees" });
+
+    expect(reply(await searchHotels(searched, { ...ARGS, currency: "EUR" })).isError).toBe(false);
   });
 });

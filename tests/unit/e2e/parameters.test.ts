@@ -5,7 +5,6 @@ import type { TripPlan } from "../../../src/types.ts";
 import { OFFERS, PARAM_CASES, type ParamCase } from "./param-cases.ts";
 import { seed, TOOL_CASES } from "./tool-cases.ts";
 import { must } from "../../support/must.ts";
-import type { JsonReply } from "./param-cases.ts";
 
 /** TOOL_CASES (asserted in tools.test.ts) and PARAM_CASES, as one list of successful calls. */
 const CALLS: ParamCase[] = [
@@ -42,7 +41,7 @@ function outcome(c: ParamCase, world: World, result: { text: string; isError: bo
   const text = result.text.replace(/127\.0\.0\.1:\d+/g, "fake");
   return {
     isError: result.isError,
-    reply: c.pick && !result.isError ? c.pick(JSON.parse(text) as JsonReply) : text,
+    reply: text,
     trips: JSON.stringify(
       [...world.fake.trips.values()].map((trip) => trip.doc),
       (key, value: unknown) => (key === "id" && typeof value === "number" ? 0 : value),
@@ -66,7 +65,7 @@ it.each(rows)("%s does what its parameters say", async (_name, c) => {
   const { world, result } = await run(c, c.args);
 
   expect(result.isError, result.text).toBe(false);
-  expect(c.pick ? c.pick(JSON.parse(result.text) as JsonReply) : result.text).toEqual(c.reply);
+  expect(result.text).toEqual(c.reply);
   if (c.sent) expect(c.sent.read(world)).toEqual(c.sent.expected);
   world.expectTrip(before, c.change);
   if (c.change) await world.expectInSync(KEY);

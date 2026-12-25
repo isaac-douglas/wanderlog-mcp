@@ -21,21 +21,20 @@ export const updateTripDatesInputSchema = {
     .boolean()
     .default(false)
     .describe(
-      "If true, allows the update even when it would delete days that currently contain places. DEFAULT false — the tool refuses destructive removes with a helpful error listing what would be lost, so the user can move content first.",
+      "Delete days that have items on them too. Pass true only after the user agreed to lose those items.",
     ),
 };
 
 export const updateTripDatesDescription = `
-Changes the date range of an existing Wanderlog trip. Preserves content on days that remain
-in the new range (they're kept in place with their blocks intact), adds empty day sections for
-newly-included days, and removes day sections for days no longer in range.
+Changes a Wanderlog trip's date range. Days are matched by date: a day that stays in the range
+keeps what is on it, each new date gets an empty day, and days outside the range are deleted.
+So plans do not move with the dates, for example when a trip is put back a week.
 
-SAFETY: If the new range would delete days that currently contain places, notes or a note of their own, the tool
-refuses by default and returns a list of the content that would be lost. Pass force: true to
-override, or move the content to other days first.
+If a day to be deleted has places, notes, checklists or any other item on it, or a note of its
+own, the tool changes nothing and lists those days. Ask the user before passing force: true, or
+move the items first.
 
-Does not affect the Hotels, Flights, Transit, or Places-to-visit sections — only the
-per-day sections are added/removed.
+Only day sections are added or deleted; hotels, flights, transit, rental cars and lists stay.
 `.trim();
 
 interface Args {

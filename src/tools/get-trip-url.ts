@@ -1,60 +1,69 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { TripPlan } from "../types.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { nonEmpty } from "../guards.js";
 
 export const getTripUrlInputSchema = {
   trip_key: z.string().min(1).describe("The trip key from wanderlog_list_trips."),
   mode: z
     .enum(["edit", "view", "suggest"])
-    .default("edit")
+    .optional()
     .describe(
-      "Which link variant to return. 'edit' (default) is the primary link with full permissions. 'view' is a read-only share link. 'suggest' is a suggest-mode share link where collaborators can propose changes.",
+      "Omit for the view-only link. 'edit' lets anyone with the link change the trip; 'suggest' lets them propose changes.",
     ),
 };
 
 export const getTripUrlDescription = `
-Returns the wanderlog.com URL for a trip so the user can open it in a browser.
+Returns a wanderlog.com link to a trip, by default the view-only link.
 
-Three link variants are available via the mode parameter:
-  - edit    (default) — full-permission link for the owner
-  - view    — read-only link that's safe to share with anyone
-  - suggest — suggest-mode link where collaborators can propose changes
-
-If you don't know which mode the user wants, default to edit.
+Anyone with an edit link can change the trip: use mode 'edit' only when the user wants that.
 `.trim();
 
 interface Args {
   trip_key: string;
-  mode?: "edit" | "view" | "suggest" | undefined;
+  mode?: Mode | undefined;
 }
 
-export function pickKey(trip: TripPlan, mode: "edit" | "view" | "suggest"): string {
-  if (mode === "view") return trip.viewKey ?? trip.editKey ?? trip.key;
-  if (mode === "suggest") return trip.suggestKey ?? trip.editKey ?? trip.key;
-  return trip.editKey ?? trip.key;
+type Mode = "edit" | "view" | "suggest";
+
+/**
+ * The key for a kind of link, if the trip has one. A key that could edit never
+ * stands in for another kind, nor does a blank one count.
+ */
+export function pickKey(trip: TripPlan, mode: Mode): string | undefined {
+  const edit = nonEmpty(trip.editKey?.trim()) ?? trip.key;
+  if (mode === "edit") return edit;
+  const key = nonEmpty((mode === "view" ? trip.viewKey : trip.suggestKey)?.trim());
+  return key === edit || key === trip.key ? undefined : key;
 }
 
 export function buildTripUrl(
   trip: TripPlan,
-  mode: "edit" | "view" | "suggest",
+  mode: Mode,
   baseUrl = "https://wanderlog.com",
-): string {
-  return `${baseUrl}/plan/${pickKey(trip, mode)}`;
+): string | undefined {
+  const key = pickKey(trip, mode);
+  return key === undefined ? undefined : `${baseUrl}/plan/${key}`;
 }
+
+const NOTES: Record<Mode, string> = {
+  view: "View-only link: whoever has it can see the trip but not change it.",
+  edit: "Edit link: anyone who has it can change the trip.",
+  suggest: "Suggest-mode link: whoever has it can propose changes.",
+};
 
 export async function getTripUrl(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     const trip = await ctx.tripCache.get(args.trip_key);
-    const mode = args.mode ?? "edit";
+    const mode = args.mode ?? "view";
     const url = buildTripUrl(trip, mode, ctx.config.baseUrl);
-
-    const suffix =
-      mode === "view"
-        ? "\n(Read-only link — safe to share.)"
-        : mode === "suggest"
-          ? "\n(Suggest-mode link — collaborators can propose changes.)"
-          : "";
-    return textResult(`${url}${suffix}`);
+    if (!url) {
+      const name = mode === "view" ? "view-only" : "suggest-mode";
+      return errorResult(
+        `Wanderlog sent no ${name} link for "${trip.title}". The edit link (mode "edit") lets anyone who has it change the trip: ask the user before using that one.`,
+      );
+    }
+    return textResult(`${url}\n(${NOTES[mode]})`);
   });
 }

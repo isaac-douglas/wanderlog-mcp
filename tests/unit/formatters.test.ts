@@ -35,10 +35,10 @@ describe("formatTripList", () => {
     expect(out).toContain("Key:      abc");
   });
 
-  it("detailed format includes numeric id and forwarding email", () => {
+  it("detailed format includes the numeric id but not the forwarding address", () => {
     const out = formatTripList(trips, "detailed");
     expect(out).toContain("ID:       1");
-    expect(out).toContain("Email:    trip+1@wanderlog.com");
+    expect(out).not.toContain("trip+");
   });
 });
 
@@ -77,10 +77,10 @@ describe("formatTrip", () => {
     expect(out).toContain("1566 reviews");
   });
 
-  it("detailed format includes numeric id and forwarding email", () => {
+  it("detailed format includes the numeric id but not the forwarding address", () => {
     const out = formatTrip(queenstownTrip, "detailed");
     expect(out).toContain("ID: 18313259");
-    expect(out).toContain("Forwarding email: trip+18313259@wanderlog.com");
+    expect(out).not.toContain("trip+");
   });
 
   it("day filter returns only that day's content", () => {
@@ -583,7 +583,6 @@ describe("formatTripList – whole output", () => {
         "ID:       7",
         "Dates:    2026-05-03 → 2026-05-08",
         "Places:   0",
-        "Email:    trip+7@wanderlog.com",
         "Owner:    ann",
         "Edited:   2026-01-01",
         "",
@@ -592,7 +591,6 @@ describe("formatTripList – whole output", () => {
         "ID:       8",
         "Dates:    ? → ?",
         "Places:   0",
-        "Email:    trip+8@wanderlog.com",
       ].join("\n"),
     );
   });
@@ -680,12 +678,20 @@ describe("formatTrip – whole output", () => {
       { id: 1, username: "ann" },
       { id: 2, username: "bo" },
     ];
-    const details = `${header}\nKey: kk\nID: 5\nPrivacy: private\nForwarding email: trip+5@wanderlog.com`;
+    const details = `${header}\nKey: kk\nID: 5\nPrivacy: private`;
     expect(formatTrip(tripOf([], { contributors }), "detailed")).toBe(
       `${details}\nContributors: ann, bo`,
     );
     expect(formatTrip(tripOf([], { contributors: [] }), "detailed")).toBe(details);
     expect(formatTrip(tripOf([]), "detailed")).toBe(details);
+  });
+
+  it("leaves a guide's key and id out, as they are not the reader's to use", () => {
+    const contributors = [{ id: 1, username: "ann" }];
+
+    expect(formatTrip(tripOf([], { contributors }), "detailed", undefined, true)).toBe(
+      `${header}\nPrivacy: private\nContributors: ann`,
+    );
   });
 
   it.each<[string, object, string]>([

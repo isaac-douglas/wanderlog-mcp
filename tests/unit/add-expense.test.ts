@@ -198,3 +198,36 @@ describe("addExpense: what is sent and said", () => {
     expect(sent).toEqual([]);
   });
 });
+
+describe("addExpense: the currency when none is given", () => {
+  const unpriced = async (defaultCurrency: string | undefined) => {
+    const made = toolContext(lisbonTrip());
+    Object.assign(made.ctx, { config: { ...made.ctx.config, defaultCurrency } });
+    const result = await addExpense(made.ctx, { ...EXPENSE, currency: undefined });
+    return { result: reply(result), sent: made.submitted };
+  };
+
+  it.each([
+    ["is the configured one", "thb", "THB"],
+    ["ignores stray space around it", " JPY ", "JPY"],
+    ["is USD when none is configured", undefined, "USD"],
+    ["is USD when the setting is empty", "", "USD"],
+  ])("%s", async (_name, configured, code) => {
+    const { result, sent } = await unpriced(configured);
+
+    expect(result).toEqual(success(`Added expense: ${code} 12.5 for "Lunch" in "Lisbon Getaway".`));
+    const [op] = must(sent[0]) as { li: Expense }[];
+    expect(must(op).li.amount).toEqual({ amount: 12.5, currencyCode: code });
+  });
+
+  it.each(["rupees", "US", "U$D", "XUSD"])("refuses a setting of %j", async (configured) => {
+    const { result, sent } = await unpriced(configured);
+
+    expect(result).toEqual(
+      failure(
+        `WANDERLOG_DEFAULT_CURRENCY is "${configured}", which is not a three-letter currency code\n\nPass currency, or correct that setting.`,
+      ),
+    );
+    expect(sent).toEqual([]);
+  });
+});
