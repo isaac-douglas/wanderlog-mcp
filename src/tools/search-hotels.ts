@@ -434,7 +434,7 @@ function applied(args: SearchHotelsArgs): Record<string, unknown> {
 export async function findHotels(
   ctx: AppContext,
   args: SearchHotelsArgs,
-  changed: (currency: string) => void = () => undefined,
+  changed?: (currency: string) => void,
 ): Promise<HotelSearchResult> {
   const norm = validateArgs(args);
   const { geo, alternative_geos } = await resolveGeo(ctx, norm);
@@ -448,7 +448,7 @@ export async function findHotels(
   // label them from the offers' own currencyCode.
   if (norm.currency) {
     await ctx.rest.setCurrencyPreference(norm.currency);
-    changed(norm.currency);
+    changed?.(norm.currency);
   }
   const body = buildSearchBody(norm, geo);
 
