@@ -593,15 +593,18 @@ describe("date and time validation", () => {
     ).toEqual(invalid(`Invalid end_time: "${time}" ${hours}`));
   });
 
-  it.each([
-    ["10:00", "10:00"],
-    ["10:01", "10:00"],
-  ])("rejects a range from %s to %s", (start, end) => {
+  it("rejects a range with no length", () => {
     expect(
       thrown(() => {
-        validateTimeInputs(start, end);
+        validateTimeInputs("10:00", "10:00");
       }),
-    ).toEqual(invalid(`end_time (${end}) must be after start_time (${start}).`));
+    ).toEqual(invalid("start_time and end_time are both 10:00; they must differ."));
+  });
+
+  it("accepts a range that runs overnight", () => {
+    expect(() => {
+      validateTimeInputs("10:01", "10:00");
+    }).not.toThrow();
   });
 
   it("accepts a one-minute range", () => {

@@ -95,18 +95,6 @@ describe("edit_flight with the values it already has", () => {
   });
 });
 
-describe("a trip with no journal yet", () => {
-  it("is given one with the summary", async () => {
-    const trip = lisbonTrip();
-    delete trip.itinerary.journal;
-    const w = await startWorld(trip);
-
-    await w.call("wanderlog_edit_journal", { trip_key: KEY, new_summary: "Fine" });
-
-    expect(w.fake.trips.get(KEY)?.doc.itinerary.journal).toStrictEqual({ summary: "Fine" });
-  });
-});
-
 describe("a trip with no default list", () => {
   it("still calls another system section one", async () => {
     const trip = lisbonTrip();

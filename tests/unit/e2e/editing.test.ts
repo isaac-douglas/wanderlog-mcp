@@ -231,7 +231,7 @@ describe("add_place", () => {
   it.each([
     [{}, "At least one of place or place_id must be provided"],
     [{ place: "market", start_time: "25:00" }, /^Invalid start_time: "25:00"/],
-    [{ place: "market", start_time: "10:00", end_time: "09:00" }, /must be after start_time/],
+    [{ place: "market", start_time: "10:00", end_time: "10:00" }, /they must differ/],
     [{ place: "market", day: "day 4" }, /^Day reference out of range/],
   ])("rejects %j without writing", async (args, message) => {
     const w = await world();
@@ -397,7 +397,25 @@ describe("trips that have never had a budget or journal", () => {
     ["wanderlog_add_expense", { amount: 5, description: "Coffee" }],
     ["wanderlog_add_journal", { place: "Castle" }],
     ["wanderlog_edit_journal", { new_summary: "Good" }],
-  ])("%s creates the missing container", async (tool, args) => {
+  ] as const)("%s refuses rather than guessing its shape", async (tool, args) => {
+    const w = await world(without());
+
+    const result = await w.call(tool, { trip_key: KEY, ...args });
+
+    const holder = tool.includes("expense") ? "budget" : "journal";
+    expect(result).toEqual({
+      isError: true,
+      text: `This trip has no ${holder} yet, and this server cannot safely create one. Nothing was changed.\n\nAsk the user to open the ${holder} once on wanderlog.com, or to add it there, then retry.`,
+    });
+    expect(w.fake.ops).toEqual([]);
+  });
+
+  // Until a live trip without them shows what Wanderlog creates; see docs/findings.md
+  it.fails.each([
+    ["wanderlog_add_expense", { amount: 5, description: "Coffee" }],
+    ["wanderlog_add_journal", { place: "Castle" }],
+    ["wanderlog_edit_journal", { new_summary: "Good" }],
+  ])("%s works on a trip without one", async (tool, args) => {
     const w = await world(without());
 
     await ok(w, tool, args);

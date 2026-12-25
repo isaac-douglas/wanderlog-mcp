@@ -5,13 +5,18 @@ describe("appendOp", () => {
   const item = { id: 1 };
   const budget = ["itinerary", "budget"];
 
-  it.each<[string, object, object]>([
-    ["no holder", {}, { p: budget, oi: { expenses: [item] } }],
-    ["a holder without the list", { budget: {} }, { p: [...budget, "expenses"], oi: [item] }],
-    ["an empty list", { budget: { expenses: [] } }, { p: [...budget, "expenses", 0], li: item }],
-    ["a list", { budget: { expenses: [{}] } }, { p: [...budget, "expenses", 1], li: item }],
-  ])("appends to %s", (_case, itinerary, op) => {
-    expect(appendOp(itinerary, "budget", "expenses", item)).toStrictEqual(op);
+  it.each<[string, object, number]>([
+    ["an empty list", { budget: { expenses: [] } }, 0],
+    ["a list", { budget: { expenses: [{}] } }, 1],
+  ])("appends to %s", (_case, itinerary, at) => {
+    expect(appendOp(itinerary, "budget", "expenses", item)).toStrictEqual({
+      p: [...budget, "expenses", at],
+      li: item,
+    });
+  });
+
+  it.each([{}, { budget: {} }])("does not make what %j lacks", (itinerary) => {
+    expect(() => appendOp(itinerary, "budget", "expenses", item)).toThrow("has no budget yet");
   });
 });
 

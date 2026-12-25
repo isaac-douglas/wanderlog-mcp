@@ -80,16 +80,14 @@ function storedTime(value: unknown): string | undefined {
   return typeof value === "string" && /^\d{2}:\d{2}$/.test(value) ? value : undefined;
 }
 
-/** The time window the place will have; refuses one that a single new end turns backwards. */
+/** The time window the place will have; refuses one that a single new end leaves empty. */
 function newTimes(args: Args, block: Partial<PlaceBlock>, placeName: string) {
   const start = args.start_time ?? storedTime(block.startTime);
   const end = args.end_time ?? storedTime(block.endTime);
-  if ((args.start_time || args.end_time) && start && end && start >= end) {
-    const [given, kept] = args.start_time
-      ? [`start_time (${start}) must be before`, `end time (${end})`]
-      : [`end_time (${end}) must be after`, `start time (${start})`];
+  if ((args.start_time || args.end_time) && start && start === end) {
+    const [given, kept] = args.start_time ? ["start_time", "end"] : ["end_time", "start"];
     throw new WanderlogValidationError(
-      `${given} the ${kept} already saved on ${placeName}. Nothing was changed.`,
+      `${given} (${start}) is the ${kept} time already saved on ${placeName}. Nothing was changed.`,
       "Pass both start_time and end_time to set a new window.",
     );
   }
