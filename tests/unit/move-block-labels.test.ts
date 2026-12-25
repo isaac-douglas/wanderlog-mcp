@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CacheEntry } from "../../src/cache/trip-cache.js";
 import type { AppContext } from "../../src/context.js";
 import { applyOp, type Json0Op } from "../../src/ot/apply.js";
-import { moveBlock } from "../../src/tools/move-block.js";
+import { blockName, moveBlock } from "../../src/tools/move-block.js";
 import type { Block, TripPlan } from "../../src/types.js";
 
 async function moveToTop(sectionType: string, block: Block, ref: string): Promise<string> {
@@ -67,5 +67,20 @@ describe("move_block names what it moved", () => {
     const text = await moveToTop(sectionType, block, ref);
 
     expect(text).toContain(`Moved ${name} from position 1 to position 2 in "${sectionType}"`);
+  });
+});
+
+// The shorter name, which annotate_place replies and move refusals use
+describe("blockName", () => {
+  it.each<[object, string]>([
+    [{ type: "flight", flightInfo: { airline: { iata: "UA" }, number: 12 } }, "UA12 flight"],
+    [{ type: "flight", flightInfo: { number: 12 } }, "12 flight"],
+    [{ type: "flight", flightInfo: { airline: { iata: "UA" } } }, "UA flight"],
+    [{ type: "flight" }, "flight"],
+    [{ type: "train", carrier: "Eurostar" }, "Eurostar train"],
+    [{ type: "ferry" }, "ferry"],
+    [{ type: "rentalCar" }, "rental car"],
+  ])("calls %o %s", (block, name) => {
+    expect(blockName(block as Block)).toBe(name);
   });
 });
