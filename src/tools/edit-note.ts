@@ -5,7 +5,14 @@ import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import type { NoteBlock, RichText, TripPlan } from "../types.js";
 import { isChecklistBlock, isPlaceBlock } from "../types.js";
-import { deltaOps, quillText, replaceInDelta, richTextEdit, toDelta } from "../rich-text.js";
+import {
+  deltaOps,
+  deltaPlainText,
+  quillText,
+  replaceInDelta,
+  richTextEdit,
+  toDelta,
+} from "../rich-text.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
@@ -255,6 +262,13 @@ function formattingAdvice(target: EditTarget): string {
   return `${kept}; to remove them, rewrite it with ${tool}.${retarget}`;
 }
 
+/** The edited field's words as they now stand. */
+function readField(trip: TripPlan, target: EditTarget): string {
+  let value: unknown = trip;
+  for (const key of target.fieldPath) value = (value as Record<string | number, unknown>)[key];
+  return target.kind === "plain" ? (value as string) : deltaPlainText(value as RichText);
+}
+
 export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
@@ -292,7 +306,11 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
         };
       }
       await submit(ops);
-      return { targetLabel: target.label, tripTitle: trip.title };
+      return {
+        targetLabel: target.label,
+        tripTitle: trip.title,
+        reads: readField(entry.snapshot, target),
+      };
     });
     if ("response" in result) return result.response;
 
@@ -300,7 +318,7 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
     const oldPreview = quoted(args.old_text);
     const newPreview = quoted(args.new_text || "(empty)");
     return textResult(
-      `Updated ${result.targetLabel} in "${result.tripTitle}". Changed "${oldPreview}" → "${newPreview}".`,
+      `Updated ${result.targetLabel} in "${result.tripTitle}". Changed "${oldPreview}" → "${newPreview}". It now reads: "${quoted(result.reads)}"`,
     );
   });
 }

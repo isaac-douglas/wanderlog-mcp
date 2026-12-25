@@ -12,7 +12,7 @@ import {
   requireTime,
 } from "./shared.js";
 import { findTripPlaces, getJournalStops, placeItineraryDate } from "./journal-shared.js";
-import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { errorResult, runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
 export const addJournalInputSchema = {
@@ -170,7 +170,7 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
       ? " (reused a place already in your trip)"
       : ` (new place — ${result.place.name} wasn't in your itinerary)`;
     return textResult(
-      `Added journal stop "${titleLabel}" (${result.date}) at ${result.place.name} in "${result.tripTitle}"${suffix}.`,
+      `Added journal stop "${titleLabel}" (${result.date}) at ${result.place.name} in "${result.tripTitle}"${suffix}.${args.text ? ` Text: "${quoted(args.text)}"` : ""}`,
     );
   });
 }

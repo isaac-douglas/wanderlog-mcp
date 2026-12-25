@@ -9,7 +9,7 @@ import {
   submitOp,
   validateChronology,
 } from "./shared.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
 
 export const addTransitInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the transit leg to."),
@@ -106,6 +106,6 @@ export async function addTransit(ctx: AppContext, args: Args): Promise<ToolResul
     });
 
     const text = `Added ${args.type} ${args.carrier} to "${tripTitle}" · ${fromPlace.name} → ${toPlace.name} · ${args.depart_date} ${args.depart_time}.`;
-    return textResult(text);
+    return textResult(args.notes ? `${text} Notes: "${quoted(args.notes)}"` : text);
   });
 }

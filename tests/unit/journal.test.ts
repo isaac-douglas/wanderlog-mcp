@@ -668,7 +668,7 @@ describe("edit_journal: what is sent and said", () => {
     [
       { new_text: "Rain" },
       { p: field("text"), od: STOP.text, oi: { ops: [{ insert: "Rain" }] } },
-      "text",
+      'text → "Rain"',
     ],
     [
       { new_date: "2026-05-04" },
@@ -711,7 +711,7 @@ describe("edit_journal: what is sent and said", () => {
       new_summary: "Fine",
     });
 
-    expect(reply(result)).toEqual(updated('title → "Fort", journal summary'));
+    expect(reply(result)).toEqual(updated('title → "Fort", journal summary → "Fine"'));
     expect(sent).toStrictEqual([
       [
         { p: field("title"), od: "Castle", oi: "Fort" },
@@ -726,7 +726,9 @@ describe("edit_journal: what is sent and said", () => {
 
     const { result, sent } = await edit({ new_summary: "New" }, trip);
 
-    expect(reply(result)).toEqual(success('Updated journal in "Lisbon Getaway": journal summary.'));
+    expect(reply(result)).toEqual(
+      success('Updated journal in "Lisbon Getaway": journal summary → "New".'),
+    );
     expect(sent).toStrictEqual([
       [{ p: ["itinerary", "journal", "summary"], od: "Old", oi: "New" }],
     ]);
@@ -835,7 +837,7 @@ describe("add_journal: what is sent and said", () => {
 
     expect(reply(result)).toEqual(
       success(
-        'Added journal stop "Time Out Market" (2027-03-09) at Time Out Market in "Lisbon Getaway" (new place — Time Out Market wasn\'t in your itinerary).',
+        'Added journal stop "Time Out Market" (2027-03-09) at Time Out Market in "Lisbon Getaway" (new place — Time Out Market wasn\'t in your itinerary). Text: "Yum"',
       ),
     );
     expect(requests).toEqual([

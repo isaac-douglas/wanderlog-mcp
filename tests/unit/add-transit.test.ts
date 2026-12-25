@@ -72,7 +72,7 @@ describe("addTransit", () => {
 
     expect(reply(result)).toEqual(
       success(
-        'Added train CP to "Lisbon Getaway" · Santa Apolonia Station → Porto Campanha · 2026-05-04 08:00.',
+        'Added train CP to "Lisbon Getaway" · Santa Apolonia Station → Porto Campanha · 2026-05-04 08:00. Notes: "Car 3"',
       ),
     );
     expect(made.requests).toEqual([
@@ -151,7 +151,7 @@ describe("addCarRental", () => {
 
     expect(reply(result)).toEqual(
       success(
-        'Added rental car to "Lisbon Getaway" · pick-up Santa Apolonia Station 2026-05-03 09:00 → drop-off Porto Campanha 2026-05-05 18:00.',
+        'Added rental car to "Lisbon Getaway" · pick-up Santa Apolonia Station 2026-05-03 09:00 → drop-off Porto Campanha 2026-05-05 18:00. Notes: "Full tank"',
       ),
     );
     expect(made.requests).toEqual([

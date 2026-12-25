@@ -419,7 +419,8 @@ export const PARAM_CASES: ParamCase[] = [
     tool: "wanderlog_edit_note",
     args: { trip_key, old_text: "Lunch", new_text: "Dinner", day: "day 2" },
     trip: lunchNotes,
-    reply: 'Updated note in "Lisbon Getaway". Changed "Lunch" → "Dinner".',
+    reply:
+      'Updated note in "Lisbon Getaway". Changed "Lunch" → "Dinner". It now reads: "Dinner late"',
     change: (t) => (blockAt(t, S.day2, 0, hasText).text = text("Dinner late\n")),
   },
   {
@@ -524,7 +525,7 @@ export const PARAM_CASES: ParamCase[] = [
       notes: "Full tank",
     },
     reply:
-      'Added rental car to "Lisbon Getaway" · pick-up Lisbon Airport Rentals 2026-05-03 09:00 → drop-off Lisbon Airport Rentals 2026-05-05 18:00.',
+      'Added rental car to "Lisbon Getaway" · pick-up Lisbon Airport Rentals 2026-05-03 09:00 → drop-off Lisbon Airport Rentals 2026-05-05 18:00. Notes: "Full tank"',
     change: (t) => {
       const at = found("Lisbon Airport Rentals");
       t.itinerary.sections.push({
@@ -559,7 +560,7 @@ export const PARAM_CASES: ParamCase[] = [
       notes: "Aisle",
     },
     reply:
-      'Added flight TP 5 to "Lisbon Getaway" · LIS → JFK · 2026-05-05 10:00 → 2026-05-05 13:00.',
+      'Added flight TP 5 to "Lisbon Getaway" · LIS → JFK · 2026-05-05 10:00 → 2026-05-05 13:00. Notes: "Aisle"',
     change: (t) =>
       blocksOf(t, S.flights).push({
         id: anyId,

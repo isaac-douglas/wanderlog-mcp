@@ -14,7 +14,7 @@ import {
 } from "./shared.js";
 import { checklistText } from "./items.js";
 import { extractDeltaText } from "./remove-note.js";
-import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
 export const setChecklistItemInputSchema = {
@@ -227,8 +227,8 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
     };
     const state = checked ? "ticked" : "unticked";
     const text = changed
-      ? `Marked "${flat(target.itemText)}" as ${state} in ${target.location} of "${tripTitle}".`
-      : `"${flat(target.itemText)}" is already ${state} in ${target.location} of "${tripTitle}". No change made.`;
+      ? `Marked "${quoted(target.itemText.replace(/\s+/g, " "))}" as ${state} in ${target.location} of "${tripTitle}".`
+      : `"${quoted(target.itemText.replace(/\s+/g, " "))}" is already ${state} in ${target.location} of "${tripTitle}". No change made.`;
     return textResult(text);
   });
 }
