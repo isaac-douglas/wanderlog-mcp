@@ -133,7 +133,7 @@ describe("stdio entry point", () => {
     [
       "malformed",
       "leaky-not-a-cookie",
-      "WANDERLOG_COOKIE does not look like a connect.sid cookie\n\nExpected a value starting with",
+      "WANDERLOG_COOKIE does not look like a connect.sid cookie\n\nThe value should start with",
     ],
     [
       "split by a line break",
@@ -189,7 +189,7 @@ describe("stdio entry point", () => {
     expect(stderr[0]).toMatch(
       /Next steps:\n• Ask the user .*\n\[wanderdog\] server will start but all tools will require valid credentials\n$/,
     );
-    expect(await call("wanderlog_list_trips")).toContain("Authentication required");
+    expect(await call("wanderlog_list_trips")).toContain("did not accept the sign-in cookie");
     expect(exits).toEqual([]);
   });
 

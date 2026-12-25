@@ -54,8 +54,9 @@ function checkBeforeRepeating(method: string) {
 
 /** What Retry-After asks for, given as seconds or as a date. */
 function retryAfterMs(header: string | null): number | undefined {
-  if (header === null) return undefined;
-  const ms = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  // With no header this reads "null", which is neither a count nor a date
+  const value = String(header);
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
   return Number.isNaN(ms) ? undefined : Math.max(ms, 0);
 }
 

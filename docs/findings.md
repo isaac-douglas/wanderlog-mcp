@@ -8,7 +8,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes: duplicate and conflicting ops, `{ops}` rich text and write verification are done; the rest is next, after the live fetch test (see "Write verification").
 4. Remaining gaps (#2-#4, #8, #9, #11, #12, #14).
-5. MCP: shorter instructions, `structuredContent`, then SDK v2 last.
+5. MCP: `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
 

@@ -628,7 +628,7 @@ describe("rejected writes", () => {
 describe("authentication and upstream failures", () => {
   const expired = {
     isError: true,
-    text: "Wanderlog session invalid or expired\n\nCapture a fresh connect.sid cookie from wanderlog.com DevTools (Application → Cookies) and update WANDERLOG_COOKIE in your MCP config.\n\nNext steps:\n• Ask the user to refresh WANDERLOG_COOKIE in the MCP config, then restart the server.",
+    text: "Wanderlog session invalid or expired\n\nIn your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).\n\nNext steps:\n• Ask the user to do this, then restart Claude (or their MCP app).",
   };
 
   it("refuses every tool with one clear message when the cookie is bad at startup", async () => {
@@ -637,7 +637,7 @@ describe("authentication and upstream failures", () => {
 
     expect(await w.call("wanderlog_list_trips")).toEqual({
       isError: true,
-      text: "Authentication required. Update WANDERLOG_COOKIE with a valid connect.sid cookie from wanderlog.com and restart the server.",
+      text: "Wanderlog did not accept the sign-in cookie, so nothing was done. In your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app). Then restart Claude (or your MCP app).",
     });
   });
 
