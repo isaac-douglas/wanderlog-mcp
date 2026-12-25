@@ -12,12 +12,15 @@ import { shapeOf } from "../support/shape.ts";
  * How wanderlog.com behaves where checking a write depends on it. These are observations: each
  * is logged in a `probe` line and none can fail the run, which only fails if the probe cannot
  * run or its trip cannot be deleted. Raw frames, so that nothing of our client is assumed.
+ * Runs only with WANDERLOG_PROBE=1.
  * The lines must never hold a cookie, trip key, session or user id, or a server's message.
  */
 const PACE_MS = Number(process.env["WANDERLOG_TEST_PACE_MS"] ?? 1_000);
 const ANSWER_MS = 10_000;
 const CATCH_UP_MS = 8_000;
 const RATE_LIMITED = 4001;
+/** When (f) stops starting new writes, to print what it has. */
+const LAG_BUDGET_MS = 240_000;
 
 interface Frame {
   a?: string;
@@ -75,9 +78,14 @@ async function open() {
     }
   });
   ws.on("error", () => undefined);
+  const closed: { code?: number } = {};
+  ws.on("close", (code) => {
+    closed.code = code;
+  });
   const socket = {
     ws,
     frames,
+    closed,
     id: "",
     seq: 0,
     send(frame: object) {
@@ -169,16 +177,55 @@ async function write(socket: Socket, v: number, id: number, trip: TripPlan) {
 
 /** ShareDB's fetch of the ops since `from`: its answer, and the op frames that came ahead. */
 async function fetchLog(socket: Socket, from: number) {
-  const mark = socket.frames.length;
-  const started = performance.now();
-  socket.send({ a: "f", c: "TripPlans", d: tripKey, v: from });
-  const answer = await socket.next(
-    (f) => f.a === "f" || f.error !== undefined || f.code !== undefined,
-    mark,
+  for (let attempt = 0; ; attempt++) {
+    const mark = socket.frames.length;
+    const started = performance.now();
+    socket.send({ a: "f", c: "TripPlans", d: tripKey, v: from });
+    const answer = await socket.next(
+      (f) => f.a === "f" || f.error !== undefined || f.code !== undefined,
+      mark,
+    );
+    if (answer?.code !== RATE_LIMITED || attempt >= 3) {
+      const ms = Math.round(performance.now() - started);
+      const ahead = socket.frames.slice(mark, answer ? socket.frames.indexOf(answer) : undefined);
+      const ok = answer !== undefined && !isRefusal(answer);
+      return { answer, ok, ms, ops: ahead.filter((f) => f.a === "op") };
+    }
+    rateLimits++;
+    await sleep(5_000);
+  }
+}
+
+/** Why a fetch gave no log. */
+function failed(socket: Socket, { answer, ms }: Awaited<ReturnType<typeof fetchLog>>): string {
+  if (answer) return `fetch refused (${codeOf(answer)}) after ${String(ms)} ms`;
+  if (socket.closed.code !== undefined) {
+    return `socket closed after ${String(ms)} ms (code ${String(socket.closed.code)})`;
+  }
+  return `fetch not answered within ${String(ANSWER_MS)} ms`;
+}
+
+/** Where the two ops of `from`, missed by a write, arrived on the socket that made it. */
+function missedOps(
+  socket: Socket,
+  from: string,
+  { reply, from: sentAt }: { reply: Frame; from: number },
+): string {
+  const ackAt = socket.frames.indexOf(reply);
+  const copies = socket.frames.flatMap((f, at) =>
+    // Only those this write could have missed, which were the last two committed
+    f.a === "op" && f.src === from && f.v !== undefined && f.v >= must(reply.v) - 2
+      ? [{ at, v: f.v }]
+      : [],
   );
-  const ms = Math.round(performance.now() - started);
-  const ahead = socket.frames.slice(mark, answer ? socket.frames.indexOf(answer) : undefined);
-  return { answer, ms, ops: ahead.filter((f) => f.a === "op") };
+  const beforeAck = new Set(copies.filter((c) => c.at < ackAt).map((c) => c.v));
+  const prompted = new Set(copies.filter((c) => c.at >= sentAt && c.at < ackAt).map((c) => c.v));
+  const after = copies.filter((c) => c.at > ackAt).length;
+  return (
+    `of 2 missed ops, ${String(beforeAck.size)} arrived before the ack (${String(prompted.size)} of them after we sent); ` +
+    `${String(after)} frame(s) of them came after it, ${String(copies.length)} in all; ` +
+    `${String(socket.frames.length - sentAt)} frame(s) of any kind since we sent`
+  );
 }
 
 /** A new subscribe, repeated until it shows `done`, so that lag does not look like loss. */
@@ -193,7 +240,9 @@ async function subscribeUntil(done: (trip: TripPlan, v: number) => boolean) {
   }
 }
 
-describe("How Wanderlog answers where write checks depend on it (live)", () => {
+const asked = process.env["WANDERLOG_PROBE"] === "1";
+
+describe.runIf(asked)("How Wanderlog answers where write checks depend on it (live)", () => {
   beforeAll(async () => {
     session = await openLiveSession();
     tripKey = await session.createTrip({
@@ -216,14 +265,13 @@ describe("How Wanderlog answers where write checks depend on it (live)", () => {
     writer.close();
     const reader = await subscribe();
 
-    const { answer, ms, ops } = await fetchLog(reader, first.v);
+    const fetched = await fetchLog(reader, first.v);
+    const { ops } = fetched;
 
-    fetchAnswers = answer !== undefined && !isRefusal(answer);
-    const answered = !answer
-      ? `no answer within ${String(ANSWER_MS)} ms`
-      : isRefusal(answer)
-        ? `refused (${codeOf(answer)}) after ${String(ms)} ms`
-        : `answered after ${String(ms)} ms with ${shapeOf(answer)}`;
+    fetchAnswers = fetched.ok;
+    const answered = fetched.ok
+      ? `answered after ${String(fetched.ms)} ms with ${shapeOf(fetched.answer)}`
+      : failed(reader, fetched);
     const next = await send(reader, second.v + 1, insertNote(reader.trip, ++lastId), undefined, 1);
     const survived =
       next.reply && !isRefusal(next.reply)
@@ -272,7 +320,7 @@ describe("How Wanderlog answers where write checks depend on it (live)", () => {
     after.close();
   });
 
-  it("(d, e) sends an op from a version two behind", { timeout: 120_000 }, async () => {
+  it("(d, e) sends an op from a version two behind", { timeout: 180_000 }, async () => {
     const start = await subscribeUntil(() => true);
     start.close();
     const stale = await subscribe();
@@ -284,126 +332,203 @@ describe("How Wanderlog answers where write checks depend on it (live)", () => {
     // For whatever is still on its way behind the ack
     await sleep(1_500);
 
-    const logged = fetchAnswers ? await subscribe() : undefined;
-    const log = logged && (await fetchLog(logged, one.v));
-    const entry = log?.ops.find((f) => f.src === stale.id && f.seq === mine.seq);
+    let logged = "(not asked, as (a) got no log)";
+    if (fetchAnswers) {
+      const reader = await subscribe();
+      const log = await fetchLog(reader, one.v);
+      const entry = log.ops.find((f) => f.src === stale.id && f.seq === mine.seq);
+      if (!log.ok) logged = `(${failed(reader, log)})`;
+      else if (!entry) logged = "(our op not in the log yet)";
+      else logged = entry.v === mine.v ? "at the same v" : "at another v";
+      reader.close();
+    }
     report(
       "d",
       `ack v: ${mine.v === two.v + 1 ? "the version the op was applied at" : `off by ${String(mine.v - two.v - 1)} from the next free version`}; ` +
-        `the log puts our op at ${entry ? (entry.v === mine.v ? "the same v" : "another v") : "(not available)"}`,
+        `the log puts our op ${logged}`,
     );
-    const ackAt = stale.frames.indexOf(mine.reply);
-    const copies = stale.frames.flatMap((f, at) =>
-      f.a === "op" && f.src === other.id ? [{ at, v: f.v }] : [],
-    );
-    const beforeAck = new Set(copies.filter((c) => c.at < ackAt).map((c) => c.v));
-    const prompted = new Set(
-      copies.filter((c) => c.at >= mine.from && c.at < ackAt).map((c) => c.v),
-    );
+    report("e", `subscribed socket: ${missedOps(stale, other.id, mine)}`);
+
+    // Without broadcasts, whatever arrives is what the server sends the writer itself
+    const bystander = await open();
+    const three = await write(other, mine.v + 1, ++lastId, other.trip);
+    await write(other, three.v + 1, ++lastId, other.trip);
+    const alone = await send(bystander, three.v, insertNote(other.trip, ++lastId));
+    await sleep(1_500);
     report(
       "e",
-      `of 2 missed ops, ${String(beforeAck.size)} arrived before the ack (${String(prompted.size)} of them after we sent); ` +
-        `${String(copies.filter((c) => c.at > ackAt).length)} frame(s) of them came after it, ${String(copies.length)} in all`,
+      `socket that never subscribed: ${
+        alone.reply && !isRefusal(alone.reply)
+          ? missedOps(bystander, other.id, { ...alone, reply: alone.reply })
+          : `its write got ${alone.reply ? codeOf(alone.reply) : "no answer"}`
+      }`,
     );
-    for (const socket of [stale, other, logged]) socket?.close();
+    for (const socket of [stale, other, bystander]) socket.close();
   });
 
   it("(f) measures how reads lag behind an ack", { timeout: 420_000 }, async () => {
-    const writer = await subscribeUntil(() => true);
+    const started = performance.now();
+    let writer = await subscribeUntil(() => true);
     const { rest } = must(session).ctx;
     const written: number[] = [];
     const samples = { rest: [], subscribe: [], log: [] } as Record<string, Sample[]>;
+    const own: OwnLog[] = [];
+    const lost = { refused: 0, unanswered: 0 };
     let version = writer.version;
     let from: number | undefined;
+    // Two unanswered in a row, and asking again would only use up the time
+    let silent = 0;
 
-    // 15 single writes, then 5 back to back
-    for (const size of [...Array<number>(15).fill(1), 5]) {
-      let acked = version;
-      for (let i = 0; i < size; i++) {
-        const id = ++lastId;
-        const sent = await write(writer, version, id, writer.trip);
-        written.push(id);
-        from ??= sent.v;
-        acked = sent.v;
-        version = sent.v + 1;
+    const logOn = async (socket: Socket, since: number) => {
+      const log = await fetchLog(socket, since);
+      if (log.ok) silent = 0;
+      else if (log.answer) lost.refused++;
+      else {
+        lost.unanswered++;
+        silent++;
       }
-      const at = performance.now();
+      return log;
+    };
+    const asking = () => fetchAnswers && silent < 2;
 
-      /** Reads until nothing is missing: how far behind the first read was, and for how long. */
-      const follow = async (name: string, behind: () => Promise<number>) => {
-        let first: number | undefined;
-        for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
-          const missing = await behind();
-          first ??= missing;
-          const ms = Math.round(performance.now() - at);
-          if (missing === 0 || ms > CATCH_UP_MS) {
-            must(samples[name]).push({ behind: first, ms, caughtUp: missing === 0 });
-            return;
+    try {
+      // 15 single writes, then 5 back to back
+      for (const size of [...Array<number>(15).fill(1), 5]) {
+        if (performance.now() - started > LAG_BUDGET_MS) break;
+        let acked = version;
+        for (let i = 0; i < size; i++) {
+          // A fetch may cost the socket
+          if (writer.ws.readyState !== WebSocket.OPEN) {
+            writer = await subscribeUntil((_trip, v) => v >= version);
           }
-          await sleep(delay);
+          const id = ++lastId;
+          const at = version;
+          const sent = await write(writer, at, id, writer.trip);
+          written.push(id);
+          from ??= sent.v;
+          acked = sent.v;
+          version = sent.v + 1;
+          if (!asking()) continue;
+          // As write-check.ts does: on the writer's own socket, from the version sent for
+          const log = await logOn(writer, at);
+          if (!log.ok) continue;
+          const entry = log.ops.find((f) => f.src === writer.id && f.seq === sent.seq);
+          own.push({
+            ms: log.ms,
+            there: entry?.v !== undefined,
+            only: entry !== undefined && log.ops.length === 1,
+          });
         }
-      };
-      const overSocket = async () => {
-        let logDone = !fetchAnswers;
-        let snapshotDone = false;
-        const seen = { subscribe: -1, log: -1 };
-        for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
-          // Subscribed after the ack, so no broadcast of these writes reaches this socket
-          const socket = await subscribe();
-          const snapshotBehind = Math.max(0, acked + 1 - socket.version);
-          const snapshotMs = Math.round(performance.now() - at);
-          let logBehind = 0;
-          if (!logDone) {
-            const { ops } = await fetchLog(socket, must(from));
-            const newest = Math.max(must(from) - 1, ...ops.map((f) => f.v ?? 0));
-            logBehind = Math.max(0, acked - newest);
-          }
-          const logMs = Math.round(performance.now() - at);
-          socket.close();
-          const late = logMs > CATCH_UP_MS;
-          if (!snapshotDone) {
-            if (seen.subscribe < 0) seen.subscribe = snapshotBehind;
-            if (snapshotBehind === 0 || late) {
-              snapshotDone = true;
-              const caughtUp = snapshotBehind === 0;
-              must(samples["subscribe"]).push({
-                behind: seen.subscribe,
-                ms: snapshotMs,
-                caughtUp,
-              });
-            }
-          }
-          if (!logDone) {
-            if (seen.log < 0) seen.log = logBehind;
-            if (logBehind === 0 || late) {
-              logDone = true;
-              must(samples["log"]).push({ behind: seen.log, ms: logMs, caughtUp: logBehind === 0 });
-            }
-          }
-          if (snapshotDone && logDone) return;
-          await sleep(delay);
-        }
-      };
+        const at = performance.now();
 
-      await Promise.all([
-        follow("rest", async () => {
-          const trip = await withBackoff(() => rest.getTrip(tripKey));
-          const visible = written.map((id) => countNotes(trip, id) > 0);
-          return written.length - 1 - visible.lastIndexOf(true);
-        }),
-        overSocket(),
-      ]);
-      await sleep(PACE_MS);
-    }
+        /** Reads until nothing is missing: how far behind the first read was, and for how long. */
+        const follow = async (name: string, behind: () => Promise<number>) => {
+          let first: number | undefined;
+          for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
+            const missing = await behind();
+            first ??= missing;
+            const ms = Math.round(performance.now() - at);
+            if (missing === 0 || ms > CATCH_UP_MS) {
+              must(samples[name]).push({ behind: first, ms, caughtUp: missing === 0 });
+              return;
+            }
+            await sleep(delay);
+          }
+        };
+        const overSocket = async () => {
+          let logDone = !asking();
+          let snapshotDone = false;
+          let firstSnapshot: number | undefined;
+          let firstLog: number | undefined;
+          for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
+            // Subscribed after the ack, so no broadcast of these writes reaches this socket
+            const socket = await subscribe();
+            const behind = Math.max(0, acked + 1 - socket.version);
+            const snapshotMs = Math.round(performance.now() - at);
+            if (!snapshotDone) {
+              firstSnapshot ??= behind;
+              if (behind === 0 || snapshotMs > CATCH_UP_MS) {
+                snapshotDone = true;
+                const sample = { behind: firstSnapshot, ms: snapshotMs, caughtUp: behind === 0 };
+                must(samples["subscribe"]).push(sample);
+              }
+            }
+            if (!logDone) {
+              // A refused or unanswered fetch is not a log that lags
+              const log = await logOn(socket, must(from));
+              const newest = Math.max(must(from) - 1, ...log.ops.map((f) => f.v ?? 0));
+              const logBehind = Math.max(0, acked - newest);
+              const ms = Math.round(performance.now() - at);
+              if (log.ok) firstLog ??= logBehind;
+              if ((log.ok && logBehind === 0) || ms > CATCH_UP_MS || !asking()) {
+                logDone = true;
+                if (firstLog !== undefined) {
+                  const caughtUp = log.ok && logBehind === 0;
+                  must(samples["log"]).push({ behind: firstLog, ms, caughtUp });
+                }
+              }
+            }
+            socket.close();
+            if (snapshotDone && logDone) return;
+            await sleep(delay);
+          }
+        };
 
-    for (const [name, list] of Object.entries(samples)) {
-      const what = name === "rest" ? "REST read" : name === "log" ? "log" : "new subscribe";
-      report("f", `${what}: ${summarize(list)}`);
+        await Promise.all([
+          follow("rest", async () => {
+            const trip = await withBackoff(() => rest.getTrip(tripKey));
+            const visible = written.map((id) => countNotes(trip, id) > 0);
+            return written.length - 1 - visible.lastIndexOf(true);
+          }),
+          overSocket(),
+        ]);
+        await sleep(PACE_MS);
+      }
+    } finally {
+      report("f", `${String(written.length)} of 20 writes made`);
+      report("f", `log on the writer's own socket, right after the ack: ${summarizeOwn(own)}`);
+      for (const [name, list] of Object.entries(samples)) {
+        const what = name === "rest" ? "REST read" : name === "log" ? "log" : "new subscribe";
+        report("f", `${what}: ${summarize(list)}`);
+      }
+      report(
+        "f",
+        `fetches refused: ${String(lost.refused)}, unanswered: ${String(lost.unanswered)}; ` +
+          `rate limits met while probing: ${String(rateLimits)}`,
+      );
     }
-    report("f", `rate limits met while probing: ${String(rateLimits)}`);
     writer.close();
+
+    const last = await subscribe();
+    const copies = written.map((id) => countNotes(last.trip, id));
+    const times = (test: (n: number) => boolean) => String(copies.filter(test).length);
+    report(
+      "f",
+      `one fresh snapshot at the end: ${times((n) => n === 1)} notes there once, ` +
+        `${times((n) => n === 0)} missing, ${times((n) => n > 1)} doubled`,
+    );
+    last.close();
   });
 });
+
+interface OwnLog {
+  ms: number;
+  /** Our op, found by src and seq, with a v. */
+  there: boolean;
+  only: boolean;
+}
+
+const median = (sorted: number[]) => String(sorted[Math.floor(sorted.length / 2)]);
+
+function summarizeOwn(logs: OwnLog[]): string {
+  if (logs.length === 0) return "not measured";
+  const times = logs.map((log) => log.ms).sort((a, b) => a - b);
+  const count = (test: (log: OwnLog) => boolean) => String(logs.filter(test).length);
+  return (
+    `answered ${String(logs.length)} times, after median ${median(times)} ms, at most ${String(times.at(-1))} ms; ` +
+    `our entry there with src, seq and v ${count((log) => log.there)} times, the only entry ${count((log) => log.only)} times`
+  );
+}
 
 interface Sample {
   behind: number;
@@ -419,7 +544,7 @@ function summarize(samples: Sample[]): string {
   return (
     `behind on the first read ${String(samples.filter((s) => s.behind > 0).length)} of ${String(samples.length)} times, ` +
     `by at most ${String(Math.max(...samples.map((s) => s.behind)))} version(s); ` +
-    `current after median ${String(times[Math.floor(times.length / 2)])} ms, at most ${String(times.at(-1))} ms; ` +
+    `current after median ${median(times)} ms, at most ${String(times.at(-1))} ms; ` +
     `still behind after ${String(CATCH_UP_MS)} ms: ${String(samples.length - times.length)}`
   );
 }
