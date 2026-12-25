@@ -1,6 +1,6 @@
 /** Every tool that lists candidates offers only references that reach them. */
 import { describe, expect, it } from "vitest";
-import { retryAdvice } from "../../src/resolvers/retry.ts";
+import { ordinalLabel, retryAdvice } from "../../src/resolvers/retry.ts";
 import { resolvePlaceRef } from "../../src/resolvers/place-ref.ts";
 import type { Block, TripPlan } from "../../src/types.ts";
 import { must } from "../support/must.ts";
@@ -29,7 +29,72 @@ function offered(trip: TripPlan, ref: string) {
   return retryAdvice(result.candidates, ref, (tried) => resolvePlaceRef(trip, tried));
 }
 
+describe("ordinalLabel", () => {
+  it("writes each ordinal as English does", () => {
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 113].map(ordinalLabel)).toEqual(
+      "1st 2nd 3rd 4th 11th 12th 13th 21st 22nd 113th".split(" "),
+    );
+  });
+});
+
+/** What is tried for a block no reference reaches: its ordinals, then what names it. */
+function namesTried(block: object, date: string | null = null): string[] {
+  const tried: string[] = [];
+  const section = { type: "normal", mode: "placeList", heading: "", date, blocks: [] };
+  retryAdvice([{ section, block: block as Block } as never], "it", (ref) => {
+    tried.push(ref);
+    return { kind: "none" };
+  });
+  // The first two are the plain check and the ordinal of the reference itself
+  return tried.slice(2);
+}
+
+describe("what names a block", () => {
+  const at = (name: string) => ({ place: { name } });
+  const airport = (iata: string) => ({ airport: { iata } });
+
+  it.each<[string, object, string[]]>([
+    ["a place with no name", { type: "place", place: {} }, []],
+    ["a flight with nothing", { type: "flight" }, []],
+    ["a flight with a number alone", { type: "flight", flightInfo: { number: 7 } }, ["7"]],
+    ["a flight with half a route", { type: "flight", depart: airport("LIS"), arrive: {} }, []],
+    ["a leg with nothing", { type: "bus" }, []],
+    ["a leg with empty ends", { type: "bus", depart: {}, arrive: {} }, []],
+    ["a leg with a start only", { type: "bus", depart: at("Faro") }, []],
+    ["a leg with an end only", { type: "bus", arrive: at("Faro") }, []],
+    ["a car with nothing", { type: "rentalCar" }, []],
+    ["a car with empty ends", { type: "rentalCar", pickUp: {}, dropOff: {} }, []],
+  ])("%s", (_what, block, expected) => {
+    expect(namesTried(block)).toEqual(expected);
+  });
+
+  it("adds its date, or its section's", () => {
+    const inn = { type: "place", ...at("Inn") };
+    expect(namesTried(inn)).toEqual(["Inn"]);
+    expect(namesTried(inn, "2026-05-03")).toEqual(["Inn", "Inn on 2026-05-03"]);
+  });
+});
+
 describe("retryAdvice", () => {
+  it("does not take an ordinal that reaches another block, or a few that work for all", () => {
+    const trip = tripWith(S.day1, [placeBlock(1, "Kiosk Bar"), placeBlock(2, "1st Kiosk")]);
+
+    expect(offered(trip, "kiosk").notes).toEqual([' [use "Kiosk Bar"]', ' [use "1st kiosk"]']);
+  });
+
+  it("counts from the kind alone when the reference already had an ordinal", () => {
+    const trip = tripWith(S.day1, [
+      placeBlock(1, "Cafe A"),
+      placeBlock(2, "Last Cafe Standing"),
+      placeBlock(3, "Cafe Z"),
+    ]);
+
+    expect(offered(trip, " The Last Cafe ").notes).toEqual([
+      ' [use "Cafe Z"]',
+      ' [use "2nd cafe"]',
+    ]);
+  });
+
   it("offers a route or a carrier for legs whose order is unknown", () => {
     const trip = tripWith(S.places, []);
     trip.itinerary.sections.push({
@@ -66,6 +131,17 @@ describe("retryAdvice", () => {
       ' [use "CP on 2026-05-03"]',
       " [cannot be told apart here]",
     ]);
+    expect(offered(trip, "the train").advice).toBe(
+      "Call this tool again with the reference shown by the one you mean. One that cannot be told apart here must be changed on wanderlog.com.",
+    );
+    must(trip.itinerary.sections.at(-1)).blocks = [1, 2].map((id) => ({
+      id,
+      type: "train",
+      confirmationNumber: String(id),
+    }));
+    expect(offered(trip, "the train").advice).toBe(
+      "These cannot be told apart here: the one you mean must be changed on wanderlog.com.",
+    );
   });
 
   it("offers a rental car's route, and a flight's number or airports", () => {

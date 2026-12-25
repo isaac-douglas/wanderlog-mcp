@@ -620,6 +620,23 @@ describe("resolvePlaceRef – matching", () => {
     expect(ids("last flight", of(at(1, "09:00"), at(2, "17:00")))).toEqual([2]);
   });
 
+  it("lists a stay once when the count and its name both reach it", () => {
+    const chain = tripOf(
+      section("hotels", [stay(1), stay(2, undefined, undefined, "First Hotel Reisen")]),
+    );
+    expect(ids("first hotel", chain)).toEqual([1, 2]);
+  });
+
+  it.each([
+    ["stryker was here", [""]],
+    ["abc 1", ["abc"]],
+    [" on day 1", ["Salon day 1"]],
+  ])("finds nothing for %j among %j", (ref, names) => {
+    const trip = named(...names);
+    trip.itinerary.sections.push(section("normal", [], "2026-05-03") as never);
+    expect(ids(ref, trip)).toEqual([]);
+  });
+
   it("does not take a note for the booking", () => {
     const notes = tripOf(section("hotels", [{ id: 9, type: "note" }]));
     expect(ids("the hotel", notes)).toEqual([]);

@@ -126,8 +126,6 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
         );
       }
 
-      // Read before the edit, which makes it differ from its twins
-      const twins = twinNote(trip, block);
       const blockPath = ["itinerary", "sections", match.sectionIndex, "blocks", match.blockIndex];
       const ops: Json0Op[] = [
         ...endpointOps(blockPath, block, "depart", nextDepart),
@@ -135,8 +133,10 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
         ...confirmationOps(blockPath, block, args.confirmation_number),
         ...notesOps(blockPath, block, args.notes),
       ];
+      // Read before the edit, which makes it differ from its twins
+      const twins = twinNote(trip, block);
       if (ops.length === 0) {
-        return { tripTitle: trip.title, label: describeFlight(block), changed: false };
+        return { tripTitle: trip.title, label: describeFlight(block), changed: false, twins };
       }
       await submit(ops);
 
@@ -156,7 +156,7 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
     });
 
     const text = result.changed
-      ? `Updated flight in "${result.tripTitle}" · ${result.label}.${result.twins ?? ""}`
+      ? `Updated flight in "${result.tripTitle}" · ${result.label}.${result.twins}`
       : `Flight ${result.label} in "${result.tripTitle}" already has those values; nothing changed.`;
     return textResult(text);
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeBlock } from "../../src/resolvers/booking.ts";
+import { describeBlock, isBookedAs } from "../../src/resolvers/booking.ts";
 import type { Block } from "../../src/types.ts";
 
 describe("describeBlock", () => {
@@ -26,5 +26,29 @@ describe("describeBlock", () => {
     [{ type: "note" }, "note block"],
   ])("tells %j apart", (block, expected) => {
     expect(describeBlock(block as Block)).toBe(expected);
+  });
+});
+
+describe("isBookedAs", () => {
+  const end = (name: string) => ({ place: { name, place_id: "p" } });
+  const leg = { id: 1, type: "train", depart: end("Paris"), arrive: end("Lyon") } as Block;
+
+  it.each(["→ lyon", "paris →", "> lyon", "lyon to paris", "paris to nice", "nice to lyon"])(
+    "does not take %j for the route from Paris to Lyon",
+    (ref) => {
+      expect(isBookedAs(leg, ref)).toBe(false);
+    },
+  );
+
+  it("needs both ends to be there", () => {
+    const half = { id: 1, type: "train", depart: end("Paris") } as Block;
+    expect(isBookedAs(half, "paris to lyon")).toBe(false);
+    expect(isBookedAs({ id: 2, type: "train" }, "stryker to was")).toBe(false);
+  });
+
+  it("does not take a flight with no airline for one of a given airline", () => {
+    const flight = { id: 1, type: "flight", flightInfo: { number: 1 } } as Block;
+    expect(isBookedAs(flight, "ua1")).toBe(false);
+    expect(isBookedAs(flight, "1")).toBe(true);
   });
 });
