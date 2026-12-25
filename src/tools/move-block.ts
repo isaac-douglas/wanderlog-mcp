@@ -228,8 +228,8 @@ export function blockName(block: Block): string {
   if (isTransitBlock(block)) {
     return block.carrier ? `${block.carrier} ${block.type}` : block.type;
   }
-  if (block.type === "rentalCar") return "rental car";
-  return `${block.type} block`;
+  // A reference finds only places and bookings, so what is left is a rental car
+  return "rental car";
 }
 
 function formatSection(section: Section): string {

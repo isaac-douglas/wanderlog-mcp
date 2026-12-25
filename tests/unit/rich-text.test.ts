@@ -480,10 +480,11 @@ describe("stars, tildes and links inside formatting", () => {
   it.each([
     ["bold", "**"],
     ["strike", "~~"],
-  ])("leaves %s markers as text where the text is %s already", (format, marker) => {
+    ["underline", "<u>", "</u>"],
+  ])("leaves %s markers as text where the text is %s already", (format, marker, close = marker) => {
     const url = "http://a.io";
-    expect(markdownToDelta(`${marker}[${marker}x${marker}](${url})${marker}`)).toStrictEqual([
-      { insert: `${marker}x${marker}`, attributes: { [format]: true, link: url } },
+    expect(markdownToDelta(`${marker}[${marker}x${close}](${url})${close}`)).toStrictEqual([
+      { insert: `${marker}x${close}`, attributes: { [format]: true, link: url } },
     ]);
   });
 
@@ -527,6 +528,8 @@ describe("stars, tildes and links inside formatting", () => {
     ["Map:", "", `Map:[${label}](${url})`],
     ["", "x", `[${label}](${url})x`],
     ["", ".x", `[${label}](${url}).x`],
+    ["a(", ")", `a(${url})`],
+    ["", ".)", `${url}.)`],
   ])("writes a URL after %j and before %j so that it reads back", (before, after, markdown) => {
     const ops = [{ insert: before }, linked(url), { insert: after }].filter((op) => op.insert);
     expect(deltaToMarkdown({ ops })).toBe(markdown);
@@ -539,6 +542,30 @@ describe("stars, tildes and links inside formatting", () => {
       expect(deltaToMarkdown({ ops: [linked(link)] })).toMatch(/^\[.*\]\(/);
     },
   );
+
+  const other = "https://b.io";
+  const link = (text: string, to = other) => ({ insert: text, attributes: { link: to } });
+
+  it.each<[string, object[], string]>([
+    ["a link labelled with another URL", [link(url)], `[${label}](${other})`],
+    ["a URL after a link", [link("a "), linked(url)], `[a ](${other})[${label}](${url})`],
+    ["a URL before a link", [linked(url), link(" a")], `[${label}](${url})[ a](${other})`],
+    [
+      "a bold URL before a bold full stop",
+      [
+        { insert: url, attributes: { link: url, bold: true } },
+        { insert: ".", attributes: { bold: true } },
+      ],
+      `**${url}.**`,
+    ],
+    [
+      "a URL, a full stop and more in bold",
+      [linked(url), { insert: "." }, { insert: " b", attributes: { bold: true } }],
+      `${url}. **b**`,
+    ],
+  ])("writes %s", (_name, ops, markdown) => {
+    expect(deltaToMarkdown({ ops })).toBe(markdown);
+  });
 
   it("ends a bare URL before the escape of what follows it", () => {
     const markdown = deltaToMarkdown({

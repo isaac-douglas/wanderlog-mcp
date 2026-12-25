@@ -114,9 +114,9 @@ describe("removePlace", () => {
 
     const result = await remove(w, "the hotel");
 
-    expect(result.text).not.toContain("(1st)");
-    expect(result.text).not.toContain("ordinal");
-    expect(result.text).toContain("full name");
+    expect(result.text).toBe(
+      '"the hotel" matches 2 places:\n  1. Late — "Hotels and lodging"\n  2. Early — "Hotels and lodging"\n\nNothing was removed. Call this tool again with the full name of the one you mean, a day filter such as "... on day 2".',
+    );
     expect(sentOps(w)).toEqual([]);
   });
 

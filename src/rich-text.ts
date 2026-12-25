@@ -412,7 +412,7 @@ function renderText(segment: Segment, struck: boolean): string {
   const link =
     typeof segment.attributes["link"] === "string" ? segment.attributes["link"] : undefined;
   if (!link) return escapeMarkdown(segment.text, struck);
-  if (segment.text === link && segment.bare === true) return link;
+  if (segment.bare === true) return link;
   return `[${escapeMarkdown(segment.text, struck)}](${link})`;
 }
 

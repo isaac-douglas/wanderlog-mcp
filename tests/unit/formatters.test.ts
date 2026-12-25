@@ -760,6 +760,11 @@ describe("what a concise view leaves out", () => {
     }
   });
 
+  it("puts a rental car's note on one line in the concise view", () => {
+    const blocks = [{ type: "rentalCar", text: rich("a  b\nc") }];
+    expect(formatTrip(trip(blocks), "concise")).toContain("📝 a b c");
+  });
+
   it("says when it cut a rental car's note or a day's own text", () => {
     const day = {
       mode: "dayPlan",
