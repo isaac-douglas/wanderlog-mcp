@@ -80,6 +80,9 @@ export function askForLogsAgain(): void {
   fetchUnanswered = false;
 }
 
+/** "dropped" is our own doing, and like a throttle says nothing about whether fetches work. */
+type FetchOutcome = "answered" | "unanswered" | "dropped" | "throttled";
+
 export interface ShareDBClientEvents {
   /** A remote op (not one we submitted) was received. */
   remoteOp: [ops: Json0Op[], version: number];
@@ -124,7 +127,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     | {
         from: number;
         log: Map<number, LogEntry>;
-        finish: (answered: boolean, telling?: boolean) => void;
+        finish: (outcome: FetchOutcome) => void;
       }
     | undefined;
   private readonly pendingOps = new Map<
@@ -305,7 +308,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     const old = this.ws;
     if (!old) return;
     this.ws = undefined;
-    this.pendingFetch?.finish(false, false);
+    this.pendingFetch?.finish("dropped");
     old.removeAllListeners();
     // ws emits "error" when terminating a socket that is still connecting;
     // without a listener that becomes an uncaught exception.
@@ -328,7 +331,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     // Ahead of the error handling below: a server that refuses a fetch must not fail writes
     if (frame.a === "f") {
       // One that carries a snapshot ignored our `v`, so its log cannot be had this way
-      this.pendingFetch?.finish(!frame.error && !("data" in frame));
+      const usable = !frame.error && !("data" in frame);
+      this.pendingFetch?.finish(usable ? "answered" : "unanswered");
       return;
     }
 
@@ -339,7 +343,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         limited ? "rate_limited" : "ws_rejected",
       );
       // Throttling says nothing about whether fetches are answered
-      if (limited) this.pendingFetch?.finish(false, false);
+      if (limited) this.pendingFetch?.finish("throttled");
       if (this.handshakeComplete) this.failAllPending(err);
       else connectReject(err);
       return;
@@ -466,7 +470,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   }
 
   private failAllPending(err: Error): void {
-    this.pendingFetch?.finish(false);
+    this.pendingFetch?.finish("unanswered");
     const subscribe = this.subscribePending;
     if (subscribe) {
       this.subscribePending = undefined;
@@ -627,26 +631,27 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
    * The server's log from version `from` up to now. Undefined when it cannot be had, which
    * says nothing about what the log holds.
    */
-  async fetchLog(from: number): Promise<LogEntry[] | undefined> {
+  async fetchLog(from: number): Promise<LogEntry[] | "throttled" | undefined> {
     if (fetchUnanswered || !this.subscribed) return undefined;
     return new Promise((resolve) => {
       const log = new Map<number, LogEntry>();
-      // `telling` is false where the silence says nothing about the server
-      const finish = (answered: boolean, telling = true) => {
+      const finish = (outcome: FetchOutcome) => {
         clearTimeout(timer);
         this.pendingFetch = undefined;
-        if (!answered && telling) fetchUnanswered = true;
+        if (outcome === "unanswered") fetchUnanswered = true;
+        if (outcome === "throttled") resolve("throttled");
         // A broadcast can arrive ahead of the answer, so the versions are not in order
-        resolve(answered ? [...log.values()].sort((a, b) => a.v - b.v) : undefined);
+        else
+          resolve(outcome === "answered" ? [...log.values()].sort((a, b) => a.v - b.v) : undefined);
       };
       const timer = setTimeout(() => {
-        finish(false);
+        finish("unanswered");
       }, FETCH_TIMEOUT_MS);
       this.pendingFetch = { from, log, finish };
       try {
         this.send({ a: "f", c: "TripPlans", d: this.tripKey, v: from });
       } catch {
-        finish(false);
+        finish("unanswered");
       }
     });
   }
@@ -654,7 +659,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   close(): void {
     this.closedByUser = true;
     this.subscribed = false;
-    this.pendingFetch?.finish(false, false);
+    this.pendingFetch?.finish("dropped");
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;

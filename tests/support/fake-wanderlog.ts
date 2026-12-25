@@ -20,9 +20,10 @@
 // returns for an unknown trip (answered here with an error), how a delete answers a refused session or unknown trip (given the same 200
 // here), whether a placeCount change is pushed to subscribers (here it is not), and the first
 // default heading.
-// Modelled on sharedb 9's source and never seen live: the fetch message (`a: "f"`), which with a
-// `v` is answered by the ops since it, one frame each, then a bare {a:"f",c,d}, and without one by
-// the snapshot; and (opt-in) refusing a resent op by its `src` and `seq`.
+// Seen live (tests/integration/probe.test.ts, docs/findings.md): the fetch message (`a: "f"`), which
+// with a `v` is answered by the ops since it, one frame each with `src`, `seq` and `v`, then a last
+// `f` frame; and a repeated (src, seq) being stored once. From sharedb 9's source, never seen live:
+// a fetch without a `v` being answered by the snapshot.
 // Still assumed: rate limiting as a bare {code:4001}, and new trips having empty budget and journal.
 // tests/integration/protocol.test.ts checks these against the real service, except rate limiting
 // and simultaneous commits (rejected, lost or stored twice), which are not checked live.
@@ -54,7 +55,7 @@ interface StoredTrip {
   friend: boolean;
 }
 
-/** How the fake answers ShareDB's fetch. Live is unknown; "answer" is what ShareDB does. */
+/** How the fake answers ShareDB's fetch: "answer" is what live does, the rest are faults. */
 export type FetchMode = "answer" | "silent" | "error" | "bare" | "close" | "snapshot";
 
 interface Commit {
@@ -127,6 +128,7 @@ export class FakeWanderlog {
   fetchOmits?: "src" | "seq";
   private staleFetches: number[] = [];
   private fetchHolds: Promise<void>[] = [];
+  private fetchLimits = 0;
   /**
    * Refuse to commit a resent op twice, as ShareDB does by its `src` and `seq`. Not observed of
    * Wanderlog, so tests of what a client does without it turn this off.
@@ -346,6 +348,11 @@ export class FakeWanderlog {
     return release;
   }
 
+  /** The next fetches are throttled, as any frame can be. */
+  rateLimitNextFetches(count = 1): void {
+    this.fetchLimits += count;
+  }
+
   staleNextRestReads(count = 1, behind = 1): void {
     for (let i = 0; i < count; i++) this.staleRestReads.push(behind);
   }
@@ -492,6 +499,11 @@ export class FakeWanderlog {
     this.fetchCount++;
     const reply = { a: "f", c: "TripPlans", d: frame.d };
     const trip = this.stored(must(frame.d));
+    if (this.fetchLimits > 0) {
+      this.fetchLimits--;
+      send({ code: 4001, message: "Too many requests" });
+      return;
+    }
     switch (this.fetchMode) {
       case "silent":
         return;

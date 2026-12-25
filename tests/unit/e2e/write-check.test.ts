@@ -94,6 +94,58 @@ describe("an ordinary write", () => {
   });
 });
 
+describe("a throttled fetch", () => {
+  /** Skips the waits between asks, and lists them. */
+  const skipWaits = () => {
+    const waits: number[] = [];
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(
+      (fn: () => void, ms?: number, ...args: []) => {
+        const asked = ms === 2_000 || ms === 4_000;
+        if (asked) waits.push(ms);
+        const wait = asked || LAG_WAITS_MS.includes(ms ?? 0) ? 0 : ms;
+        return realSetTimeout(fn, wait, ...args);
+      },
+    );
+    return waits;
+  };
+
+  it("is asked again, and the write neither fails nor goes twice", async () => {
+    const w = await world();
+    const waits = skipWaits();
+    w.fake.rateLimitNextFetches(1);
+
+    expect(await addNote(w)).toEqual(added);
+
+    expect(waits).toEqual([2_000]);
+    expect([w.fake.fetchCount, w.fake.subscribeCount, w.fake.ops.length]).toEqual([2, 1, 1]);
+  });
+
+  it("leaves the ack to be trusted when it stays throttled, this once", async () => {
+    const w = await world();
+    const waits = skipWaits();
+    w.fake.rateLimitNextFetches(3);
+
+    expect(await addNote(w)).toEqual(added);
+    expect(waits).toEqual([2_000, 4_000]);
+    expect([w.fake.fetchCount, w.fake.subscribeCount, w.fake.ops.length]).toEqual([3, 1, 1]);
+
+    expect(await addNote(w)).toEqual(added);
+    expect(w.fake.fetchCount).toBe(4);
+  });
+
+  it("is asked again after trouble, so a lost write is still sent again", async () => {
+    const w = await world();
+    skipWaits();
+    w.fake.dropOnNextOp({ applied: false });
+    w.fake.rateLimitNextFetches(1);
+
+    expect(await addNote(w)).toEqual(added);
+
+    w.expectTrip(untouched, ourNote);
+    expect(w.fake.ops).toHaveLength(2);
+  });
+});
+
 describe("a write the server answers wrongly", () => {
   it("is made again when an ack hid its loss and another editor was writing", async () => {
     const w = await world();
@@ -108,6 +160,17 @@ describe("a write the server answers wrongly", () => {
     });
     expect(w.fake.ops.map((op) => op.seq)).toEqual([1, 1]);
     await w.expectInSync(KEY);
+  });
+
+  // The log says nothing, so the trip is read, and it lacks what the ack promised
+  it("does not call an acked write saved when the log is unreadable and the trip lacks it", async () => {
+    const w = await world();
+    w.fake.fetchMode = "error";
+    w.fake.loseNextOp();
+
+    expect(await addNote(w)).toEqual(unconfirmed);
+
+    expect(w.fake.ops).toHaveLength(1);
   });
 
   // Known limit: the log has it, nobody else was writing, and only reading the whole trip
@@ -313,6 +376,8 @@ describe("a server that does not answer the fetch", () => {
 
     expect(w.fake.ops).toHaveLength(4);
     expect(w.fake.fetchCount).toBe(1);
+    // Without a log each write is checked against a new snapshot
+    expect(w.fake.subscribeCount).toBe(5);
     expect(blocksOf(w.fake.trip(KEY), S.day2)).toHaveLength(4);
   });
 
@@ -405,17 +470,19 @@ describe("a write of several steps", () => {
     text: "Only part of the change was saved: Wanderlog did not save this change.\n\nCheck the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.",
   };
 
-  /** Cuts the connection once the first step is acked and before the second is sent. */
+  /** Cuts the connection once the first step is checked and before the second is sent. */
   const dropAfterFirstStep = (w: W, then: () => void = () => undefined) => {
     const apply = w.ctx.tripCache.applyLocalOp.bind(w.ctx.tripCache);
     vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementationOnce((...args) => {
       apply(...args);
       const client = w.ctx.pool.get(KEY);
-      vi.spyOn(client, "fetchLog").mockImplementationOnce(async () => {
+      const fetchLog = client.fetchLog.bind(client);
+      vi.spyOn(client, "fetchLog").mockImplementationOnce(async (from) => {
+        const log = await fetchLog(from);
         w.fake.dropConnections();
         await until(() => !client.isSubscribed);
         then();
-        return undefined;
+        return log;
       });
     });
   };

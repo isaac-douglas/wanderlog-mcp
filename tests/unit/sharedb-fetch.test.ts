@@ -120,13 +120,13 @@ describe("ShareDBClient.fetchLog", () => {
         internals.ws.emit("message", Buffer.from('{"code":4001,"message":"Too many requests"}'));
       },
     ],
-  ])("is asked again when %s before the answer", async (_why, interrupt) => {
+  ])("is asked again when %s before the answer", async (why, interrupt) => {
     const client = await subscribed();
     const release = fake.holdNextFetch();
     const first = client.fetchLog(1);
 
     interrupt(client);
-    await expect(first).resolves.toBeUndefined();
+    await expect(first).resolves.toBe(why === "the server throttles us" ? "throttled" : undefined);
     release();
 
     pool.evict(KEY);

@@ -56,7 +56,8 @@ const storedTwice = () =>
  *
  * An acknowledgement is not proof: the live service has lost and doubled acked writes, and
  * has applied ops it reported as rejected. So every ack is followed by a look at the op log,
- * and any sign of trouble by a look at the trip itself.
+ * which decides alone when it shows our write and no other. Otherwise, as after any sign of
+ * trouble, the trip itself is read.
  */
 export async function checkedSubmit(
   ctx: AppContext,
@@ -77,9 +78,6 @@ export async function checkedSubmit(
     const before = entry.snapshot;
     let failure: { error: unknown; rejected: boolean } | undefined;
     try {
-      if (!link.client.isSubscribed) {
-        throw new WanderlogError(`Trip ${tripKey} is not subscribed`, "not_subscribed");
-      }
       await submitWithRateLimitRetry(link.client, ops, resend);
     } catch (error) {
       if (!isNeverProcessed(error)) ctx.tripCache.invalidate(tripKey);
@@ -100,8 +98,9 @@ export async function checkedSubmit(
       if (!entry.outOfDate) {
         if (!sent) return;
         const log = await readLog(link.client, sent);
-        // No log to go by: all there is to trust is the ack
-        if (!log || (log.length === 1 && log.every((logged) => isOurs(logged, sent)))) return;
+        // Throttled however long we waited: that is no fault of the write, so the ack stands
+        if (log === "throttled") return;
+        if (log?.length === 1 && log.every((logged) => isOurs(logged, sent))) return;
       }
     }
 
@@ -129,7 +128,8 @@ export async function checkedSubmit(
 
     const look = async () => {
       await reread();
-      const log = await readLog(link.client, sent);
+      const read = await readLog(link.client, sent);
+      const log = read === "throttled" ? undefined : read;
       const verdict = verifyOps(before, ops, entry.snapshot);
       // The fetched log shows the client versions the copy may not have reached
       const behind = entry.version < Math.max(known, link.client.latestVersion);
@@ -213,9 +213,20 @@ async function onNewClient(
 const covers = (log: LogEntry[], from: number, to: number) =>
   log.filter((logged) => logged.v >= from && logged.v < to).length === to - from;
 
-/** The log since `sent` was written, if the server gives one that says who wrote what. */
-async function readLog(client: ShareDBClient, sent: SentOp): Promise<LogEntry[] | undefined> {
-  const log = await client.fetchLog(sent.v);
+const LOG_RETRY_DELAYS_MS = [2_000, 4_000];
+
+/**
+ * The log since `sent` was written, if the server gives one that says who wrote what. A
+ * throttled fetch is asked again, as the write it is about must not suffer for it.
+ */
+async function readLog(client: ShareDBClient, sent: SentOp) {
+  let log = await client.fetchLog(sent.v);
+  for (const delay of LOG_RETRY_DELAYS_MS) {
+    if (log !== "throttled") break;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    log = await client.fetchLog(sent.v);
+  }
+  if (log === "throttled") return log;
   const signed = (logged: LogEntry) => logged.src !== undefined && logged.seq !== undefined;
   return log?.every(signed) ? log : undefined;
 }
