@@ -12,13 +12,17 @@ interface Listed {
 }
 
 const listed = new Map<string, Listed>();
+/** Characters of the whole tools/list result's tools, as sent. */
+let listedSize = Infinity;
 
 beforeAll(async () => {
   const [server, clientSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "text-test", version: "1" });
   await buildServer({} as AppContext).connect(server);
   await client.connect(clientSide);
-  for (const tool of (await client.listTools()).tools) {
+  const { tools } = await client.listTools();
+  listedSize = JSON.stringify(tools).length;
+  for (const tool of tools) {
     const params = Object.entries(tool.inputSchema.properties ?? {}).map(([name, schema]) => [
       name,
       (schema as { description?: string }).description ?? "",
@@ -107,5 +111,22 @@ describe("add_expense", () => {
     expect(tool("add_expense").params["currency"]).toContain(
       "WANDERLOG_DEFAULT_CURRENCY, else USD",
     );
+  });
+});
+
+// Every client reads all of this before the user says a word, so it must not creep up.
+// To add text, first take some out; raise a limit only for a new tool.
+describe("size of the tool definitions", () => {
+  it("gives every tool a description of a sensible length", () => {
+    const outside = [...listed]
+      .filter(([, { description }]) => description.length < 150 || description.length > 1250)
+      .map(([name, { description }]) => `${name}: ${String(description.length)}`);
+
+    expect(listed.size).toBeGreaterThan(0);
+    expect(outside).toEqual([]);
+  });
+
+  it("keeps the whole list of tools within its limit", () => {
+    expect(listedSize).toBeLessThanOrEqual(69_500);
   });
 });
