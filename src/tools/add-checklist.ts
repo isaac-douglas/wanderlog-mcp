@@ -6,7 +6,8 @@ import type { Json0Op } from "../ot/apply.js";
 import { deltaPlainText } from "../rich-text.js";
 import { type Block, type ChecklistItem, isChecklistBlock, type TripPlan } from "../types.js";
 import {
-  blockInsertionIndex,
+  beside,
+  blockInsertion,
   blockName,
   checklistText,
   insertionIndex,
@@ -21,7 +22,7 @@ import {
   requireUserId,
   submitOp,
 } from "./shared.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { runTool, textResult, type ToolResult, quoted } from "./tool-result.js";
 
 export const addChecklistInputSchema = {
   trip_key: z
@@ -163,9 +164,15 @@ async function addItems(
     const added = buildChecklistBlock(args.items, "", userId)["items"] as ChecklistItem[];
     const path = ["itinerary", "sections", found.sectionIndex, "blocks", found.blockIndex, "items"];
     const name = blockName(block);
+    const next = beside(
+      args.position,
+      block.items,
+      at,
+      (item) => `"${quoted(deltaPlainText(item.text))}"`,
+    );
     await submit(added.map((item, i) => ({ p: [...path, at + i], li: item })));
     const now = checklistText(defined(findBlockById(entry.snapshot, block.id)).block);
-    return `Added ${String(added.length)} items to ${name} in ${describeSection(section)} of "${trip.title}". It now reads: ${now}`;
+    return `Added ${String(added.length)} items to ${name} in ${describeSection(section)} of "${trip.title}"${next}. It now reads: ${now}`;
   });
   return textResult(text);
 }
@@ -185,7 +192,7 @@ export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolRes
       const trip = entry.snapshot;
       const target = findBlockTargetSection(trip, args, "checklist");
       const block = buildChecklistBlock(args.items, args.title ?? "", userId);
-      const at = blockInsertionIndex(trip, target.section.id, args.position);
+      const { at, beside: next } = blockInsertion(trip, target.section.id, args.position);
       const ops: Json0Op[] = [
         {
           p: ["itinerary", "sections", target.index, "blocks", at],
@@ -194,7 +201,7 @@ export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolRes
       ];
       await submit(ops);
       return {
-        targetLabel: target.label,
+        targetLabel: `${target.label}${next}`,
         tripTitle: trip.title,
         reads: checklistText(block as unknown as Block),
       };

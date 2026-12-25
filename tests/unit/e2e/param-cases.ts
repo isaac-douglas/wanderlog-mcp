@@ -307,7 +307,7 @@ export const PARAM_CASES: ParamCase[] = [
     tool: "wanderlog_add_place",
     name: "at a position",
     args: { trip_key, place_id: "pid-time-out-market", position: "before Castle" },
-    reply: 'Added Time Out Market to places to visit in "Lisbon Getaway".',
+    reply: 'Added Time Out Market to places to visit, before Castle in "Lisbon Getaway".',
     change: (t) => blocksOf(t, S.places).unshift(newPlaceBlock("Time Out Market")),
   },
   {
@@ -328,7 +328,8 @@ export const PARAM_CASES: ParamCase[] = [
     tool: "wanderlog_add_checklist",
     name: "at a position",
     args: { trip_key, items: ["Keys"], day: "day 1", position: "after Belem" },
-    reply: 'Added checklist (1 items) to day 2026-05-03 in "Lisbon Getaway": [ ] Keys',
+    reply:
+      'Added checklist (1 items) to day 2026-05-03, after Belem Tower in "Lisbon Getaway": [ ] Keys',
     change: (t) =>
       blocksOf(t, S.day1).splice(1, 0, {
         id: anyId,
@@ -439,7 +440,8 @@ export const PARAM_CASES: ParamCase[] = [
     tool: "wanderlog_move_block",
     name: "after",
     args: { trip_key, block: "Belem", after: "Jeronimos" },
-    reply: 'Moved Belem Tower from position 1 to position 3 in day 2026-05-03 of "Lisbon Getaway".',
+    reply:
+      'Moved Belem Tower from position 1 to position 3 in day 2026-05-03 of "Lisbon Getaway", after Jeronimos Monastery.',
     change: (t) => blocksOf(t, S.day1).splice(2, 0, ...blocksOf(t, S.day1).splice(0, 1)),
   },
   {

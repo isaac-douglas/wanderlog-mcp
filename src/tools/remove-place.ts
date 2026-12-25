@@ -3,9 +3,8 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { describeBlock, hasExpense, twinNote } from "../resolvers/booking.js";
-import { ordinalLabel, retryAdvice } from "../resolvers/retry.js";
+import { countMatches, ordinalLabel, retryAdvice } from "../resolvers/retry.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
-import { type TripPlan } from "../types.js";
 import { submitOp, headingLabel } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
@@ -69,7 +68,9 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
           (alike
             ? `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${args.place_ref}" or "last ${args.place_ref}". You can also add a day filter, such as "... on day 2".`
             : `Nothing was removed. Call this tool again with the full name of the one you mean, a day filter such as "... on day 2", or the ordinal shown before "${args.place_ref}".`);
-        const count = countMatches(trip, args.place_ref, resolved.candidates.length);
+        const count = countMatches(args.place_ref, resolved.candidates.length, (ref) =>
+          resolvePlaceRef(trip, ref),
+        );
         return {
           response: errorResult(
             `"${args.place_ref}" matches ${String(count)} places:\n${lines}\n\n${retryHint}`,
@@ -113,11 +114,4 @@ function formatLocation(section: {
     return `day ${section.date}`;
   }
   return `"${headingLabel(section)}"`;
-}
-
-/** How many blocks `ref` matches: the resolver lists ten, and an ordinal reaches the rest. */
-function countMatches(trip: TripPlan, ref: string, listed: number): number {
-  let count = listed;
-  while (resolvePlaceRef(trip, `${String(count + 1)}th ${ref}`).kind === "unique") count++;
-  return count;
 }

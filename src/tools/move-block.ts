@@ -1,13 +1,12 @@
-import type { PlaceRefMatch } from "../resolvers/place-ref.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { Block, Section, TripPlan } from "../types.js";
-import { blockName, findItem, matchesFor, placeLabel, shortName } from "./items.js";
+import { blockName, findItem, placeLabel, shortName } from "./items.js";
 import { resolveOrganizationTarget } from "./organization-shared.js";
-import { isSystemSection, submitOp, type SectionMatch } from "./shared.js";
+import { isSystemSection, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export { shortName as blockName } from "./items.js";
@@ -82,6 +81,8 @@ interface MoveOutcome {
   fromPosition: number;
   toPosition: number;
   across: boolean;
+  /** ", before <neighbour>", when the call named one. */
+  beside: string;
 }
 
 export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult> {
@@ -108,28 +109,13 @@ export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult
     });
 
     const done = outcome.across
-      ? `Moved ${outcome.blockName} from ${outcome.sourceLabel} to ${outcome.sectionLabel} of "${outcome.tripTitle}", at position ${String(outcome.toPosition)}.`
-      : `Moved ${outcome.blockName} from position ${String(outcome.fromPosition)} to position ${String(outcome.toPosition)} in ${outcome.sectionLabel} of "${outcome.tripTitle}".`;
+      ? `Moved ${outcome.blockName} from ${outcome.sourceLabel} to ${outcome.sectionLabel} of "${outcome.tripTitle}", at position ${String(outcome.toPosition)}${outcome.beside}.`
+      : `Moved ${outcome.blockName} from position ${String(outcome.fromPosition)} to position ${String(outcome.toPosition)} in ${outcome.sectionLabel} of "${outcome.tripTitle}"${outcome.beside}.`;
     const text = outcome.moved
       ? done
-      : `${outcome.blockName} is already at position ${String(outcome.toPosition)} in ${outcome.sectionLabel} of "${outcome.tripTitle}". No changes made.`;
+      : `${outcome.blockName} is already at position ${String(outcome.toPosition)} in ${outcome.sectionLabel} of "${outcome.tripTitle}"${outcome.beside}. No changes made.`;
     return textResult(text);
   });
-}
-
-/**
- * Where a before/after target is looked for: the destination. Without one named, the
- * item's own section, unless nothing there matches and the refusal should say where it is.
- */
-function scopeOf(
-  trip: TripPlan,
-  ref: string,
-  source: PlaceRefMatch,
-  named: SectionMatch | undefined,
-): number | undefined {
-  if (named) return named.section.id;
-  const here = matchesFor(trip, ref, source.section.id);
-  return here.some((m) => m.block.id !== source.block.id) ? source.section.id : undefined;
 }
 
 function buildMove(
@@ -150,7 +136,7 @@ function buildMove(
   const target =
     targetRef === undefined
       ? undefined
-      : findItem(trip, targetRef, `${relation} target`, scopeOf(trip, targetRef, source, named));
+      : findItem(trip, targetRef, `${relation} target`, named?.section.id);
 
   if (!named && target && target.section.id !== source.section.id) {
     throw new WanderlogValidationError(
@@ -194,6 +180,7 @@ function buildMove(
     fromPosition: sourceIndex + 1,
     toPosition: destinationIndex + 1,
     across: !same,
+    beside: target ? `, ${relation} ${blockName(target.block)}` : "",
   };
   const from = ["itinerary", "sections", source.sectionIndex, "blocks", sourceIndex];
   let ops: Json0Op[] = [];
@@ -244,8 +231,12 @@ function buildMove(
 export function checkMayLeave(from: Section, block: Block, to: Section): void {
   const written = block.type === "note" || block.type === "checklist";
   if (isSystemSection(from) && !written) {
+    const stay =
+      from.type === "hotels" && block.type === "place"
+        ? " To have it on a day too, call wanderlog_add_place for that day; the booking stays."
+        : "";
     throw new WanderlogValidationError(
-      `${shortName(block)} is a booking kept in ${placeLabel(from)}: it can be reordered there but not moved out. Nothing was changed.`,
+      `${shortName(block)} is a booking kept in ${placeLabel(from)}: it can be reordered there but not moved out. Nothing was changed.${stay}`,
     );
   }
   if (to.type === "textOnly" && !written) {

@@ -31,8 +31,7 @@ const added = (w: World, section: number) => ids(w, section).find((id) => id > 1
 
 describe("a name used in several days is resolved in the destination", () => {
   it.each<[string, number[]]>([
-    ["before 2nd Starbucks", [502, 0, 503]],
-    ["before 1st Starbucks", [0, 502, 503]],
+    ["before 1st Starbucks on day 2", [0, 502, 503]],
     ["after last Starbucks", [502, 503, 0]],
     ["before 2nd Starbucks on day 2", [502, 0, 503]],
   ])("adds %s", async (position, order) => {
@@ -45,8 +44,12 @@ describe("a name used in several days is resolved in the destination", () => {
   });
 
   it.each<[Record<string, unknown>, number, number[]]>([
-    [{ block: "tram 15", target_day: "day 2", before: "2nd Starbucks" }, S.day2, [502, 212, 503]],
-    [{ block: "3rd Starbucks", before: "1st Starbucks" }, S.day2, [503, 502]],
+    [
+      { block: "tram 15", target_day: "day 2", before: "2nd Starbucks on day 2" },
+      S.day2,
+      [502, 212, 503],
+    ],
+    [{ block: "3rd Starbucks", before: "1st Starbucks on day 2" }, S.day2, [503, 502]],
   ])("moves %j", async (args, section, order) => {
     const w = await startWorld(starbucks());
 
@@ -73,7 +76,7 @@ describe("a name used in several days is resolved in the destination", () => {
 
   it.each<[string, string]>([
     ["before Castle", '"Castle" is not in the destination; it is in "Places to visit".'],
-    ["before 3rd Starbucks", "No itinerary block matching"],
+    ["before 3rd Starbucks", "counts differently"],
   ])("refuses %s", async (position, message) => {
     const w = await startWorld(starbucks());
 
@@ -279,5 +282,253 @@ describe("remove_place and a linked expense", () => {
     const result = await call(w, "wanderlog_remove_place", { place_ref: "Belem Tower" });
 
     expect(result.text.includes("Its linked expense is still in the budget.")).toBe(said);
+  });
+});
+
+/** Belem Tower is on day 1; day 2 only speaks of it. */
+const mentioned = (): TripPlan => {
+  const trip = lisbonTrip();
+  blocksOf(trip, S.day2).push(
+    noteBlock(700, "Buy Belem Tower tickets\n"),
+    placeBlock(701, "Belem Tower Gift Shop"),
+  );
+  return trip;
+};
+
+describe("an exact place elsewhere beats a mention in the destination", () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["wanderlog_add_note", { text: "New", day: "day 2", position: "before Belem Tower" }],
+    ["wanderlog_add_checklist", { items: ["a"], day: "day 2", position: "after Belem Tower" }],
+    ["wanderlog_add_place", { place: "Time Out", day: "day 2", position: "before belem tower" }],
+    ["wanderlog_move_block", { block: "tram 15", target_day: "day 2", before: "Belem Tower" }],
+  ])("%s refuses", async (tool, args) => {
+    const w = await startWorld(mentioned());
+    w.fake.places = CATALOG;
+
+    const result = await call(w, tool, args);
+
+    expect(result.text).toContain("is not in the destination; it is in day 2026-05-03");
+    expect(w.fake.ops).toEqual([]);
+  });
+
+  it.each<[string, number]>([
+    ["before Belem Tower Gift Shop", 701],
+    ["before note: Belem Tower", 700],
+    ["before Gift Shop", 701],
+  ])("still places %s", async (position, neighbour) => {
+    const w = await startWorld(mentioned());
+
+    const result = await call(w, "wanderlog_add_note", { text: "New", day: "day 2", position });
+
+    expect(result.isError, result.text).toBe(false);
+    const order = ids(w, S.day2);
+    expect(order[order.indexOf(must(added(w, S.day2))) + 1]).toBe(neighbour);
+  });
+});
+
+describe("one counting per call", () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["4th before 2nd", { block: "3rd Starbucks", before: "2nd Starbucks" }],
+    ["a text match", { block: "2nd Starbucks", after: "3rd Starbucks" }],
+  ])("counts over the whole trip without a destination: %s", async (_what, args) => {
+    const w = await startWorld(starbucks());
+
+    const result = await call(w, "wanderlog_move_block", args);
+
+    expect(result.isError, result.text).toBe(false);
+    expect(ids(w, S.day2)).toEqual([503, 502]);
+  });
+
+  it("does not count again in the item's own day", async () => {
+    const w = await startWorld(starbucks());
+
+    const result = await call(w, "wanderlog_move_block", {
+      block: "3rd Starbucks",
+      before: "1st Starbucks",
+    });
+
+    expect(result.text).toContain("different sections");
+    expect(w.fake.ops).toEqual([]);
+  });
+
+  it.each(["before 2nd Starbucks", "before 3rd Starbucks", "after last Starbucks on day 1x"])(
+    "never guesses at %s",
+    async (position) => {
+      const w = await startWorld(starbucks());
+
+      const result = await call(w, "wanderlog_add_note", { text: "New", day: "day 2", position });
+
+      expect(result.isError).toBe(true);
+      expect(w.fake.ops).toEqual([]);
+    },
+  );
+
+  it.each<[string, string]>([
+    ["before 2nd Starbucks", '[use "1st Starbucks on 2026-05-04"]'],
+    ["before 3rd Starbucks", '[use "2nd Starbucks on 2026-05-04"]'],
+  ])("offers the day for %s, and the offer works", async (position, offer) => {
+    const w = await startWorld(starbucks());
+    const args = { text: "New", day: "day 2" };
+
+    const refused = await call(w, "wanderlog_add_note", { ...args, position });
+    const offered = /\[use "([^"]+)"\]/.exec(offer)?.[1] ?? "";
+    const retried = await call(w, "wanderlog_add_note", { ...args, position: `before ${offered}` });
+
+    expect(refused.text).toContain("counts differently");
+    expect(refused.text).toContain(offer);
+    expect(retried.isError, retried.text).toBe(false);
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    [
+      "wanderlog_add_note",
+      { text: "New", section: "Food", position: "before 2nd Starbucks" },
+      "use 'first' or 'last', or name a neighbour only one item matches",
+    ],
+    [
+      "wanderlog_move_block",
+      { block: "tram 15", target_section: "Food", before: "2nd Starbucks" },
+      "give `position` (a number) instead",
+    ],
+  ])("%s points elsewhere for an undated list", async (tool, args, hint) => {
+    const trip = starbucks();
+    blocksOf(trip, S.notes).push(placeBlock(600, "Starbucks"));
+    blocksOf(trip, S.food).push(placeBlock(601, "Starbucks"), placeBlock(602, "Starbucks"));
+    const w = await startWorld(trip);
+
+    const result = await call(w, tool, args);
+
+    expect(result.text).toContain("counts differently");
+    expect(result.text).toContain(hint);
+    expect(result.text).not.toContain("wanderlog.com");
+    expect(w.fake.ops).toEqual([]);
+  });
+
+  it("does not take a note for a place that is not there", async () => {
+    const trip = starbucks();
+    blocksOf(trip, S.food).push(noteBlock(600, "Starbucks run\n"), noteBlock(601, "Starbucks\n"));
+    const w = await startWorld(trip);
+
+    const result = await call(w, "wanderlog_move_block", {
+      block: "tram 15",
+      target_section: "Food",
+      before: "4th Starbucks",
+    });
+
+    expect(result.isError, result.text).toBe(true);
+    expect(w.fake.ops).toEqual([]);
+  });
+});
+
+describe("a reply names the neighbour", () => {
+  it.each<[string, Record<string, unknown>, string]>([
+    [
+      "wanderlog_add_note",
+      { text: "N", day: "day 1", position: "before Belem" },
+      "before Belem Tower",
+    ],
+    [
+      "wanderlog_add_checklist",
+      { items: ["a"], day: "day 1", position: "after Belem" },
+      "after Belem Tower",
+    ],
+    [
+      "wanderlog_add_place",
+      { place: "Time Out", day: "day 1", position: "before Belem" },
+      "before Belem Tower",
+    ],
+    [
+      "wanderlog_move_block",
+      { block: "tram 15", target_day: "day 1", before: "Belem" },
+      "before Belem Tower",
+    ],
+    [
+      "wanderlog_move_block",
+      { block: "Belem Tower", after: "Jeronimos" },
+      "after Jeronimos Monastery",
+    ],
+  ])("%s %j", async (tool, args, named) => {
+    const w = await startWorld(lisbonTrip());
+    w.fake.places = CATALOG;
+
+    const result = await call(w, tool, args);
+
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain(named);
+  });
+
+  it("names a checklist's neighbouring item", async () => {
+    const w = await startWorld(lisbonTrip());
+    await call(w, "wanderlog_add_checklist", {
+      items: ["Socks", "Hat"],
+      section: "Food",
+      title: "Pack",
+    });
+
+    const result = await call(w, "wanderlog_add_checklist", {
+      items: ["Gloves"],
+      existing: "Pack",
+      position: "after Socks",
+    });
+
+    expect(result.text).toContain('after "Socks"');
+  });
+});
+
+describe("a candidate list that was cut says so", () => {
+  const crowded = (): TripPlan => {
+    const trip = lisbonTrip();
+    for (let id = 600; id < 612; id++) blocksOf(trip, S.food).push(placeBlock(id, "Starbucks"));
+    for (let id = 700; id < 712; id++) blocksOf(trip, S.food).push(noteBlock(id, "kiwi\n"));
+    return trip;
+  };
+
+  it.each<[string, Record<string, unknown>]>([
+    ["wanderlog_move_block", { block: "Starbucks", position: 1 }],
+    ["wanderlog_move_block", { block: "kiwi", position: 1 }],
+    ["wanderlog_move_place", { place_ref: "Starbucks", target_day: "day 1" }],
+    ["wanderlog_add_note", { text: "N", section: "Food", position: "before Starbucks" }],
+  ])("%s %j", async (tool, args) => {
+    const w = await startWorld(crowded());
+
+    const result = await call(w, tool, args);
+
+    expect(result.text).toContain("10 of 12 shown");
+  });
+
+  it("says nothing of the sort about a whole list", async () => {
+    const w = await startWorld(starbucks());
+
+    const result = await call(w, "wanderlog_move_block", { block: "Starbucks", position: 1 });
+
+    expect(result.text).not.toContain("shown");
+  });
+});
+
+describe("a hotel that cannot be moved", () => {
+  it.each(["wanderlog_move_block", "wanderlog_move_place"])(
+    "%s offers to add it to the day",
+    async (tool) => {
+      const w = await startWorld(lisbonTrip());
+
+      const result = await call(w, tool, {
+        ...(tool.endsWith("block") ? { block: "Bairro Hotel" } : { place_ref: "Bairro Hotel" }),
+        target_day: "day 1",
+      });
+
+      expect(result.text).toContain("wanderlog_add_place");
+      expect(w.fake.ops).toEqual([]);
+    },
+  );
+
+  it("says nothing of adding a place about a flight", async () => {
+    const w = await startWorld(lisbonTrip());
+
+    const result = await call(w, "wanderlog_move_block", {
+      block: "the flight",
+      target_day: "day 1",
+    });
+
+    expect(result.text).not.toContain("wanderlog_add_place");
   });
 });

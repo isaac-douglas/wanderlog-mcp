@@ -538,7 +538,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
   wanderlog_move_block: {
     args: { trip_key, block: "Jeronimos", before: "Belem Tower" },
     reply:
-      'Moved Jeronimos Monastery from position 3 to position 1 in day 2026-05-03 of "Lisbon Getaway".',
+      'Moved Jeronimos Monastery from position 3 to position 1 in day 2026-05-03 of "Lisbon Getaway", before Belem Tower.',
     change: (t) => {
       const list = blocksOf(t, S.day1);
       list.unshift(...list.splice(2, 1));

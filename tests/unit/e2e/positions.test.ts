@@ -126,12 +126,16 @@ describe("adding to a checklist that is there", () => {
   const add = (w: World, args: Record<string, unknown>) =>
     call(w, "wanderlog_add_checklist", { existing: "Day one", items: ["New"], ...args });
 
-  it.each<[string | undefined, string[]]>([
-    [undefined, ["Buy transit card", "Charge camera", "New"]],
-    ["first", ["New", "Buy transit card", "Charge camera"]],
-    ["before camera", ["Buy transit card", "New", "Charge camera"]],
-    ["after Buy transit card", ["Buy transit card", "New", "Charge camera"]],
-  ])("adds at %j and leaves the other items as they were", async (position, order) => {
+  it.each<[string | undefined, string[], string]>([
+    [undefined, ["Buy transit card", "Charge camera", "New"], ""],
+    ["first", ["New", "Buy transit card", "Charge camera"], ""],
+    ["before camera", ["Buy transit card", "New", "Charge camera"], ', before "Charge camera"'],
+    [
+      "after Buy transit card",
+      ["Buy transit card", "New", "Charge camera"],
+      ', after "Buy transit card"',
+    ],
+  ])("adds at %j and leaves the other items as they were", async (position, order, named) => {
     const w = await startWorld(lisbonTrip());
 
     const result = await add(w, { position });
@@ -139,7 +143,7 @@ describe("adding to a checklist that is there", () => {
     expect(result.isError, result.text).toBe(false);
     expect(items(w).map(([text]) => text)).toEqual(order.map((text) => `${text}\n`));
     expect(result.text).toBe(
-      `Added 1 items to checklist "Day one" in day 2026-05-03 of "Lisbon Getaway". It now reads: ${order.map((text) => `[${text === "Charge camera" ? "x" : " "}] ${text}`).join("; ")}`,
+      `Added 1 items to checklist "Day one" in day 2026-05-03 of "Lisbon Getaway"${named}. It now reads: ${order.map((text) => `[${text === "Charge camera" ? "x" : " "}] ${text}`).join("; ")}`,
     );
   });
 

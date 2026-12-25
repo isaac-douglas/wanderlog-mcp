@@ -21,7 +21,7 @@ import {
 } from "./shared.js";
 import { quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
-import { blockInsertionIndex, POSITION_HELP } from "./items.js";
+import { blockInsertion, POSITION_HELP } from "./items.js";
 
 export const addPlaceInputSchema = {
   trip_key: z
@@ -199,7 +199,9 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       }
 
       // Before anything is written: the item named must be in every place the new one goes
-      for (const target of targets) blockInsertionIndex(trip, target.sectionId, args.position);
+      for (const target of targets) {
+        target.label += blockInsertion(trip, target.sectionId, args.position).beside;
+      }
 
       for (const target of targets) {
         const sectionIndex = lockedEntry.snapshot.itinerary.sections.findIndex(
@@ -212,7 +214,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         // Only the name is ours: maps and routes read the rest unguarded
         const shown = args.display_name ? { ...detail, name: args.display_name } : detail;
         const block = buildPlaceBlock(shown, userId);
-        const at = blockInsertionIndex(lockedEntry.snapshot, section.id, args.position);
+        const { at } = blockInsertion(lockedEntry.snapshot, section.id, args.position);
         const blockPath = ["itinerary", "sections", sectionIndex, "blocks", at];
         const insertOps: Json0Op[] = [{ p: blockPath, li: block }];
         if (imageKeys.length > 0) {

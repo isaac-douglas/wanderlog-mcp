@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { Json0Op } from "../ot/apply.js";
 import { NOTE_MARKDOWN_HINT } from "../rich-text.js";
-import { blockInsertionIndex, POSITION_HELP } from "./items.js";
+import { blockInsertion, POSITION_HELP } from "./items.js";
 import { buildNoteBlock, findBlockTargetSection, requireUserId, submitOp } from "./shared.js";
 import { quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 
@@ -57,7 +57,7 @@ export async function addNote(ctx: AppContext, args: Args): Promise<ToolResult> 
       // One insert with the text inline: an insert-then-edit pair leaves a
       // blank note behind whenever the second submit fails.
       const block = buildNoteBlock(userId, args.text);
-      const at = blockInsertionIndex(trip, target.section.id, args.position);
+      const { at, beside } = blockInsertion(trip, target.section.id, args.position);
       const insertOps: Json0Op[] = [
         {
           p: ["itinerary", "sections", target.index, "blocks", at],
@@ -65,7 +65,7 @@ export async function addNote(ctx: AppContext, args: Args): Promise<ToolResult> 
         },
       ];
       await submit(insertOps);
-      return { targetLabel: target.label, tripTitle: entry.snapshot.title };
+      return { targetLabel: `${target.label}${beside}`, tripTitle: entry.snapshot.title };
     });
 
     const text = `Added note "${quoted(args.text)}" to ${result.targetLabel} in "${result.tripTitle}".`;

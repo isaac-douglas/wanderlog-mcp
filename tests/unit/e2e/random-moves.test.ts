@@ -92,7 +92,9 @@ async function run(w: World, seed: number): Promise<number> {
     const nth = below(cafes.length + 1);
     const anchor = cafes[nth];
     const side = below(2) === 0 ? "before" : "after";
-    const alone = anchor !== undefined && below(2) === 0;
+    // Counted within the day, which only a day's name in the reference says
+    const day = "target_day" in to.to ? to.to.target_day : undefined;
+    const alone = anchor !== undefined && day !== undefined && below(2) === 0;
     if (!alone) {
       w.fake.beforeNextOp(() => {
         w.fake.editAsOtherClient(KEY, others());
@@ -103,7 +105,7 @@ async function run(w: World, seed: number): Promise<number> {
       block: `q${String(moved)}q`,
       ...to.to,
       ...(alone
-        ? { [side]: `${String(nth + 1)}th Starbucks` }
+        ? { [side]: `${String(nth + 1)}th Starbucks on ${day}` }
         : below(2) === 0
           ? {}
           : { position: 1 + below(3) }),
@@ -149,4 +151,135 @@ it("moves items without losing, doubling or changing any, while others edit", as
   }
   // Most moves must go through, or this checks nothing
   expect(moves).toBeGreaterThan(RUNS * 3);
+}, 120_000);
+
+// A plain model of how "before Starbucks" picks its item, checked against the tools: an exact
+// place elsewhere beats a mention in the destination, and both counts of a call must agree.
+const nameOf = (block: Block): string =>
+  block.type === "place" ? (block as Named).place.name : "";
+type Named = Block & { place: { name: string } };
+
+/** The exact places called Starbucks, else the longer names, else the notes that say it. */
+function named(list: Block[]): Block[] {
+  const exact = list.filter((b) => nameOf(b) === "Starbucks");
+  if (exact.length > 0) return exact;
+  const partial = list.filter((b) => nameOf(b).startsWith("Starbucks "));
+  return partial.length > 0 ? partial : list.filter((b) => b.type === "note" && b.id >= 1000);
+}
+
+/** The block an ordinal (0 for none, -1 for last) picks, if it picks one. */
+function counted(list: Block[], nth: number): Block | undefined {
+  const found = named(list);
+  if (nth === 0) return found.length === 1 ? found[0] : undefined;
+  return nth < 0 ? found.at(-1) : found[nth - 1];
+}
+
+const written = (nth: number) => {
+  if (nth === 0) return "Starbucks";
+  return nth < 0 ? "last Starbucks" : `${["1st", "2nd", "3rd"][nth - 1] ?? "4th"} Starbucks`;
+};
+
+function mixed(below: (n: number) => number): TripPlan {
+  const trip = lisbonTrip();
+  const scatter = (count: number, make: (id: number) => Block, from: number) => {
+    for (let id = from; id < from + count; id++) {
+      const { section } = must(PLACES[below(PLACES.length)]);
+      const list = must(trip.itinerary.sections[section]).blocks;
+      list.splice(below(list.length + 1), 0, make(id));
+    }
+  };
+  scatter(below(5), (id) => placeBlock(id, "Starbucks"), 500);
+  scatter(below(3), (id) => placeBlock(id, "Starbucks Reserve"), 600);
+  scatter(below(4), (id) => noteBlock(id, `see Starbucks q${String(id)}q\n`), 1000);
+  return trip;
+}
+
+it("puts things beside the item both ways of counting mean, or nowhere", async () => {
+  const w = await startWorld();
+  w.expectAnyProblem();
+  const real = globalThis.setTimeout;
+  const patient = (fn: () => void, ms?: number, ...args: unknown[]) =>
+    real(fn, ms === 250 || ms === 750 ? 0 : ms, ...(args as []));
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(patient);
+  const tally = { placed: 0, refused: 0, retried: 0, moved: 0 };
+
+  for (let seed = FIRST; seed < FIRST + RUNS * 3; seed++) {
+    const below = generator(seed);
+    w.fake.addTrip(mixed(below));
+    const doc = () => must(w.fake.trips.get(KEY)).doc;
+    const list = (section: number) => must(doc().itinerary.sections[section]).blocks;
+    const call = async (tool: string, args: Record<string, unknown>) => {
+      const result = await w.call(tool, { trip_key: KEY, ...args });
+      await w.fake.flush();
+      return result;
+    };
+    const nth = below(5) - 1;
+    const side = below(2) === 0 ? "before" : "after";
+    const why = () => `RANDOM_SEED=${String(seed)} ${side} ${written(nth)}`;
+
+    // Into a list or day
+    const to = must(PLACES[below(PLACES.length)]);
+    const where =
+      "target_day" in to.to ? { day: to.to.target_day } : { section: to.to.target_section };
+    const here = counted(list(to.section), nth);
+    const whole = counted(blocks(doc()), nth);
+    const exactThere = blocks(doc()).some((b) => nameOf(b) === "Starbucks");
+    const exactHere = list(to.section).some((b) => nameOf(b) === "Starbucks");
+    const agrees = nth === 0 || whole === undefined || whole === here;
+    const expected = here !== undefined && (exactHere || !exactThere) && agrees;
+    const before = new Set(list(to.section).map((b) => b.id));
+    const add = (position: string) =>
+      call("wanderlog_add_note", { text: "new", ...where, position });
+
+    let result = await add(`${side} ${written(nth)}`);
+    expect(!result.isError, `${why()}: ${result.text}`).toBe(expected);
+    let anchor = here;
+    const offer = /\[use "([^"]+)"\]/.exec(result.text)?.[1];
+    if (result.isError) tally.refused++;
+    if (result.isError && offer !== undefined) {
+      result = await add(`${side} ${offer}`);
+      expect(result.isError, `${why()} then ${offer}: ${result.text}`).toBe(false);
+      anchor = undefined;
+      tally.retried++;
+    }
+    if (!result.isError) {
+      tally.placed++;
+      const order = list(to.section);
+      const at = order.findIndex((b) => !before.has(b.id));
+      const beside = order[side === "before" ? at + 1 : at - 1];
+      if (anchor) expect(beside?.id, why()).toBe(anchor.id);
+      else expect(beside, why()).toBeDefined();
+    }
+
+    // Without a destination both references count over the whole trip
+    const all = blocks(doc());
+    const from = below(5) - 1;
+    const source = counted(all, from);
+    const target = counted(all, nth);
+    const sectionOf = (block: Block) =>
+      doc().itinerary.sections.findIndex((s) => s.blocks.some((b) => b.id === block.id));
+    const moves =
+      source !== undefined &&
+      target !== undefined &&
+      source !== target &&
+      sectionOf(source) === sectionOf(target);
+    const moved = await call("wanderlog_move_block", {
+      block: written(from),
+      [side]: written(nth),
+    });
+    expect(!moved.isError, `${why()} moving ${written(from)}: ${moved.text}`).toBe(moves);
+    if (moves) {
+      tally.moved++;
+      const ids = list(sectionOf(target)).map((b) => b.id);
+      expect(ids.indexOf(target.id) - ids.indexOf(source.id), why()).toBe(
+        side === "before" ? 1 : -1,
+      );
+    }
+    w.ctx.tripCache.clear();
+    w.ctx.pool.closeAll();
+  }
+  // Each way out must be taken, or this checks little
+  for (const [outcome, times] of Object.entries(tally)) {
+    expect(times, outcome).toBeGreaterThan(RUNS / 10);
+  }
 }, 120_000);

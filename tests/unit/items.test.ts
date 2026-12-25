@@ -81,3 +81,55 @@ describe("insertionIndex", () => {
     expect(() => at(position)).toThrow("Unknown position");
   });
 });
+
+describe("references in one list", () => {
+  const food = (trip: TripPlan) => must(trip.itinerary.sections[S.food]).id;
+  const inFood = (trip: TripPlan, ref: string) =>
+    findItem(trip, ref, "position", food(trip)).block.id;
+
+  it("offers only references that work in that list", () => {
+    const trip = noted("kiwi", "kiwi");
+    must(trip.itinerary.sections[S.notes]).blocks.push(noteBlock(900, "kiwi\n"));
+
+    expect(() => inFood(trip, "kiwi")).toThrow(
+      expect.objectContaining({ hint: expect.stringContaining("An undated list") as string }),
+    );
+  });
+
+  it("chooses none of several that an ordinal and a day still leave", () => {
+    const trip = noted("kiwi one", "kiwi two");
+    expect(() => inFood(trip, "kiwi")).toThrow("is ambiguous");
+  });
+
+  it("reads a kind only at the start", () => {
+    const trip = noted("see note: kiwi", "kiwi");
+    expect(found(trip, "see note: kiwi")).toBe(800);
+  });
+
+  it("counts a word ordinal before a kind", () => {
+    expect(found(noted("kiwi a", "kiwi b"), "second note: kiwi")).toBe(801);
+  });
+
+  it("leaves the day unread when the words are there as typed", () => {
+    const trip = noted("kiwi");
+    must(trip.itinerary.sections[S.day1]).blocks.push(noteBlock(900, "kiwi on day 1\n"));
+
+    expect(found(trip, "kiwi on day 1")).toBe(900);
+    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(901, "1st kiwi on day 1\n"));
+    expect(found(trip, "1st kiwi on day 1")).toBe(901);
+  });
+});
+
+describe("notes of one day that the trip counts otherwise", () => {
+  it("are offered with the day in the reference, which then works", () => {
+    const trip = noted();
+    const day = (section: number) => must(trip.itinerary.sections[section]);
+    day(S.day1).blocks.push(noteBlock(900, "kiwi\n"));
+    day(S.day2).blocks.push(noteBlock(901, "kiwi\n"), noteBlock(902, "kiwi\n"));
+    const inDay2 = (ref: string) => findItem(trip, ref, "position", day(S.day2).id).block.id;
+
+    expect(() => inDay2("kiwi")).toThrow('[use "2nd kiwi on 2026-05-04"]');
+    expect(() => inDay2("2nd kiwi")).toThrow('[use "1st kiwi on 2026-05-04"]');
+    expect(inDay2("2nd kiwi on 2026-05-04")).toBe(902);
+  });
+});

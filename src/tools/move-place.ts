@@ -5,7 +5,7 @@ import { WanderlogError, WanderlogNotFoundError, WanderlogValidationError } from
 import type { Json0Op } from "../ot/apply.js";
 import { describeBlock } from "../resolvers/booking.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
-import { retryAdvice } from "../resolvers/retry.js";
+import { countMatches, retryAdvice } from "../resolvers/retry.js";
 import { isPlaceBlock } from "../types.js";
 import {
   placeInsertionIndex,
@@ -69,8 +69,11 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
             return `${String(index + 1)}. ${name} in ${describeSection(candidate.section)}${String(notes[index])}`;
           })
           .join("; ");
+        const shown = resolved.candidates.length;
+        const count = countMatches(args.place_ref, shown, (ref) => resolvePlaceRef(trip, ref));
+        const cut = count > shown ? ` (${String(shown)} of ${String(count)} shown)` : "";
         throw new WanderlogValidationError(
-          `Place reference "${args.place_ref}" is ambiguous: ${candidates}. ${advice ?? "Retry with an ordinal and/or day filter."}`,
+          `Place reference "${args.place_ref}" is ambiguous${cut}: ${candidates}. ${advice ?? "Retry with an ordinal and/or day filter."}`,
         );
       }
       const sourceBlock = resolved.match.block;
