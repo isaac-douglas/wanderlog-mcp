@@ -2,6 +2,12 @@ import { KEY } from "../support/trips.ts";
 import { failed, ok, toolWorld } from "../support/tool-world.ts";
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
+import {
+  WanderlogAuthError,
+  WanderlogError,
+  WanderlogNetworkError,
+  WanderlogNotFoundError,
+} from "../../src/errors.ts";
 import { deleteTrip } from "../../src/tools/delete-trip.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { must } from "../support/must.ts";
@@ -14,7 +20,12 @@ interface Calls {
 
 function makeFakeContext(
   title: string,
-  opts: { deleteThrows?: Error; ownerId?: unknown; userId?: number | undefined } = {},
+  opts: {
+    deleteThrows?: Error;
+    readThrows?: Error | undefined;
+    ownerId?: unknown;
+    userId?: number | undefined;
+  } = {},
 ): { ctx: AppContext; calls: Calls } {
   const calls: Calls = {};
   const trip = {
@@ -27,6 +38,8 @@ function makeFakeContext(
   const ctx = {
     userId: "userId" in opts ? opts.userId : 42,
     rest: {
+      getTrip: () =>
+        opts.readThrows ? Promise.reject(opts.readThrows) : Promise.resolve(structuredClone(trip)),
       deleteTrip(tripKey: string) {
         if (opts.deleteThrows) return Promise.reject(opts.deleteThrows);
         calls.deletedKey = tripKey;
@@ -67,14 +80,43 @@ describe("deleteTrip", () => {
     expect(calls).toEqual({ deletedKey: "abc", invalidatedKey: "abc", evictedKey: "abc" });
   });
 
-  it("leaves the cache and socket alone when the REST delete fails", async () => {
-    const { ctx, calls } = makeFakeContext("Iceland 2027", {
-      deleteThrows: new Error("network down"),
-    });
+  const dropped = { invalidatedKey: "abc", evictedKey: "abc" };
+
+  it.each([
+    ["the reply is lost", new WanderlogNetworkError("lost")],
+    ["Wanderlog has a server error", new WanderlogError("503", "upstream_error")],
+    ["the reply cannot be read", new WanderlogError("html", "parse_error")],
+    ["something else is thrown", new Error("boom")],
+  ])("drops the cached trip and socket when %s, as it may be gone", async (_case, error) => {
+    const { ctx, calls } = makeFakeContext("Iceland 2027", { deleteThrows: error });
     const result = await deleteTrip(ctx, { trip_key: "abc", confirm_title: "Iceland 2027" });
     expect(result.isError).toBe(true);
-    // It may have been deleted all the same, so the cached copy must not answer for it
-    expect(calls).toEqual({ invalidatedKey: "abc", evictedKey: "abc" });
+    expect(calls).toEqual(dropped);
+  });
+
+  it.each([
+    ["the sign-in has expired", new WanderlogAuthError()],
+    ["it is rate limited", new WanderlogError("429", "rate_limited")],
+    ["it was cancelled before being sent", new WanderlogError("cancelled", "cancelled")],
+  ])("leaves the cache and socket alone when %s", async (_case, error) => {
+    const { ctx, calls } = makeFakeContext("Iceland 2027", { deleteThrows: error });
+    const result = await deleteTrip(ctx, { trip_key: "abc", confirm_title: "Iceland 2027" });
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual({});
+  });
+
+  it.each([
+    ["the trip is still there", undefined, {}],
+    ["whether it is there cannot be read", new WanderlogNetworkError("lost"), {}],
+    ["the trip is gone", new WanderlogNotFoundError("Trip", "abc"), dropped],
+  ])("after a refusal, drops the cached trip only if it is gone: %s", async (_c, gone, left) => {
+    const { ctx, calls } = makeFakeContext("Iceland 2027", {
+      deleteThrows: new WanderlogError("Wanderlog refused to delete trip 'abc'", "refused"),
+      readThrows: gone,
+    });
+    const result = await deleteTrip(ctx, { trip_key: "abc", confirm_title: "Iceland 2027" });
+    expect(must(result.content[0]).text).toContain("refused to delete");
+    expect(calls).toEqual(left);
   });
 
   it("refuses a trip someone else owns, before anything else and without sending", async () => {

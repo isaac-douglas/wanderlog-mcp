@@ -173,8 +173,8 @@ describe("error types", () => {
         code: "auth_expired",
         toUserMessage:
           "Wanderlog session invalid or expired\n\n" +
-          "Capture a fresh connect.sid cookie from wanderlog.com DevTools (Application → Cookies) and update WANDERLOG_COOKIE in your MCP config.\n\n" +
-          "Next steps:\n• Ask the user to refresh WANDERLOG_COOKIE in the MCP config, then restart the server.",
+          "In your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).\n\n" +
+          "Next steps:\n• Ask the user to do this, then restart Claude (or their MCP app).",
       },
     ],
     [
