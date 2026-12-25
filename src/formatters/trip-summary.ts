@@ -77,7 +77,7 @@ function omittedNotice({ notes, items }: Omitted): string {
   return `\n\n(This concise view left out ${left.join(" and ")}. Set response_format to "detailed" to see everything.)`;
 }
 
-function counted(n: number, noun: string): string {
+export function counted(n: number, noun: string): string {
   return `${String(n)} ${noun}${n === 1 ? "" : "s"}`;
 }
 
