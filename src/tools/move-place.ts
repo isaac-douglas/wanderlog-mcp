@@ -3,7 +3,9 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import { describeBlock } from "../resolvers/booking.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
+import { retryAdvice } from "../resolvers/retry.js";
 import { isPlaceBlock } from "../types.js";
 import {
   placeInsertionIndex,
@@ -58,16 +60,17 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
       const resolved = resolvePlaceRef(trip, args.place_ref);
       if (resolved.kind === "none") throw new WanderlogNotFoundError("Place", args.place_ref);
       if (resolved.kind === "ambiguous") {
+        const { notes, advice } = retryAdvice(trip, resolved.candidates, args.place_ref, (ref) =>
+          resolvePlaceRef(trip, ref),
+        );
         const candidates = resolved.candidates
           .map((candidate, index) => {
-            const name = isPlaceBlock(candidate.block)
-              ? candidate.block.place.name
-              : `${candidate.block.type} block`;
-            return `${String(index + 1)}. ${name} in ${describeSection(candidate.section)}`;
+            const name = describeBlock(candidate.block);
+            return `${String(index + 1)}. ${name} in ${describeSection(candidate.section)}${String(notes[index])}`;
           })
           .join("; ");
         throw new WanderlogValidationError(
-          `Place reference "${args.place_ref}" is ambiguous: ${candidates}. Retry with an ordinal and/or day filter.`,
+          `Place reference "${args.place_ref}" is ambiguous: ${candidates}. ${advice ?? "Retry with an ordinal and/or day filter."}`,
         );
       }
       const sourceBlock = resolved.match.block;
@@ -98,7 +101,7 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
 
       if (sameSection && currentPlacePosition === position) {
         return {
-          placeName: sourceBlock.place.name,
+          placeName: describeBlock(sourceBlock),
           sourceLabel: describeSection(source.section),
           targetLabel: target.label,
           position,
@@ -147,7 +150,7 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
       if (!current) throw new WanderlogError("Moved place could not be found", "stale_target");
 
       return {
-        placeName: sourceBlock.place.name,
+        placeName: describeBlock(sourceBlock),
         sourceLabel: describeSection(source.section),
         targetLabel: target.label,
         position,

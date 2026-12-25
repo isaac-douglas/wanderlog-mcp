@@ -2,6 +2,8 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import { describeBlock, twinNote } from "../resolvers/booking.js";
+import { retryAdvice } from "../resolvers/retry.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import {
   deltaPlainText,
@@ -125,20 +127,28 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
         );
       }
       if (resolved.kind === "ambiguous") {
+        const { notes, advice } = retryAdvice(
+          entry.snapshot,
+          resolved.candidates,
+          args.place,
+          (ref) => resolvePlaceRef(entry.snapshot, ref),
+        );
         const lines = resolved.candidates.map((c, i) => {
-          const name = blockName(c.block);
+          const name = describeBlock(c.block);
           const loc = c.section.date ? `day ${c.section.date}` : c.section.heading || "untitled";
-          return `  ${String(i + 1)}. ${name} (${loc})`;
+          return `  ${String(i + 1)}. ${name} (${loc})${String(notes[i])}`;
         });
         return {
           response: errorResult(
-            `Multiple places match "${args.place}":\n${lines.join("\n")}\n\nRetry with a more specific reference or an ordinal prefix (e.g. "1st ${args.place}").`,
+            `Multiple places match "${args.place}":\n${lines.join("\n")}\n\n${advice ?? `Retry with a more specific reference or an ordinal prefix (e.g. "1st ${args.place}").`}`,
           ),
         };
       }
 
       const blockId = resolved.match.block.id;
       const placeName = blockName(resolved.match.block);
+      // Read before the edit, which makes it differ from its twins
+      const twins = twinNote(entry.snapshot, resolved.match.block);
       const times = newTimes(args, resolved.match.block as Partial<PlaceBlock>, placeName);
 
       if (saysAlready(args, resolved.match.block as Partial<PlaceBlock>)) {
@@ -217,11 +227,11 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       ) {
         throw new WanderlogError("Updated place fields could not be verified", "stale_target");
       }
-      return { placeName, times, tripTitle: entry.snapshot.title };
+      return { placeName, times, twins, tripTitle: entry.snapshot.title };
     });
     if ("response" in result) return result.response;
 
-    const parts = [`Updated ${result.placeName} in "${result.tripTitle}".`];
+    const parts = [`Updated ${result.placeName} in "${result.tripTitle}".${result.twins}`];
     if (args.start_time || args.end_time) {
       parts.push(`Time: ${describeTimes(result.times.start, result.times.end)}.`);
     }

@@ -5,12 +5,12 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { Block, Section, TripPlan } from "../types.js";
-import { blockName, findItem, matchesFor, placeLabel } from "./items.js";
+import { blockName, findItem, matchesFor, placeLabel, shortName } from "./items.js";
 import { resolveOrganizationTarget } from "./organization-shared.js";
 import { isSystemSection, submitOp, type SectionMatch } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
-export { blockName } from "./items.js";
+export { shortName as blockName } from "./items.js";
 
 export const moveBlockInputSchema = z
   .object({
@@ -154,7 +154,7 @@ function buildMove(
 
   if (!named && target && target.section.id !== source.section.id) {
     throw new WanderlogValidationError(
-      `Cannot move ${blockName(source.block)} ${relation} ${blockName(target.block)} because they are in different sections.`,
+      `Cannot move ${shortName(source.block)} ${relation} ${shortName(target.block)} because they are in different sections.`,
       "To move it there, also give target_day or target_section.",
     );
   }
@@ -164,7 +164,7 @@ function buildMove(
 
   if (target?.block.id === source.block.id) {
     throw new WanderlogValidationError(
-      `Cannot move ${blockName(source.block)} ${relation} itself.`,
+      `Cannot move ${shortName(source.block)} ${relation} itself.`,
     );
   }
   const remaining = destination.section.blocks.filter((block) => block.id !== source.block.id);
@@ -245,7 +245,7 @@ export function checkMayLeave(from: Section, block: Block, to: Section): void {
   const written = block.type === "note" || block.type === "checklist";
   if (isSystemSection(from) && !written) {
     throw new WanderlogValidationError(
-      `${blockName(block)} is a booking kept in ${placeLabel(from)}: it can be reordered there but not moved out. Nothing was changed.`,
+      `${shortName(block)} is a booking kept in ${placeLabel(from)}: it can be reordered there but not moved out. Nothing was changed.`,
     );
   }
   if (to.type === "textOnly" && !written) {

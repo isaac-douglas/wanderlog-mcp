@@ -2,8 +2,10 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import { describeBlock, hasExpense, twinNote } from "../resolvers/booking.js";
+import { ordinalLabel, retryAdvice } from "../resolvers/retry.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
-import { isPlaceBlock, type TripPlan } from "../types.js";
+import { type TripPlan } from "../types.js";
 import { submitOp, headingLabel } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
@@ -25,11 +27,14 @@ natural-language reference.
 Supported reference forms:
   - Exact or partial name: "Queenstown Gardens", "Gardens"
   - Role keywords: "the hotel", "the flight", "the train"
+  - A booking by carrier ("SNCF"), route ("Paris to Lyon") or flight code ("UA 3553")
   - Day filter: "Queenstown Gardens on May 4" or "... on day 3"
   - Ordinal prefix (for duplicates): "1st Queenstown Gardens", "second X", "last X"
+    (bookings are counted in date order)
   - Combined: "2nd Queenstown Gardens on May 4"
 
-If the reference is ambiguous (multiple places match), the tool returns a numbered list of
+If the reference is ambiguous (several places or bookings match, such as "the hotel" in a trip
+with two), the tool returns a numbered list of
 candidates and does NOT make any change. Re-call with an ordinal prefix ("1st X", "2nd X") or
 a more specific filter to pick the one you want.
 `.trim();
@@ -48,20 +53,22 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
         throw new WanderlogNotFoundError("Place", args.place_ref);
       }
       if (resolved.kind === "ambiguous") {
+        const { notes, advice } = retryAdvice(trip, resolved.candidates, args.place_ref, (ref) =>
+          resolvePlaceRef(trip, ref),
+        );
         const lines = resolved.candidates
-          .slice(0, 10)
           .map((candidate, index) => {
-            const name = isPlaceBlock(candidate.block)
-              ? candidate.block.place.name
-              : `${candidate.block.type} block`;
-            return `  ${String(index + 1)}. ${name} — ${formatLocation(candidate.section)} (${ordinalLabel(index + 1)})`;
+            const label = advice === null ? ` (${ordinalLabel(index + 1)})` : "";
+            return `  ${String(index + 1)}. ${describeBlock(candidate.block)} — ${formatLocation(candidate.section)}${label}${String(notes[index])}`;
           })
           .join("\n");
-        const firstCandidate = defined(resolved.candidates[0]);
-        const firstCandidateName = isPlaceBlock(firstCandidate.block)
-          ? firstCandidate.block.place.name
-          : "the block";
-        const retryHint = `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${firstCandidateName}" or "last ${firstCandidateName}". You can also combine with a day filter, e.g. "2nd ${firstCandidateName} on day 2".`;
+        const name = describeBlock(defined(resolved.candidates[0]).block);
+        const alike = resolved.candidates.every((c) => describeBlock(c.block) === name);
+        const retryHint =
+          advice ??
+          (alike
+            ? `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${args.place_ref}" or "last ${args.place_ref}". You can also add a day filter, such as "... on day 2".`
+            : `Nothing was removed. Call this tool again with the full name of the one you mean, a day filter such as "... on day 2", or the ordinal shown before "${args.place_ref}".`);
         const count = countMatches(trip, args.place_ref, resolved.candidates.length);
         return {
           response: errorResult(
@@ -83,13 +90,15 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
       );
       if (remains) throw new WanderlogError("Removed block is still present", "stale_target");
       return {
-        removedName: isPlaceBlock(block) ? block.place.name : `${block.type} block`,
+        twins: twinNote(trip, block),
+        expense: hasExpense(trip, block) ? " Its linked expense is still in the budget." : "",
+        removedName: describeBlock(block),
         location: formatLocation(section),
         tripTitle: trip.title,
       };
     });
     if ("response" in result) return result.response;
-    const text = `Removed ${result.removedName} from ${result.location} in "${result.tripTitle}".`;
+    const text = `Removed ${result.removedName} from ${result.location} in "${result.tripTitle}".${result.twins}${result.expense}`;
     return textResult(text);
   });
 }
@@ -111,10 +120,4 @@ function countMatches(trip: TripPlan, ref: string, listed: number): number {
   let count = listed;
   while (resolvePlaceRef(trip, `${String(count + 1)}th ${ref}`).kind === "unique") count++;
   return count;
-}
-
-function ordinalLabel(n: number): string {
-  const suffix: [string, string, string, string] = ["th", "st", "nd", "rd"];
-  const v = n % 100;
-  return `${String(n)}${suffix[(v - 20) % 10] ?? suffix[v] ?? suffix[0]}`;
 }

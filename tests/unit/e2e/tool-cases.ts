@@ -524,7 +524,8 @@ export const TOOL_CASES: Record<string, ToolCase> = {
 
   wanderlog_remove_place: {
     args: { trip_key, place_ref: "the hotel" },
-    reply: 'Removed Bairro Hotel from "Hotels and lodging" in "Lisbon Getaway".',
+    reply:
+      'Removed Bairro Hotel (check-in 2026-05-03, check-out 2026-05-05) from "Hotels and lodging" in "Lisbon Getaway".',
     change: (t) => void blocksOf(t, S.hotels).splice(0, 1),
     reads: [[`🏨 Hotels and lodging\n${HOTEL}\n\n`, ""]],
     fails: {

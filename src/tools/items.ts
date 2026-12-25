@@ -3,8 +3,15 @@
  * notes and checklists by a piece of their text or title.
  */
 import { WanderlogValidationError } from "../errors.js";
+import { describeBlock } from "../resolvers/booking.js";
 import { resolveDay } from "../resolvers/day.js";
-import { parseOrdinal, type PlaceRefMatch, resolvePlaceRef } from "../resolvers/place-ref.js";
+import {
+  parseOrdinal,
+  type PlaceRefMatch,
+  type PlaceRefResult,
+  resolvePlaceRef,
+} from "../resolvers/place-ref.js";
+import { retryAdvice } from "../resolvers/retry.js";
 import { deltaPlainText } from "../rich-text.js";
 import type { Block, TripPlan } from "../types.js";
 import { defined, nonEmpty } from "../guards.js";
@@ -22,11 +29,23 @@ function short(text: string): string {
   return line.length > 40 ? `${line.slice(0, 37)}…` : line;
 }
 
-export function blockName(block: Block): string {
-  if (isPlaceBlock(block)) return block.place.name;
+/** A note or checklist by its words, when it has any. */
+function wordName(block: Block): string | undefined {
   const [title, firstItem = ""] = words(block);
   const known = short(nonEmpty(title) ?? firstItem);
-  if (known) return `${block.type} "${known}"`;
+  return known ? `${block.type} "${known}"` : undefined;
+}
+
+/** As replies and lists name an item: a place or booking with what tells it from its like. */
+export function blockName(block: Block): string {
+  return wordName(block) ?? describeBlock(block);
+}
+
+/** The shorter name, which refusals and annotate_place replies use. */
+export function shortName(block: Block): string {
+  if (isPlaceBlock(block)) return block.place.name;
+  const worded = wordName(block);
+  if (worded) return worded;
   if (block.type === "flight") {
     const flightInfo = "flightInfo" in block ? block.flightInfo : undefined;
     const airline = flightInfo?.airline?.iata;
@@ -36,8 +55,7 @@ export function blockName(block: Block): string {
   if (isTransitBlock(block)) {
     return block.carrier ? `${block.carrier} ${block.type}` : block.type;
   }
-  if (block.type === "rentalCar") return "rental car";
-  return `${block.type} block`;
+  return block.type === "rentalCar" ? "rental car" : `${block.type} block`;
 }
 
 const textOf = (block: Block) => ("text" in block ? block.text : undefined);
@@ -114,6 +132,12 @@ export function matchesFor(trip: TripPlan, ref: string, sectionId?: number): Pla
   return candidatesFor({ ...trip, itinerary: { ...trip.itinerary, sections } }, ref);
 }
 
+function pickOf(matches: PlaceRefMatch[]): PlaceRefResult {
+  const [match, ...others] = matches;
+  if (!match) return { kind: "none" };
+  return others.length > 0 ? { kind: "ambiguous", candidates: matches } : { kind: "unique", match };
+}
+
 /**
  * The one item `ref` names, among those of `sectionId` if given. Several matches
  * are listed and none chosen.
@@ -142,13 +166,18 @@ export function findItem(
     );
   }
   if (others.length > 0) {
-    const listed = here
-      .slice(0, 10)
-      .map((m, i) => `  ${String(i + 1)}. ${blockName(m.block)} — ${placeLabel(m.section)}`)
-      .join("\n");
+    // Only references that are checked to reach their entry are offered
+    const listed = here.slice(0, 10);
+    const { notes, advice } = retryAdvice(trip, listed, ref, (tried) =>
+      pickOf(matchesFor(trip, tried, sectionId)),
+    );
+    const lines = listed.map(
+      (m, i) =>
+        `  ${String(i + 1)}. ${blockName(m.block)} — ${placeLabel(m.section)}${String(notes[i])}`,
+    );
     throw new WanderlogValidationError(
-      `The ${label} reference "${ref}" is ambiguous:\n${listed}`,
-      `Retry with an ordinal prefix such as "1st ${ref}" or add a day filter.`,
+      `The ${label} reference "${ref}" is ambiguous:\n${lines.join("\n")}`,
+      advice ?? `Retry with an ordinal prefix such as "1st ${ref}" or add a day filter.`,
     );
   }
   return first;

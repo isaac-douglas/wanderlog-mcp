@@ -228,3 +228,56 @@ describe("small things", () => {
     },
   );
 });
+
+describe("candidate lists offer only references that work", () => {
+  /** Two notes and two places that differ only by day. */
+  const doubled = (): TripPlan => {
+    const trip = lisbonTrip();
+    blocksOf(trip, S.day1).push(placeBlock(501, "Starbucks"));
+    blocksOf(trip, S.day2).push(placeBlock(502, "Starbucks"));
+    return trip;
+  };
+
+  it.each<[string, Record<string, unknown>]>([
+    ["wanderlog_move_block", { block: "Starbucks", target_section: "Food" }],
+    ["wanderlog_move_place", { place_ref: "Starbucks", target_section: "Food" }],
+  ])("%s lists them and never says the choice made no difference", async (tool, args) => {
+    const w = await startWorld(doubled());
+
+    const listed = await call(w, tool, args);
+    const chosen = await call(w, tool, {
+      ...args,
+      ...("block" in args ? { block: "1st Starbucks" } : { place_ref: "1st Starbucks" }),
+    });
+
+    expect(listed.text).toContain("is ambiguous");
+    expect(chosen.isError, chosen.text).toBe(false);
+    expect(chosen.text).not.toContain("made no difference");
+  });
+
+  it("wanderlog_move_block says when entries cannot be told apart by an ordinal", async () => {
+    const trip = lisbonTrip();
+    blocksOf(trip, S.food).push(noteBlock(900, "first aid\n"), noteBlock(901, "first aid\n"));
+    const w = await startWorld(trip);
+
+    const result = await call(w, "wanderlog_move_block", { block: "first aid", position: 1 });
+
+    expect(result.text).toContain("is ambiguous");
+    expect(w.fake.ops).toEqual([]);
+  });
+});
+
+describe("remove_place and a linked expense", () => {
+  it.each([
+    [211, true],
+    [null, false],
+  ])("linked to %s is mentioned: %s", async (blockId, said) => {
+    const trip = lisbonTrip();
+    must(must(trip.itinerary.budget).expenses?.[0])["blockId"] = blockId;
+    const w = await startWorld(trip);
+
+    const result = await call(w, "wanderlog_remove_place", { place_ref: "Belem Tower" });
+
+    expect(result.text.includes("Its linked expense is still in the budget.")).toBe(said);
+  });
+});

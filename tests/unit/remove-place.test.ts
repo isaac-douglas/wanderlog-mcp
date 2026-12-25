@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Section, TripPlan } from "../../src/types.ts";
+import type { PlaceBlock, Section, TripPlan } from "../../src/types.ts";
 import { must } from "../support/must.ts";
 import { KEY, lisbonTrip, placeBlock, S } from "../support/trips.ts";
 import {
@@ -26,14 +26,20 @@ function kiosks(count: number): TripPlan {
 }
 
 const retry = (name: string) =>
-  `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${name}" or "last ${name}". You can also combine with a day filter, e.g. "2nd ${name} on day 2".`;
+  `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${name}" or "last ${name}". You can also add a day filter, such as "... on day 2".`;
 
 describe("removePlace", () => {
   it.each<[string, number, number, string, string]>([
     ["Belem Tower", S.day1, 0, "Belem Tower", "day 2026-05-03"],
     ["Aquarium", S.places, 1, "Aquarium", '"Places to visit"'],
-    ["the hotel", S.hotels, 0, "Bairro Hotel", '"Hotels and lodging"'],
-    ["the flight", S.flights, 0, "flight block", '"Flights"'],
+    [
+      "the hotel",
+      S.hotels,
+      0,
+      "Bairro Hotel (check-in 2026-05-03, check-out 2026-05-05)",
+      '"Hotels and lodging"',
+    ],
+    ["the flight", S.flights, 0, "flight TP 202 EWR → LIS 2026-05-03 08:00", '"Flights"'],
   ])("removes %s and says where it was", async (ref, at, index, what, from) => {
     const w = await toolWorld();
     const block = must(section(w.before, at).blocks[index]);
@@ -76,6 +82,105 @@ describe("removePlace", () => {
       "Place 'Louvre' not found\n\nTry a more specific name or use wanderlog_search_places",
     );
     expect(sentOps(w)).toEqual([]);
+  });
+
+  /** Two dated hotels, filed latest first. */
+  const twoHotels = (dated = true) => {
+    const trip = lisbonTrip();
+    section(trip, S.hotels).blocks = [
+      ["Late", "2026-05-05"],
+      ["Early", "2026-05-03"],
+    ].map(([name, checkIn], i) => ({
+      ...placeBlock(900 + i, String(name)),
+      hotel: {
+        checkIn: dated ? String(checkIn) : null,
+        checkOut: null,
+        travelerNames: [],
+        confirmationNumber: null,
+      },
+    }));
+    return trip;
+  };
+
+  it("lists both hotels for 'the hotel', with ordinals that count by date", async () => {
+    const w = await toolWorld(twoHotels());
+
+    const result = await remove(w, "the hotel");
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain(
+      '  1. Early (check-in 2026-05-03) — "Hotels and lodging" (1st)\n  2. Late (check-in 2026-05-05) — "Hotels and lodging" (2nd)',
+    );
+    expect(result.text).toContain('or the ordinal shown before "the hotel"');
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it("offers each hotel by name when they cannot be ordered", async () => {
+    const w = await toolWorld(twoHotels(false));
+
+    const result = await remove(w, "the hotel");
+
+    expect(result.text).toBe(
+      '"the hotel" matches 2 places:\n  1. Late — "Hotels and lodging" [use "Late"]\n  2. Early — "Hotels and lodging" [use "Early"]\n\nCall this tool again with the reference shown by the one you mean.',
+    );
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  /** A trip with the same hotel filed twice, ids apart, and whatever else is given. */
+  const addedTwice = (...others: Partial<PlaceBlock>[]) => {
+    const trip = lisbonTrip();
+    const inn = { ...placeBlock(900, "Inn") };
+    section(trip, S.hotels).blocks = [
+      inn,
+      { ...inn, id: 901 },
+      ...others.map((other, i) => ({ ...inn, id: 902 + i, ...other })),
+    ];
+    return trip;
+  };
+
+  it("removes one of two identical hotels by ordinal, and says either would do", async () => {
+    const w = await toolWorld(addedTwice());
+
+    expect((await remove(w, "the hotel")).text).toContain('1. Inn — "Hotels and lodging" (1st)');
+    const result = await remove(w, "2nd Inn");
+
+    expect(result.text).toBe(
+      'Removed Inn from "Hotels and lodging" in "Lisbon Getaway". It was one of 2 identical entries, so which one made no difference.',
+    );
+    expect(sentOps(w).map((ops) => ops.map((op) => op.p))).toEqual([[blockPath(S.hotels, 1)]]);
+  });
+
+  // They differ only in what no reference reaches
+  const conf = (confirmationNumber: string) => ({
+    hotel: { checkIn: null, checkOut: null, travelerNames: [], confirmationNumber },
+  });
+
+  it("says plainly when nothing can tell two apart, and offers no doubled ordinal", async () => {
+    const trip = addedTwice(conf("B"));
+    section(trip, S.hotels).blocks.splice(1, 1);
+    const w = await toolWorld(trip);
+
+    for (const ref of ["the hotel", "1st Inn", "last hotel"]) {
+      const { text } = await remove(w, ref);
+      expect(text).toContain('1. Inn — "Hotels and lodging" [cannot be told apart here]');
+      expect(text).toContain("must be changed on wanderlog.com");
+      expect(text).not.toMatch(/(st|nd) (1st|last) /);
+    }
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it("offers what it can, and sends the rest to the website", async () => {
+    const trip = addedTwice(conf("B"), {
+      place: { name: "Inn Annex", place_id: "annex" },
+    });
+    section(trip, S.hotels).blocks.splice(1, 1);
+    const w = await toolWorld(trip);
+
+    const { text } = await remove(w, "the hotel");
+
+    expect(text).toContain('Inn Annex — "Hotels and lodging" [use "Inn Annex"]');
+    expect(text).toContain("[cannot be told apart here]");
+    expect(text).toContain("One that cannot be told apart here must be changed on wanderlog.com.");
   });
 
   it("numbers every candidate with the ordinal that picks it", async () => {
