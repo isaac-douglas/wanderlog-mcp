@@ -56,7 +56,7 @@ async function addAsItGoes(
 
   live.assertOwned(tripKey);
   const other = new ShareDBClient(ctx.config, tripKey);
-  const server: { said?: string } = {};
+  const server: { said?: string; writtenFor?: number; removedAt?: number } = {};
   let removed: number | undefined;
   try {
     const { sections } = (await other.subscribe()).itinerary;
@@ -69,6 +69,7 @@ async function addAsItGoes(
     client.submit = async (...sent) => {
       client.submit = submit;
       await other.submit([{ p: ["itinerary", "sections", index], ld: doomed }]);
+      [server.writtenFor, server.removedAt] = [must(sent[1]), other.version];
       try {
         // `sent` names the version the add was written for, from before the removal
         await submit(...sent);
@@ -94,6 +95,8 @@ async function addAsItGoes(
     );
 
     expect(server.said).toBeDefined();
+    // The add was written for the trip as it was before the removal
+    expect(server.writtenFor).toBeLessThan(must(server.removedAt));
     expect(trip.itinerary.sections.map((s) => s.id)).not.toContain(removed);
     expect(copies).toBeLessThanOrEqual(1);
     if (answer === "added") {

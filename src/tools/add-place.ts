@@ -227,7 +227,11 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         if (imageKeys.length > 0) {
           insertOps.push({ p: [...blockPath, "imageKeys"], oi: imageKeys });
         }
-        await additions.submit(lockedEntry, submit, insertOps);
+        await additions.submit(lockedEntry, submit, insertOps, {
+          note: args.note,
+          startTime: args.start_time,
+          endTime: args.end_time,
+        });
 
         if (args.note) {
           const inserted = findBlockById(lockedEntry.snapshot, block.id);

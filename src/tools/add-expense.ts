@@ -6,6 +6,7 @@ import { describeBlock } from "../resolvers/booking.js";
 import { retryAdvice } from "../resolvers/retry.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import {
+  findBlockById,
   appendOp,
   configuredCurrency,
   generateBlockId,
@@ -140,12 +141,19 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
       };
       const ops: Json0Op[] = [appendOp(trip.itinerary, "budget", "expenses", expense)];
       await additions.submit(entry, submit, ops);
-      return { tripTitle: trip.title };
+      // Number(null) is 0, which no block has as its id
+      const linked = findBlockById(entry.snapshot, Number(blockId)) !== null;
+      return { linked, tripTitle: trip.title };
     });
     if ("response" in result) return result.response;
 
-    const linkLabel = args.place ? ` (linked to ${args.place})` : "";
-    const text = `Added expense: ${currency} ${String(args.amount)} for "${args.description}"${linkLabel} in "${result.tripTitle}".`;
+    const linkLabel = result.linked ? ` (linked to ${String(args.place)})` : "";
+    // The expense is stored all the same, pointing at nothing
+    const unlinked =
+      args.place && !result.linked
+        ? " The place it was to be linked to was removed at the same moment."
+        : "";
+    const text = `Added expense: ${currency} ${String(args.amount)} for "${args.description}"${linkLabel} in "${result.tripTitle}".${unlinked}`;
     return additions.reply("the expense", text);
   });
 }

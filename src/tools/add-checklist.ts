@@ -8,7 +8,6 @@ import { type Block, type ChecklistItem, isChecklistBlock, type TripPlan } from 
 import {
   beside,
   blockInsertion,
-  SINCE_REMOVED,
   blockName,
   checklistText,
   insertionIndex,
@@ -167,12 +166,12 @@ async function addItems(
     );
     const ops = added.map((item, i) => ({ p: [...path, at + i], li: item }));
     await additions.submit(entry, submit, ops);
-    // Someone else may have removed it since
+    // Gone only with the items, and then the reply below says so instead
     const after = findBlockById(entry.snapshot, block.id);
-    const now = after ? ` It now reads: ${checklistText(after.block)}` : ` ${SINCE_REMOVED}`;
-    return `Added ${counted(added.length)} to ${name} in ${describeSection(section)} of "${trip.title}"${next}.${now}`;
+    const now = after && ` It now reads: ${checklistText(after.block)}`;
+    return `Added ${counted(added.length)} to ${name} in ${describeSection(section)} of "${trip.title}"${next}.${String(now)}`;
   });
-  return additions.reply("the new checklist items", text, "were");
+  return additions.reply("the new checklist items", text, true);
 }
 
 export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolResult> {

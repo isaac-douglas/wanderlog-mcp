@@ -4,6 +4,7 @@ import { realSetTimeout, skipLagWaits, startWorld } from "../../support/harness.
 import { must } from "../../support/must.ts";
 import { CATALOG, KEY, lisbonTrip, S } from "../../support/trips.ts";
 import type { TripPlan } from "../../../src/types.ts";
+import type { Component } from "../../support/json0-document.ts";
 
 beforeEach(skipLagWaits);
 
@@ -279,5 +280,161 @@ describe("one call adding a place to a day and to a list", () => {
     removedAsWeWrite(w, S.day2);
     expect(await w.call("wanderlog_add_place", { ...args, ...extra })).toEqual(partly(food, day2));
     await w.expectInSync(KEY);
+  });
+});
+
+/** The trip's checklist on day 1, taken out, and put into another section if `to` is given. */
+const takeChecklist = (to?: number) => (trip: TripPlan) => {
+  const at = must(sections(trip)[S.day1]).blocks.findIndex((b) => b.type === "checklist");
+  const ld = must(sections(trip)[S.day1]?.blocks[at]);
+  const out = { p: ["itinerary", "sections", S.day1, "blocks", at], ld };
+  return to === undefined
+    ? [out]
+    : [out, { p: ["itinerary", "sections", to, "blocks", 0], li: ld }];
+};
+
+/** Makes `edit` unheard, just as the op after `passing` others arrives. */
+const asWeWrite = (w: W, edit: (trip: TripPlan) => Component[], passing = 0) => {
+  for (let i = 0; i < passing; i++) w.fake.beforeNextOp(() => undefined);
+  w.fake.beforeNextOp(() => {
+    w.fake.editAsOtherClient(KEY, edit(w.fake.trip(KEY)), 0);
+  });
+};
+
+describe("items added to a checklist someone is moving or deleting", () => {
+  const args = { trip_key, existing: "Day one", items: ["Keys", "Map"] };
+  const add = (w: W) => w.call("wanderlog_add_checklist", args);
+  const not = (why: string) => ({
+    isError: true,
+    text: `${why} at the same moment, so the new checklist items were not added.${again}`,
+  });
+
+  it("says they were not added when it is moved first", async () => {
+    const w = await world();
+    asWeWrite(w, takeChecklist(S.food));
+    expect(await add(w)).toEqual(not(`someone moved the checklist to ${food}`));
+  });
+
+  it("says they were not added when it is deleted first", async () => {
+    const w = await world();
+    asWeWrite(w, takeChecklist());
+    expect(await add(w)).toEqual(not("someone removed the checklist"));
+  });
+
+  it("says where they went when it is moved just after", async () => {
+    const w = await world();
+    w.fake.editAfterNextAck(takeChecklist(S.food));
+    const reply = await add(w);
+    expect(reply.isError, reply.text).toBe(false);
+    expect(reply.text).toMatch(
+      /Keys.*Map.* Someone moved them to section "Food" at the same moment\.$/,
+    );
+  });
+
+  it("says so when only the new items are deleted", async () => {
+    const w = await world();
+    w.fake.rateLimitNextFetches(3);
+    skipThrottleWaits();
+    const apply = w.ctx.tripCache.applyLocalOp.bind(w.ctx.tripCache);
+    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementationOnce((key, ops, version) => {
+      apply(key, ops, version);
+      const trip = w.fake.trip(KEY);
+      const at = must(sections(trip)[S.day1]).blocks.findIndex((b) => b.type === "checklist");
+      const { items } = sections(trip)[S.day1]?.blocks[at] as unknown as { items: unknown[] };
+      const path = ["itinerary", "sections", S.day1, "blocks", at, "items"];
+      w.fake.editAsOtherClient(
+        KEY,
+        [items.length - 1, items.length - 2].map((i) => ({ p: [...path, i], ld: items[i] })),
+      );
+    });
+    expect(await add(w)).toEqual({
+      isError: true,
+      text: `someone removed the new checklist items at the same moment, so they are not in the trip.${again}`,
+    });
+  });
+});
+
+describe("a booking whose section is made with it", () => {
+  it.each([
+    ["wanderlog_add_transit", train, "the train leg"],
+    ["wanderlog_add_car_rental", car, "the rental car"],
+  ])("%s says so when only the booking is deleted", async (tool, args, what) => {
+    const w = await world();
+    w.fake.editAfterNextAck((trip) => {
+      const { block, p } = newBlock(trip);
+      return [{ p, ld: block }];
+    });
+    expect(await w.call(tool, { trip_key, ...args })).toEqual({
+      isError: true,
+      text: `someone removed ${what} at the same moment, so it is not in the trip.${again}`,
+    });
+  });
+
+  it("says where it went when it is moved", async () => {
+    const w = await world();
+    w.fake.editAfterNextAck(moveNewBlock(S.food));
+    const reply = await w.call("wanderlog_add_transit", { trip_key, ...train });
+    expect(reply.isError, reply.text).toBe(false);
+    expect(reply.text).toContain(`Someone moved it to ${food} at the same moment.`);
+  });
+});
+
+describe("a place moved between being added and getting its note and times", () => {
+  const args = { trip_key, place: "time out", day: "day 2" };
+  const timed = { note: "Try the **tarts**", start_time: "12:00", end_time: "13:00" };
+  const annotate =
+    "\n\nCheck the trip with wanderlog_get_trip, and set what is missing with wanderlog_annotate_place rather than adding the place again.";
+  const unsaved = (parts: string) => ({
+    isError: true,
+    text: `Only part of the change was saved: Time Out Market was added, but ${parts} not saved on the copy in ${food}. Someone moved it to ${food} at the same moment.${annotate}`,
+  });
+
+  it.each([
+    ["the note", { note: timed.note }, 1, "its note was"],
+    [
+      "the times",
+      { start_time: "12:00", end_time: "13:00" },
+      1,
+      "its start time and end time were",
+    ],
+    ["one time", { end_time: "13:00" }, 1, "its end time was"],
+    ["only the times, the note being in", timed, 2, "its start time and end time were"],
+    ["all of it", timed, 1, "its note was"],
+  ])("says %s did not get there", async (_, extra, passing, parts) => {
+    const w = await world();
+    asWeWrite(w, moveNewBlock(S.food), passing);
+    // Moved before the note, the times then find it where it is
+    expect(await w.call("wanderlog_add_place", { ...args, ...extra })).toEqual(unsaved(parts));
+  });
+
+  it("says nothing of it when both arrive, whatever the note's markdown", async () => {
+    const w = await world();
+    const note = "- [a map](https://example.com)\n- **tarts**\n";
+    const reply = await w.call("wanderlog_add_place", { ...args, ...timed, note });
+    expect(reply.isError, reply.text).toBe(false);
+  });
+
+  it("says which copy was moved when there are two", async () => {
+    const w = await world();
+    w.fake.editAfterNextAck(moveNewBlock(S.sights));
+    const reply = await w.call("wanderlog_add_place", { ...args, section: "Food" });
+    expect(reply.isError, reply.text).toBe(false);
+    expect(reply.text).toContain(`Someone moved the copy for ${day2} to section "`);
+  });
+});
+
+it("does not call an expense linked to a place deleted at that moment", async () => {
+  const w = await world();
+  asWeWrite(w, (trip) => {
+    const at = must(sections(trip)[S.day1]).blocks.findIndex(
+      (b) => b.type === "place" && JSON.stringify(b).includes("Belem Tower"),
+    );
+    const ld = must(sections(trip)[S.day1]?.blocks[at]);
+    return [{ p: ["itinerary", "sections", S.day1, "blocks", at], ld }];
+  });
+  const reply = await w.call("wanderlog_add_expense", { trip_key, ...expense, place: "Belem" });
+  expect(reply).toEqual({
+    isError: false,
+    text: 'Added expense: EUR 5 for "Pastry" in "Lisbon Getaway". The place it was to be linked to was removed at the same moment.',
   });
 });

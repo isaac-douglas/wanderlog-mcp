@@ -838,8 +838,14 @@ describe("a checklist removed by someone else while it is changed", () => {
 
     const result = await w.call(tool, { trip_key, ...args });
 
-    expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain("Someone else has removed the checklist since.");
+    // An add lost with the checklist is an error; a removal that did happen is not
+    if (tool === "wanderlog_add_checklist") {
+      expect(result.isError, result.text).toBe(true);
+      expect(result.text).toContain("someone removed the checklist at the same moment");
+    } else {
+      expect(result.isError, result.text).toBe(false);
+      expect(result.text).toContain("Someone else has removed the checklist since.");
+    }
     expect(result.text).not.toContain("It now reads");
   });
 });
