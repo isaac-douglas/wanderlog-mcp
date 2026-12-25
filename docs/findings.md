@@ -7,7 +7,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes, in this order: duplicate and conflicting ops; write verification; the rest.
-4. Remaining gaps (#2, #4, #8, #9, #11, #12).
+4. Remaining gaps (#2, #8, #9, #11).
 5. MCP: `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
@@ -19,7 +19,6 @@ Fixed on baseline: #6 (add/edit flight; shows "? (KBV)"), #7, #16, #19, #20. Not
 Still open:
 
 - #2 a trip whose default list was renamed has no "Places to visit": adds go to its untitled list, and the reply says "the (untitled) list". Two lists sharing a heading cannot be told apart by any tool
-- #4 no position parameter on add_note/add_place
 - search_hotels: a vendor deal whose amount is null counts as the cheapest (`pickPrimaryDeal`), and its null is what the offer shows
 - edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
 - edit_note line breaks all end like the first changed line, so replacing across a list of mixed kinds (bulleted, then numbered) gives later new lines the first kind (rich-text.ts `replaceInDelta`)
@@ -27,7 +26,6 @@ Still open:
 - #8 no custom places
 - #9 lists OK; no way to write a section's own note
 - #11 concise cuts notes and shows 5 checklist items (formatters/trip-summary.ts:199,223,250); detailed is complete
-- #12 tick/edit OK; no add/remove item
 
 Serious:
 

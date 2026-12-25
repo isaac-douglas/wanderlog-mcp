@@ -7,9 +7,10 @@ import { resolveDay } from "../resolvers/day.js";
 import { parseOrdinal, type PlaceRefMatch, resolvePlaceRef } from "../resolvers/place-ref.js";
 import { deltaPlainText } from "../rich-text.js";
 import type { Block, TripPlan } from "../types.js";
-import { nonEmpty } from "../guards.js";
+import { defined, nonEmpty } from "../guards.js";
 import { isChecklistBlock, isPlaceBlock, isTransitBlock } from "../types.js";
 import { headingLabel } from "./shared.js";
+import { quoted } from "./tool-result.js";
 
 /** "note: …" and "checklist: …" skip the places, which a note often mentions by name. */
 const KIND_PREFIX = /^((?:\d+(?:st|nd|rd|th)|first|second|third|last)\s+)?(note|checklist):\s*/i;
@@ -137,4 +138,52 @@ export function findItem(
     );
   }
   return first;
+}
+
+export const POSITION_HELP =
+  "'first', 'last' (default), 'before <item>' or 'after <item>', naming one already there by place name or a piece of its text";
+
+/**
+ * The index at which `position` puts something new among `length` entries;
+ * `indexOf` finds the entry that "before" or "after" names.
+ */
+export function insertionIndex(
+  position: string | undefined,
+  length: number,
+  indexOf: (ref: string) => number,
+): number {
+  const given = position?.trim() ?? "last";
+  if (given.toLowerCase() === "last") return length;
+  if (given.toLowerCase() === "first") return 0;
+  const beside = /^(before|after)(?:\s*:\s*|\s+)(.+)$/i.exec(given);
+  if (!beside) {
+    throw new WanderlogValidationError(
+      `Unknown position "${given}". Use 'first', 'last', 'before <item>' or 'after <item>'. Nothing was changed.`,
+    );
+  }
+  const [, side = "", ref = ""] = beside;
+  return indexOf(ref) + (side.toLowerCase() === "after" ? 1 : 0);
+}
+
+/** Where `position` puts a new block in the section with `sectionId`. */
+export function blockInsertionIndex(
+  trip: TripPlan,
+  sectionId: number,
+  position: string | undefined,
+): number {
+  const { blocks } = defined(trip.itinerary.sections.find((s) => s.id === sectionId));
+  return insertionIndex(
+    position,
+    blocks.length,
+    (ref) => findItem(trip, ref, "position", sectionId).blockIndex,
+  );
+}
+
+/** A checklist's items as quoted back. */
+export function checklistText(block: Block | undefined): string {
+  if (!block || !isChecklistBlock(block) || block.items.length === 0) return "(no items)";
+  const lines = block.items.map(
+    (item) => `${item.checked === true ? "[x]" : "[ ]"} ${flat(deltaPlainText(item.text))}`,
+  );
+  return quoted(lines.join("; "));
 }

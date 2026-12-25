@@ -412,7 +412,7 @@ export function buildServer(ctx: AppContext): McpServer {
   tool(
     "wanderlog_add_checklist",
     {
-      title: "Add a checklist to a Wanderlog trip",
+      title: "Add a checklist, or items to one",
       description: addChecklistDescription,
       inputSchema: addChecklistInputSchema,
       annotations: ADDS,
@@ -511,7 +511,7 @@ export function buildServer(ctx: AppContext): McpServer {
   tool(
     "wanderlog_set_checklist_item",
     {
-      title: "Tick or untick a checklist item in a Wanderlog trip",
+      title: "Tick, untick or remove a checklist item in a Wanderlog trip",
       description: setChecklistItemDescription,
       inputSchema: setChecklistItemInputSchema,
       annotations: CHANGES,

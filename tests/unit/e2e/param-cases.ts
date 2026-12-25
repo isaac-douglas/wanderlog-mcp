@@ -291,7 +291,7 @@ export const PARAM_CASES: ParamCase[] = [
   {
     tool: "wanderlog_add_checklist",
     args: { trip_key, items: ["Keys"], day: "day 2" },
-    reply: 'Added checklist (1 items) to day 2026-05-04 in "Lisbon Getaway".',
+    reply: 'Added checklist (1 items) to day 2026-05-04 in "Lisbon Getaway": [ ] Keys',
     change: (t) =>
       blocksOf(t, S.day2).push({
         id: anyId,
@@ -301,6 +301,63 @@ export const PARAM_CASES: ParamCase[] = [
         addedBy,
         attachments: [],
       }),
+  },
+  {
+    tool: "wanderlog_add_place",
+    name: "at a position",
+    args: { trip_key, place_id: "pid-time-out-market", position: "before Castle" },
+    reply: 'Added Time Out Market to places to visit in "Lisbon Getaway".',
+    change: (t) => blocksOf(t, S.places).unshift(newPlaceBlock("Time Out Market")),
+  },
+  {
+    tool: "wanderlog_add_note",
+    name: "at a position",
+    args: { trip_key, text: "Bakery", day: "day 1", position: "first" },
+    reply: 'Added note "Bakery" to day 2026-05-03 in "Lisbon Getaway".',
+    change: (t) =>
+      blocksOf(t, S.day1).unshift({
+        id: anyId,
+        type: "note",
+        text: { ops: noteOps("Bakery") },
+        addedBy,
+        attachments: [],
+      }),
+  },
+  {
+    tool: "wanderlog_add_checklist",
+    name: "at a position",
+    args: { trip_key, items: ["Keys"], day: "day 1", position: "after Belem" },
+    reply: 'Added checklist (1 items) to day 2026-05-03 in "Lisbon Getaway": [ ] Keys',
+    change: (t) =>
+      blocksOf(t, S.day1).splice(1, 0, {
+        id: anyId,
+        type: "checklist",
+        title: "",
+        items: [{ id: anyId, checked: false, text: text("Keys\n") }],
+        addedBy,
+        attachments: [],
+      }),
+  },
+  {
+    tool: "wanderlog_add_checklist",
+    name: "items to one that is there",
+    args: { trip_key, items: ["Keys"], existing: "Day one", position: "first" },
+    reply:
+      'Added 1 items to checklist "Day one" in day 2026-05-03 of "Lisbon Getaway". It now reads: [ ] Keys; [ ] Buy transit card; [x] Charge camera',
+    change: (t) =>
+      blockAt(t, S.day1, 3, isChecklistBlock).items.unshift({
+        id: anyId,
+        checked: false,
+        text: text("Keys\n"),
+      }),
+  },
+  {
+    tool: "wanderlog_set_checklist_item",
+    name: "removed",
+    args: { trip_key, item: "camera", remove: true },
+    reply:
+      'Removed "Charge camera" from the checklist in day 2026-05-03 of "Lisbon Getaway". It now reads: [ ] Buy transit card',
+    change: (t) => blockAt(t, S.day1, 3, isChecklistBlock).items.splice(1, 1),
   },
   {
     tool: "wanderlog_list_expenses",

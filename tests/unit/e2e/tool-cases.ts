@@ -381,7 +381,8 @@ export const TOOL_CASES: Record<string, ToolCase> = {
 
   wanderlog_add_checklist: {
     args: { trip_key, items: ["Passport", "Adapter"], title: "Packing", section: "Food" },
-    reply: 'Added checklist "Packing" (2 items) to section "Food" in "Lisbon Getaway".',
+    reply:
+      'Added checklist "Packing" (2 items) to section "Food" in "Lisbon Getaway": [ ] Passport; [ ] Adapter',
     change: (t) => {
       blocksOf(t, S.food).push({
         id,

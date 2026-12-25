@@ -96,7 +96,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_create_trip`               | Create a new trip with destination + date range                                                   |
 | `wanderlog_delete_trip`               | Delete a trip you own; requires its exact title as confirmation                                   |
 | `wanderlog_add_place`                 | Add a place to a day or list, by name or by `place_id` from a detailed search                     |
-| `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice)                                             |
+| `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice), at the end or a chosen position            |
 | `wanderlog_edit_note`                 | Find-and-replace text in notes, place annotations, and checklists                                 |
 | `wanderlog_remove_note`               | Remove a standalone note block by natural-language reference                                      |
 | `wanderlog_add_hotel`                 | Add a hotel booking with check-in/check-out dates                                                 |
@@ -104,8 +104,8 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_car_rental`            | Add a rental car with pick-up/drop-off locations and times                                        |
 | `wanderlog_add_flight`                | Add a flight (airline, number, IATA airports, local dates/times) to the Flights section           |
 | `wanderlog_edit_flight`               | Change a flight's airports, dates/times, confirmation number, or notes, preserving other details  |
-| `wanderlog_add_checklist`             | Add a pre-trip or per-day checklist                                                               |
-| `wanderlog_set_checklist_item`        | Tick or untick a checklist item by its text                                                       |
+| `wanderlog_add_checklist`             | Add a pre-trip or per-day checklist, or items to one that is there                                |
+| `wanderlog_set_checklist_item`        | Tick, untick or remove a checklist item by its text                                               |
 | `wanderlog_add_expense`               | Log a budget expense (amount, category, currency), optionally linked to a place                   |
 | `wanderlog_list_expenses`             | List budget expenses, optionally filtered by description / date / amount / currency               |
 | `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)           |

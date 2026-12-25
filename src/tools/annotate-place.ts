@@ -9,6 +9,8 @@ import {
   NOTE_MARKDOWN_HINT,
   richTextEdit,
   toDelta,
+  composeDelta,
+  deltaOps,
 } from "../rich-text.js";
 import type { PlaceBlock, RichText } from "../types.js";
 import {
@@ -22,7 +24,7 @@ import {
 } from "./shared.js";
 import { blockName } from "./move-block.js";
 import { extractDeltaText } from "./remove-note.js";
-import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const annotatePlaceInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the place."),
@@ -93,6 +95,16 @@ function newTimes(args: Args, block: Partial<PlaceBlock>, placeName: string) {
   return { start, end };
 }
 
+/** Whether everything given is what the block holds, formatting included. */
+function saysAlready(args: Args, block: Partial<PlaceBlock>): boolean {
+  if (args.start_time && block.startTime !== args.start_time) return false;
+  if (args.end_time && block.endTime !== args.end_time) return false;
+  if (!args.note) return true;
+  const held = deltaOps(toDelta(block.text));
+  const written = composeDelta(held, buildNoteReplaceDelta(toDelta(block.text), args.note));
+  return JSON.stringify(written) === JSON.stringify(composeDelta(held, []));
+}
+
 export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     validateTimeInputs(args.start_time, args.end_time);
@@ -132,6 +144,14 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       const blockId = resolved.match.block.id;
       const placeName = blockName(resolved.match.block);
       const times = newTimes(args, resolved.match.block as Partial<PlaceBlock>, placeName);
+
+      if (saysAlready(args, resolved.match.block as Partial<PlaceBlock>)) {
+        return {
+          response: textResult(
+            `Nothing changed: ${placeName} in "${entry.snapshot.title}" already has that ${args.note ? "note" : "time"}.`,
+          ),
+        };
+      }
 
       if (args.note) {
         const current = findBlockById(entry.snapshot, blockId);
@@ -210,8 +230,7 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       parts.push(`Time: ${describeTimes(result.times.start, result.times.end)}.`);
     }
     if (args.note) {
-      const preview = args.note.length > 60 ? `${args.note.slice(0, 57)}…` : args.note;
-      parts.push(`Note: "${preview}"`);
+      parts.push(`Note: "${quoted(args.note)}"`);
     }
     return textResult(parts.join(" "));
   });

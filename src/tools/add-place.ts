@@ -19,8 +19,9 @@ import {
   submitOp,
   validateTimeInputs,
 } from "./shared.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
+import { blockInsertionIndex, POSITION_HELP } from "./items.js";
 
 export const addPlaceInputSchema = {
   trip_key: z
@@ -73,6 +74,7 @@ export const addPlaceInputSchema = {
     .describe(
       "Optional end time in HH:mm format (e.g. '11:30'). Saved with or without start_time.",
     ),
+  position: z.string().min(1).optional().describe(`Where in the day or list: ${POSITION_HELP}.`),
 };
 
 export const addPlaceDescription = `
@@ -105,6 +107,7 @@ interface Args {
   note?: string | undefined;
   start_time?: string | undefined;
   end_time?: string | undefined;
+  position?: string | undefined;
 }
 
 export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult> {
@@ -186,6 +189,9 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         targets.push({ sectionId: places.section.id, label });
       }
 
+      // Before anything is written: the item named must be in every place the new one goes
+      for (const target of targets) blockInsertionIndex(trip, target.sectionId, args.position);
+
       for (const target of targets) {
         const sectionIndex = lockedEntry.snapshot.itinerary.sections.findIndex(
           (section) => section.id === target.sectionId,
@@ -195,7 +201,8 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         }
         const section = defined(lockedEntry.snapshot.itinerary.sections[sectionIndex]);
         const block = buildPlaceBlock(detail, userId);
-        const blockPath = ["itinerary", "sections", sectionIndex, "blocks", section.blocks.length];
+        const at = blockInsertionIndex(lockedEntry.snapshot, section.id, args.position);
+        const blockPath = ["itinerary", "sections", sectionIndex, "blocks", at];
         const insertOps: Json0Op[] = [{ p: blockPath, li: block }];
         if (imageKeys.length > 0) {
           insertOps.push({ p: [...blockPath, "imageKeys"], oi: imageKeys });
@@ -254,8 +261,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       parts.push(`Scheduled: ${describeTimes(args.start_time, args.end_time)}.`);
     }
     if (args.note) {
-      const preview = args.note.length > 60 ? `${args.note.slice(0, 57)}…` : args.note;
-      parts.push(`Note: "${preview}"`);
+      parts.push(`Note: "${quoted(args.note)}"`);
     }
     const text = parts.join(" ");
     return textResult(text);

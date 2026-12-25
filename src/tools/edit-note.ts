@@ -7,7 +7,7 @@ import type { NoteBlock, RichText, TripPlan } from "../types.js";
 import { isChecklistBlock, isPlaceBlock } from "../types.js";
 import { deltaOps, quillText, replaceInDelta, richTextEdit, toDelta } from "../rich-text.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
-import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
 export const editNoteInputSchema = {
@@ -253,12 +253,6 @@ function formattingAdvice(target: EditTarget): string {
       ? "wanderlog_remove_note and then wanderlog_add_note"
       : "wanderlog_annotate_place";
   return `${kept}; to remove them, rewrite it with ${tool}.${retarget}`;
-}
-
-/** A text as quoted back: on one line, and only its two ends when very long. */
-function quoted(text: string): string {
-  const flat = flatten(text);
-  return flat.length > 500 ? `${flat.slice(0, 250)}…${flat.slice(-250)}` : flat;
 }
 
 export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult> {

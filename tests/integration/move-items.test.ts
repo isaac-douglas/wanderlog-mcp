@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { addChecklist } from "../../src/tools/add-checklist.ts";
 import { addNote } from "../../src/tools/add-note.ts";
 import { moveBlock } from "../../src/tools/move-block.ts";
+import { setChecklistItem } from "../../src/tools/set-checklist-item.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
 import { must } from "../support/must.ts";
 
@@ -43,4 +44,32 @@ it("moves a note and a checklist to another day with their content", async () =>
   ctx.pool.closeAll();
   expect(await blocks("2099-01-01")).toEqual([]);
   expect(await blocks("2099-01-02")).toEqual(before);
+}, 30_000);
+
+it("adds at a position, adds a checklist item and removes it", async () => {
+  const { ctx } = must(session);
+  const day = "day 3";
+  const text = (result: Awaited<ReturnType<typeof addNote>>) => must(result.content[0]).text;
+  await addChecklist(ctx, { trip_key: tripKey, items: ["Keys"], title: "Live", day });
+  await addNote(ctx, { trip_key: tripKey, text: "Above", day, position: "before Keys" });
+  const added = await addChecklist(ctx, {
+    trip_key: tripKey,
+    items: ["Passport"],
+    existing: "Live",
+    position: "first",
+  });
+  expect(text(added)).toContain("[ ] Passport; [ ] Keys");
+  const removed = await setChecklistItem(ctx, {
+    trip_key: tripKey,
+    item: "Passport",
+    remove: true,
+  });
+  expect(text(removed)).toContain("It now reads: [ ] Keys");
+
+  ctx.tripCache.clear();
+  ctx.pool.closeAll();
+  const section = must(
+    (await ctx.tripCache.get(tripKey)).itinerary.sections.find((s) => s.date === "2099-01-03"),
+  );
+  expect(section.blocks.map((b) => b.type)).toEqual(["note", "checklist"]);
 }, 30_000);
