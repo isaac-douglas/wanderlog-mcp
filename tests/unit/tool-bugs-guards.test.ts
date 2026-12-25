@@ -17,20 +17,23 @@ const firstPlace = (w: World): string =>
   (must(blocksOf(must(w.fake.trips.get(KEY)).doc, S.day1)[0]) as PlaceBlock).place.name;
 
 describe("a stored time that cannot be compared", () => {
-  it.each(["0800", "08:00:00", " 08:00"])("%j does not block a new start", async (endTime) => {
-    const w = await startWorld(withBlock(S.day1, { startTime: undefined, endTime }));
+  it.each(["0800", "08:00:00", " 08:00"])(
+    "%j is not reported beside a new start",
+    async (endTime) => {
+      const w = await startWorld(withBlock(S.day1, { startTime: undefined, endTime }));
 
-    const result = await w.call("wanderlog_annotate_place", {
-      trip_key: KEY,
-      place: firstPlace(w),
-      start_time: "10:00",
-    });
+      const result = await w.call("wanderlog_annotate_place", {
+        trip_key: KEY,
+        place: firstPlace(w),
+        start_time: "10:00",
+      });
 
-    expect(result).toMatchObject({ isError: false });
-  });
+      expect(result.text).toMatch(/Time: 10:00\.$/);
+    },
+  );
 
-  it("does not check a stored backwards window when only a note is set", async () => {
-    const w = await startWorld(withBlock(S.day1, { startTime: "12:00", endTime: "09:00" }));
+  it("does not check a stored empty window when only a note is set", async () => {
+    const w = await startWorld(withBlock(S.day1, { startTime: "12:00", endTime: "12:00" }));
 
     const result = await w.call("wanderlog_annotate_place", {
       trip_key: KEY,
