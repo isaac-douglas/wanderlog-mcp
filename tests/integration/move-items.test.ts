@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { addChecklist } from "../../src/tools/add-checklist.ts";
 import { addNote } from "../../src/tools/add-note.ts";
+import { deltaPlainText } from "../../src/rich-text.ts";
+import { renameDay } from "../../src/tools/rename-day.ts";
+import { updateSection } from "../../src/tools/update-section.ts";
 import { moveBlock } from "../../src/tools/move-block.ts";
 import { setChecklistItem } from "../../src/tools/set-checklist-item.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
@@ -73,3 +76,21 @@ it("adds at a position, adds a checklist item and removes it", async () => {
   );
   expect(section.blocks.map((b) => b.type)).toEqual(["note", "checklist"]);
 }, 30_000);
+
+// To confirm live: that the server takes `text` on a list and on a day, set and then edited
+it("writes a day's and a list's own note, then rewrites them", async () => {
+  const { ctx } = must(session);
+  for (const note of ["First words", "Second words"]) {
+    await renameDay(ctx, { trip_key: tripKey, day: "day 1", note });
+    await updateSection(ctx, { trip_key: tripKey, section: "Notes", note });
+    ctx.tripCache.clear();
+    ctx.pool.closeAll();
+    const { sections } = (await ctx.tripCache.get(tripKey)).itinerary;
+    const day = sections.find((s) => s.date === "2099-01-01");
+    const notes = sections.find((s) => s.heading === "Notes");
+    expect([deltaPlainText(day?.text), deltaPlainText(notes?.text)].map((t) => t.trim())).toEqual([
+      note,
+      note,
+    ]);
+  }
+}, 60_000);

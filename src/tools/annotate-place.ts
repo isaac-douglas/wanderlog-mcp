@@ -9,8 +9,6 @@ import {
   NOTE_MARKDOWN_HINT,
   richTextEdit,
   toDelta,
-  composeDelta,
-  deltaOps,
 } from "../rich-text.js";
 import type { PlaceBlock, RichText } from "../types.js";
 import {
@@ -24,6 +22,7 @@ import {
 } from "./shared.js";
 import { blockName } from "./move-block.js";
 import { extractDeltaText } from "./remove-note.js";
+import { noteAlreadyReads } from "./section-note.js";
 import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const annotatePlaceInputSchema = {
@@ -99,10 +98,7 @@ function newTimes(args: Args, block: Partial<PlaceBlock>, placeName: string) {
 function saysAlready(args: Args, block: Partial<PlaceBlock>): boolean {
   if (args.start_time && block.startTime !== args.start_time) return false;
   if (args.end_time && block.endTime !== args.end_time) return false;
-  if (!args.note) return true;
-  const held = deltaOps(toDelta(block.text));
-  const written = composeDelta(held, buildNoteReplaceDelta(toDelta(block.text), args.note));
-  return JSON.stringify(written) === JSON.stringify(composeDelta(held, []));
+  return !args.note || noteAlreadyReads(block.text, args.note);
 }
 
 export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolResult> {

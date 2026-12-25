@@ -131,11 +131,12 @@ const DEFINITIONS: Definition[] = [
   {
     tool: "update_section",
     rules: ["must identify exactly one section", "must not duplicate another undated section"],
-    required: ["trip_key", "section", "heading"],
+    required: ["trip_key", "section"],
     params: {
       trip_key: [name, "section to update"],
       section: [name, "by its current heading"],
       heading: [text, 'Pass "" (empty string)'],
+      note: [text, '"" clears it'],
     },
   },
   {
@@ -247,11 +248,12 @@ const DEFINITIONS: Definition[] = [
   {
     tool: "rename_day",
     rules: ["Pass an empty string"],
-    required: ["trip_key", "day", "heading"],
+    required: ["trip_key", "day"],
     params: {
       trip_key: [name, "day to rename"],
       day: [name, "Which day to rename"],
       heading: [text, "auto-generated default"],
+      note: [text, '"" clears it'],
     },
   },
   {

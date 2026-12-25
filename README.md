@@ -118,9 +118,9 @@ and a ryokan in Shinjuku."
 | `wanderlog_reorder_sections`          | Reorder custom lists using 1-based positions                                                      |
 | `wanderlog_sort_day`                  | Sort a day's timed stops by start time; notes and untimed blocks stay where they are              |
 | `wanderlog_update_trip_dates`         | Change a trip's date range                                                                        |
-| `wanderlog_rename_day`                | Rename a day's heading (e.g. `"Barcelona"` → `"Arrival — Feria de Abril"`)                        |
+| `wanderlog_rename_day`                | Set a day's heading or own note                                                                   |
 | `wanderlog_add_section`               | Create a uniquely named custom list, optionally after another section                             |
-| `wanderlog_update_section`            | Rename a custom list while preventing duplicate headings                                          |
+| `wanderlog_update_section`            | Rename a custom list, or set any list's own note                                                  |
 | `wanderlog_delete_section`            | Permanently delete a custom list and all blocks inside it                                         |
 | `wanderlog_list_journal`              | List journal (travelogue) stops, optionally filtered by title or date                             |
 | `wanderlog_add_journal`               | Add a journal stop: a place + date/time + text entry                                              |

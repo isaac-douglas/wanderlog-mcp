@@ -9,6 +9,8 @@ import {
   findPlacesToVisitSection,
   headingLabel,
 } from "./shared.js";
+import { noteNow, SECTION_NOTE_HELP, sectionNoteOps } from "./section-note.js";
+import type { Section, TripPlan } from "../types.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const updateSectionInputSchema = {
@@ -21,19 +23,22 @@ export const updateSectionInputSchema = {
     ),
   heading: z
     .string()
+    .optional()
     .describe(
       'New heading for the section. Pass "" (empty string) to clear it back to an untitled section.',
     ),
+  note: z.string().optional().describe(`The section's own note, ${SECTION_NOTE_HELP}`),
 };
 
 export const updateSectionDescription = `
-Renames the heading of a custom section in a Wanderlog trip.
+Renames the heading of a custom section in a Wanderlog trip, or sets the own note of any list
+("note"; for a day use wanderlog_rename_day). Give "heading", "note" or both.
 
 Identify the section by its current heading. Use wanderlog_get_trip to see all sections and
 their current headings if you are unsure. Pass an empty string for "heading" to clear the
 section title.
 
-Returns a confirmation showing the old and new heading.
+Returns a confirmation showing what changed.
 The current heading must identify exactly one section and the new heading must not duplicate
 another undated section.
 `.trim();
@@ -41,12 +46,34 @@ another undated section.
 interface Args {
   trip_key: string;
   section: string;
-  heading: string;
+  heading?: string | undefined;
+  note?: string | undefined;
+}
+
+function assertUniqueHeading(trip: TripPlan, section: Section, newHeading: string): void {
+  const normalized = newHeading.trim().toLowerCase();
+  const duplicate =
+    normalized === "places" ||
+    normalized === "places to visit" ||
+    trip.itinerary.sections.some(
+      (candidate) =>
+        candidate.id !== section.id &&
+        candidate.mode !== "dayPlan" &&
+        candidate.heading.trim().toLowerCase() === normalized,
+    );
+  if (duplicate) {
+    throw new WanderlogValidationError(
+      `A different section named "${newHeading || "(untitled)"}" already exists. Choose a unique heading so future mutations can target it safely.`,
+    );
+  }
 }
 
 export async function updateSection(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
-    const newHeading = args.heading;
+    const { heading: newHeading, note } = args;
+    if (newHeading === undefined && note === undefined) {
+      throw new WanderlogValidationError("Give 'heading', 'note' or both. Nothing was changed.");
+    }
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const resolved = resolveSectionRef(trip, args.section);
@@ -62,7 +89,12 @@ export async function updateSection(ctx: AppContext, args: Args): Promise<ToolRe
       }
       const found = resolved.match;
       const { index, section } = found;
-      if (!isCustomSection(trip, index)) {
+      if (section.mode === "dayPlan" && newHeading === undefined) {
+        throw new WanderlogValidationError(
+          "Day sections are changed with wanderlog_rename_day, which also takes 'note'. Nothing was changed.",
+        );
+      }
+      if (newHeading !== undefined && !isCustomSection(trip, index)) {
         const reason =
           section.mode === "dayPlan"
             ? `Day sections cannot be renamed here. Use wanderlog_rename_day to change a day's heading instead.`
@@ -72,43 +104,38 @@ export async function updateSection(ctx: AppContext, args: Args): Promise<ToolRe
         throw new WanderlogValidationError(reason);
       }
       const oldHeading = section.heading;
-      if (oldHeading === newHeading) {
-        return {
-          response: textResult(
-            `Section heading is already "${newHeading || "(untitled)"}" — no change made.`,
-          ),
-        };
+      const renamed = newHeading !== undefined && oldHeading !== newHeading;
+      const noteOps = note === undefined ? [] : sectionNoteOps(index, section, note);
+      if (!renamed && noteOps.length === 0) {
+        const already =
+          newHeading === undefined
+            ? `Nothing changed: the note on "${headingLabel(section)}" already reads that way.`
+            : `Section heading is already "${newHeading || "(untitled)"}" — no change made.`;
+        return { response: textResult(already) };
       }
-      const normalizedHeading = newHeading.trim().toLowerCase();
-      const duplicate =
-        normalizedHeading === "places" ||
-        normalizedHeading === "places to visit" ||
-        trip.itinerary.sections.some(
-          (candidate) =>
-            candidate.id !== section.id &&
-            candidate.mode !== "dayPlan" &&
-            candidate.heading.trim().toLowerCase() === normalizedHeading,
-        );
-      if (duplicate) {
-        throw new WanderlogValidationError(
-          `A different section named "${newHeading || "(untitled)"}" already exists. Choose a unique heading so future mutations can target it safely.`,
-        );
-      }
-      const ops: Json0Op[] = [
-        {
+      const ops: Json0Op[] = [];
+      if (renamed) {
+        assertUniqueHeading(trip, section, newHeading);
+        ops.push({
           p: ["itinerary", "sections", index, "heading"],
           od: oldHeading,
           oi: newHeading,
-        },
-      ];
-      await submit(ops);
-      return { oldHeading, tripTitle: trip.title };
+        });
+      }
+      await submit([...ops, ...noteOps]);
+      const after = entry.snapshot.itinerary.sections.find((s) => s.id === section.id);
+      const parts: string[] = [];
+      if (renamed) {
+        parts.push(
+          `Renamed section "${oldHeading || "(untitled)"}" → "${newHeading || "(untitled)"}" in "${trip.title}".`,
+        );
+      } else {
+        parts.push(`Updated section "${headingLabel(section)}" in "${trip.title}".`);
+      }
+      if (noteOps.length > 0) parts.push(noteNow(after));
+      return { text: parts.join(" ") };
     });
     if ("response" in result) return result.response;
-
-    const oldLabel = result.oldHeading || "(untitled)";
-    const newLabel = newHeading || "(untitled)";
-    const text = `Renamed section "${oldLabel}" → "${newLabel}" in "${result.tripTitle}".`;
-    return textResult(text);
+    return textResult(result.text);
   });
 }

@@ -544,7 +544,7 @@ export function buildServer(ctx: AppContext): McpServer {
   tool(
     "wanderlog_rename_day",
     {
-      title: "Rename a day heading in a Wanderlog trip",
+      title: "Set a day's heading or note",
       description: renameDayDescription,
       inputSchema: renameDayInputSchema,
       annotations: CHANGES,
@@ -610,7 +610,7 @@ export function buildServer(ctx: AppContext): McpServer {
   tool(
     "wanderlog_update_section",
     {
-      title: "Rename a custom section in a Wanderlog trip",
+      title: "Rename a list or set its note",
       description: updateSectionDescription,
       inputSchema: updateSectionInputSchema,
       annotations: CHANGES,

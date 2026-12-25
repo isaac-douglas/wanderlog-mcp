@@ -66,7 +66,7 @@ function renderSection(section: Section, format: ResponseFormat): string | null 
     return renderDaySection(section, format);
   }
 
-  const sectionText = section.text ? trimNote(deltaToMarkdown(section.text)) : "";
+  const [sectionText] = ownNote(section);
   const blockLines = blocksOf(section)
     .map((b) => formatBlockLine(b, format))
     .filter(Boolean) as string[];
@@ -83,13 +83,20 @@ function renderSection(section: Section, format: ResponseFormat): string | null 
   return parts.join("\n");
 }
 
+/** The list's or day's own note, if it has any words. */
+function ownNote(section: Section): string[] {
+  const note = section.text ? trimNote(deltaToMarkdown(section.text)) : "";
+  return note ? [note] : [];
+}
+
 function renderDaySection(section: Section, format: ResponseFormat): string {
   const label = formatDayLabel(section);
+  const top = [`📅 ${label}`, ...ownNote(section)];
   if (section.blocks.length === 0) {
-    return `📅 ${label}\n  (no plans)`;
+    return [...top, "  (no plans)"].join("\n");
   }
   const lines = section.blocks.map((b) => formatBlockLine(b, format)).filter(Boolean) as string[];
-  return `📅 ${label}\n${lines.map((l) => `  • ${l}`).join("\n")}`;
+  return [...top, ...lines.map((l) => `  • ${l}`)].join("\n");
 }
 
 // The parameter types below claim less than types.ts does: real trips are not
@@ -153,12 +160,12 @@ function formatTripHeader(trip: TripPlan, format: ResponseFormat): string {
 
 function formatDay(trip: TripPlan, section: Section, format: ResponseFormat): string {
   const label = formatDayLabel(section);
-  const header = `${trip.title} — ${label}`;
+  const top = [`${trip.title} — ${label}`, ...ownNote(section)];
   if (section.blocks.length === 0) {
-    return `${header}\n(no plans for this day yet)`;
+    return [...top, "(no plans for this day yet)"].join("\n");
   }
   const lines = section.blocks.map((b) => formatBlockLine(b, format)).filter(Boolean) as string[];
-  return `${header}\n${lines.map((l) => `• ${l}`).join("\n")}`;
+  return [...top, ...lines.map((l) => `• ${l}`)].join("\n");
 }
 
 /**

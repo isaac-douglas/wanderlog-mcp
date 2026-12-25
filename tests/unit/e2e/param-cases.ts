@@ -360,6 +360,20 @@ export const PARAM_CASES: ParamCase[] = [
     change: (t) => blockAt(t, S.day1, 3, isChecklistBlock).items.splice(1, 1),
   },
   {
+    tool: "wanderlog_update_section",
+    name: "note",
+    args: { trip_key, section: "Food", note: "Book ahead" },
+    reply: 'Updated section "Food" in "Lisbon Getaway". Its note now reads: "Book ahead"',
+    change: (t) => (must(t.itinerary.sections[S.food]).text = text("Book ahead\n")),
+  },
+  {
+    tool: "wanderlog_rename_day",
+    name: "note",
+    args: { trip_key, day: "day 2", note: "Slow day" },
+    reply: 'Updated day 2026-05-04 in "Lisbon Getaway". Its note now reads: "Slow day"',
+    change: (t) => (must(t.itinerary.sections[S.day2]).text = text("Slow day\n")),
+  },
+  {
     tool: "wanderlog_list_expenses",
     args: { trip_key, ...target },
     trip: lookAlikes,
