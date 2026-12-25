@@ -6,7 +6,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { validatePosition } from "./organization-shared.js";
 import { isCustomSection, resolveSectionRef, submitOp, headingLabel } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const reorderSectionsInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the custom list to reorder."),
@@ -41,7 +41,7 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
       const resolved = resolveSectionRef(trip, args.section);
       if (resolved.kind === "none") {
         throw new WanderlogValidationError(
-          `Section "${args.section}" not found in trip "${trip.title}".`,
+          `Section "${args.section}" not found in trip "${titleText(trip.title)}".`,
         );
       }
       if (resolved.kind === "ambiguous") {
@@ -95,7 +95,7 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
       }
       return {
         heading: headingLabel(source.section),
-        tripTitle: trip.title,
+        tripTitle: titleText(trip.title),
       };
     });
 

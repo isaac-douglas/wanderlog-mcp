@@ -4,6 +4,7 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { isCustomSection, resolveSectionRef, submitOp, headingLabel } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const deleteSectionInputSchema = {
   trip_key: z.string().min(1).describe("The trip to delete the section from."),
@@ -39,7 +40,7 @@ export async function deleteSection(ctx: AppContext, args: Args): Promise<ToolRe
       const resolved = resolveSectionRef(trip, args.section);
       if (resolved.kind === "none") {
         throw new WanderlogValidationError(
-          `Section "${args.section}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
+          `Section "${args.section}" not found in trip "${titleText(trip.title)}". Use wanderlog_get_trip to see available sections.`,
         );
       }
       if (resolved.kind === "ambiguous") {
@@ -62,7 +63,7 @@ export async function deleteSection(ctx: AppContext, args: Args): Promise<ToolRe
       if (entry.snapshot.itinerary.sections.some((candidate) => candidate.id === sectionId)) {
         throw new WanderlogError("Deleted section is still present", "stale_target");
       }
-      return { label: headingLabel(section), tripTitle: trip.title };
+      return { label: headingLabel(section), tripTitle: titleText(trip.title) };
     });
     const text = `Deleted section "${result.label}" from "${result.tripTitle}".`;
     return textResult(text);

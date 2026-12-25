@@ -232,6 +232,18 @@ describe("place lines", () => {
       "a rating without a review count, and empty types",
       place({ rating: 3, types: [] }),
       "Pier ★3",
+      "Pier · ★3",
+    ],
+    [
+      "a rating whose review count is null",
+      place({ rating: 3, user_ratings_total: null as unknown as number }),
+      "Pier ★3",
+      "Pier · ★3",
+    ],
+    [
+      "a rating that nobody gave",
+      place({ rating: 3, user_ratings_total: 0 }),
+      "Pier ★3",
       "Pier · ★3 (0 reviews)",
     ],
     [

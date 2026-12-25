@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { WebSocket } from "ws";
+import { findHotels } from "../../src/tools/search-hotels.ts";
 import { findPlacesToVisitSection } from "../../src/tools/shared.ts";
 import type { NoteBlock, TripPlan } from "../../src/types.ts";
 import { openLiveSession, withBackoff, type LiveSession } from "../support/live.ts";
@@ -12,7 +13,8 @@ import { shapeOf } from "../support/shape.ts";
  * How wanderlog.com behaves where checking a write depends on it. These are observations: each
  * is logged in a `probe` line and none can fail the run, which only fails if the probe cannot
  * run or its trip cannot be deleted. Raw frames, so that nothing of our client is assumed.
- * Runs only with WANDERLOG_PROBE=1.
+ * Runs only with WANDERLOG_PROBE=1. The last one changes the test account's currency
+ * preference.
  * The lines must never hold a cookie, trip key, session or user id, or a server's message.
  */
 const PACE_MS = Number(process.env["WANDERLOG_TEST_PACE_MS"] ?? 1_000);
@@ -548,3 +550,66 @@ function summarize(samples: Sample[]): string {
     `still behind after ${String(CATCH_UP_MS)} ms: ${String(samples.length - times.length)}`
   );
 }
+
+// It changes the test account's currency preference, and no request is known that reads the
+// old one. Put back is what a search showed first, which is right only if the answer is yes.
+// Nothing is changed unless that was exactly one currency
+describe.runIf(asked)("Whether a hotel search shows the account's currency (live)", () => {
+  let account: LiveSession | undefined;
+
+  beforeAll(async () => {
+    account = await openLiveSession();
+  });
+
+  afterAll(async () => {
+    await account?.close();
+  });
+
+  it("(g) searches without a currency around setting one", { timeout: 180_000 }, async () => {
+    const { ctx, setTestCurrency } = must(account);
+    const day = (ahead: number) =>
+      new Date(Date.now() + ahead * 86_400_000).toISOString().slice(0, 10);
+    /** The currencies of the deals' prices: what Wanderlog answered, not what we asked. */
+    const shown = async () => {
+      const found = await findHotels(ctx, {
+        destination: "Bangkok",
+        check_in: day(30),
+        check_out: day(32),
+        limit: 5,
+      });
+      const codes = found.offers.flatMap((offer) => offer.deals.map((deal) => deal.currency));
+      return [...new Set(codes)].sort().join("+") || "none";
+    };
+
+    const before = await shown();
+    // With no single currency to put back, the preference is left alone
+    if (!/^[A-Z]{3}$/.test(before)) {
+      report("g", `search without currency: ${before}; not one currency, so nothing was changed`);
+      return;
+    }
+    const other = before === "EUR" ? "GBP" : "EUR";
+    let during = "unknown";
+    try {
+      await setTestCurrency(other);
+      during = await shown();
+    } catch {
+      // The error could quote the server, so it is not logged
+    } finally {
+      // Even after a refusal: the preference may have been taken all the same
+      let restored = "unknown";
+      try {
+        await withBackoff(() => setTestCurrency(before));
+        restored = await shown();
+      } catch {
+        report("g", `the test account's currency may be left at ${other}, not ${before}`);
+      }
+      const answered = during !== "unknown" && restored !== "unknown";
+      report(
+        "g",
+        `search without currency: ${before}; after setting ${other}: ${during}; ` +
+          `after setting ${before} again: ${restored}; follows the preference: ` +
+          (answered ? String(during === other && restored === before) : "unknown"),
+      );
+    }
+  });
+});

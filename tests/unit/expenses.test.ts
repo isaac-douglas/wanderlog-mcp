@@ -539,7 +539,7 @@ describe("remove_expense reply", () => {
 
     expect(reply(await result)).toEqual(
       failure(
-        '"seafood" matches 2 expenses:\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)\n  2. ? ? — Seafood\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.',
+        '"seafood" matches 2 expenses:\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)\n  2. ? ? — Seafood\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one. Some of these read too much alike to be picked here: change those on wanderlog.com.',
       ),
     );
     expect(sent).toEqual([]);
@@ -747,7 +747,7 @@ describe("edit_expense: what is sent and said", () => {
 
     expect(reply(result)).toEqual(
       failure(
-        '"seafood" matches 2 expenses:\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)\n  2. ? ? — Seafood\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.',
+        '"seafood" matches 2 expenses:\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)\n  2. ? ? — Seafood\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one. Some of these read too much alike to be picked here: change those on wanderlog.com.',
       ),
     );
     expect(sent).toEqual([]);

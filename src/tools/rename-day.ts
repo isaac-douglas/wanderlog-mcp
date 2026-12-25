@@ -6,6 +6,7 @@ import { resolveDay } from "../resolvers/day.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { noteNow, SECTION_NOTE_HELP, sectionNoteOps } from "./section-note.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText, oneLine } from "../guards.js";
 
 export const renameDayInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the day to rename."),
@@ -74,10 +75,10 @@ export async function renameDay(ctx: AppContext, args: Args): Promise<ToolResult
       const parts: string[] = [];
       if (renamed) {
         parts.push(
-          `Renamed day ${daySection.date} in "${trip.title}": "${oldHeading || "(auto-generated)"}" → "${newHeading || "(auto-generated)"}"`,
+          `Renamed day ${daySection.date} in "${titleText(trip.title)}": "${oneLine(oldHeading) || "(auto-generated)"}" → "${newHeading || "(auto-generated)"}"`,
         );
       } else {
-        parts.push(`Updated day ${daySection.date} in "${trip.title}".`);
+        parts.push(`Updated day ${daySection.date} in "${titleText(trip.title)}".`);
       }
       if (noteOps.length > 0) {
         parts.push(noteNow(entry.snapshot.itinerary.sections.find((s) => s.id === daySection.id)));

@@ -16,6 +16,7 @@ import {
 } from "./shared.js";
 import { errorResult, runTool, type ToolResult } from "./tool-result.js";
 import { Added } from "./added.js";
+import { titleText, oneLine } from "../guards.js";
 
 export const addExpenseInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the expense to."),
@@ -101,7 +102,9 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
           );
           const lines = resolved.candidates.map((c, i) => {
             const name = describeBlock(c.block);
-            const loc = c.section.date ? `day ${c.section.date}` : c.section.heading || "untitled";
+            const loc = c.section.date
+              ? `day ${c.section.date}`
+              : oneLine(c.section.heading || "untitled");
             return `  ${String(i + 1)}. ${name} (${loc})${String(notes[i])}`;
           });
           return {
@@ -112,7 +115,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
         }
         if (resolved.kind === "none") {
           throw new WanderlogError(
-            `No place matching "${args.place}" found in "${trip.title}"`,
+            `No place matching "${args.place}" found in "${titleText(trip.title)}"`,
             "place_ref_not_found",
             {
               hint: "Add the place to the trip first with wanderlog_add_place, or omit 'place' to log an unlinked expense.",
@@ -144,7 +147,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
       await additions.submit(entry, submit, ops);
       // Number(null) is 0, which no block has as its id
       const linked = findBlockById(entry.snapshot, Number(blockId)) !== null;
-      return { linked, tripTitle: trip.title };
+      return { linked, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
 

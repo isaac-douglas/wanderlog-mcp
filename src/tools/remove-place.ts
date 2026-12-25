@@ -7,7 +7,7 @@ import { countMatches, ordinalLabel, retryAdvice } from "../resolvers/retry.js";
 import { refuseNoName, resolvePlaceRef } from "../resolvers/place-ref.js";
 import { submitOp, headingLabel } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const removePlaceInputSchema = {
   trip_key: z.string().min(1).describe("The trip to remove from."),
@@ -96,7 +96,7 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
         expense: hasExpense(trip, block) ? " Its linked expense is still in the budget." : "",
         removedName: describeBlock(block),
         location: formatLocation(section),
-        tripTitle: trip.title,
+        tripTitle: titleText(trip.title),
       };
     });
     if ("response" in result) return result.response;

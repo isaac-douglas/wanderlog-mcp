@@ -15,7 +15,7 @@ import {
 } from "../rich-text.js";
 import { findDaySectionByDate, headingLabel, submitOp } from "./shared.js";
 import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText, oneLine } from "../guards.js";
 
 export const editNoteInputSchema = {
   trip_key: z.string().min(1).describe("The trip to edit."),
@@ -181,8 +181,8 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
           if (m) {
             targets.push({
               kind: "rich-text",
-              label: `"${block.place.name}" annotation`,
-              preview: `"${block.place.name}" annotation: "${previewText(delta, m.offset, m.matchedLen)}"`,
+              label: `"${oneLine(block.place.name)}" annotation`,
+              preview: `"${oneLine(block.place.name)}" annotation: "${previewText(delta, m.offset, m.matchedLen)}"`,
               sectionIndex: si,
               blockIndex: bi,
               fieldPath: [...blockBase, "text"],
@@ -322,14 +322,14 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
       if (ops.length === 0) {
         return {
           response: textResult(
-            `Nothing changed: the ${target.label} in "${trip.title}" already reads that way.${formattingAdvice(target)}`,
+            `Nothing changed: the ${target.label} in "${titleText(trip.title)}" already reads that way.${formattingAdvice(target)}`,
           ),
         };
       }
       await submit(ops);
       return {
         targetLabel: target.label,
-        tripTitle: trip.title,
+        tripTitle: titleText(trip.title),
         reads: readField(entry.snapshot, target),
       };
     });

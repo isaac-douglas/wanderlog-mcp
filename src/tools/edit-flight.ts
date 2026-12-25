@@ -25,6 +25,7 @@ import {
   submitOp,
 } from "./shared.js";
 import { runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const editFlightInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the flight."),
@@ -137,7 +138,12 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
       // Read before the edit, which makes it differ from its twins
       const twins = twinNote(trip, block);
       if (ops.length === 0) {
-        return { tripTitle: trip.title, label: describeFlight(block), changed: false, twins };
+        return {
+          tripTitle: titleText(trip.title),
+          label: describeFlight(block),
+          changed: false,
+          twins,
+        };
       }
       await submit(ops);
 
@@ -149,7 +155,7 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
       const arrive = [updated.arrive?.date, updated.arrive?.time].filter(Boolean).join(" ");
       const conf = updated.confirmationNumber ? ` · conf. ${updated.confirmationNumber}` : "";
       return {
-        tripTitle: entry.snapshot.title,
+        tripTitle: titleText(entry.snapshot.title),
         label: `${label}${arrive ? ` → ${arrive}` : ""}${conf}`,
         changed: true,
         twins,
@@ -170,7 +176,7 @@ function resolveUniqueFlight(trip: TripPlan, ref: string, tripKey: string) {
   const resolved = resolveFlightRef(trip, ref);
   if (resolved.kind === "none") {
     throw new WanderlogError(
-      `No flight matching "${ref}" found in "${trip.title}"`,
+      `No flight matching "${ref}" found in "${titleText(trip.title)}"`,
       "flight_ref_not_found",
       {
         hint: "Refer to the flight by code ('UA3553'), route ('EWR-YYZ'), or ordinal ('1st flight').",

@@ -3,10 +3,15 @@ import type { AppContext } from "../context.js";
 import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { Expense } from "../types.js";
-import { findExpenseMatches, formatCandidateList, formatExpense } from "./expenses-shared.js";
+import {
+  findExpenseMatches,
+  formatCandidateList,
+  formatExpense,
+  cannotPickExpense,
+} from "./expenses-shared.js";
 import { submitOp, requireDate } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const editExpenseInputSchema = {
   trip_key: z.string().min(1).describe("The trip whose expense to edit."),
@@ -198,7 +203,7 @@ export async function editExpense(ctx: AppContext, args: Args): Promise<ToolResu
       if (matches.length > 1) {
         return {
           response: errorResult(
-            `"${args.description}" matches ${String(matches.length)} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.`,
+            `"${args.description}" matches ${String(matches.length)} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.${cannotPickExpense(matches)}`,
           ),
         };
       }
@@ -210,7 +215,7 @@ export async function editExpense(ctx: AppContext, args: Args): Promise<ToolResu
         };
       }
       await submit(ops);
-      return { changes, expense, tripTitle: trip.title };
+      return { changes, expense, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
 

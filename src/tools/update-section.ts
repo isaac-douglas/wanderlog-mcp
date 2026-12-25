@@ -12,6 +12,7 @@ import {
 import { noteNow, SECTION_NOTE_HELP, sectionNoteOps } from "./section-note.js";
 import type { Section, TripPlan } from "../types.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText, oneLine } from "../guards.js";
 
 export const updateSectionInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the section to update."),
@@ -59,7 +60,7 @@ function assertUniqueHeading(trip: TripPlan, section: Section, newHeading: strin
       (candidate) =>
         candidate.id !== section.id &&
         candidate.mode !== "dayPlan" &&
-        candidate.heading.trim().toLowerCase() === normalized,
+        oneLine(candidate.heading).toLowerCase() === oneLine(normalized),
     );
   if (duplicate) {
     throw new WanderlogValidationError(
@@ -79,7 +80,7 @@ export async function updateSection(ctx: AppContext, args: Args): Promise<ToolRe
       const resolved = resolveSectionRef(trip, args.section);
       if (resolved.kind === "none") {
         throw new WanderlogValidationError(
-          `Section "${args.section}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
+          `Section "${args.section}" not found in trip "${titleText(trip.title)}". Use wanderlog_get_trip to see available sections.`,
         );
       }
       if (resolved.kind === "ambiguous") {
@@ -127,10 +128,10 @@ export async function updateSection(ctx: AppContext, args: Args): Promise<ToolRe
       const parts: string[] = [];
       if (renamed) {
         parts.push(
-          `Renamed section "${oldHeading || "(untitled)"}" → "${newHeading || "(untitled)"}" in "${trip.title}".`,
+          `Renamed section "${oneLine(oldHeading) || "(untitled)"}" → "${newHeading || "(untitled)"}" in "${titleText(trip.title)}".`,
         );
       } else {
-        parts.push(`Updated section "${headingLabel(section)}" in "${trip.title}".`);
+        parts.push(`Updated section "${headingLabel(section)}" in "${titleText(trip.title)}".`);
       }
       if (noteOps.length > 0) parts.push(noteNow(after));
       return { text: parts.join(" ") };
