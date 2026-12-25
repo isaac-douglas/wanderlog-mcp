@@ -303,15 +303,17 @@ describe("addPlace through the server", () => {
 
   it("stops when the second target has gone by the time it is written", async () => {
     const w = await toolWorld();
-    const { snapshot } = await w.ctx.tripCache.getEntry(KEY);
+    const entry = await w.ctx.tripCache.getEntry(KEY);
+    const apply = w.ctx.tripCache.applyLocalOp.bind(w.ctx.tripCache);
     // Stands in for another editor deleting the list between our two writes
-    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementation(() => {
-      snapshot.itinerary.sections.splice(S.food, 1);
+    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementation((key, ops, version) => {
+      apply(key, ops, version);
+      entry.snapshot.itinerary.sections.splice(S.food, 1);
     });
 
     expect(await market(w, { section: "Food" })).toEqual(
       failed(
-        'Only part of the change was saved: added to day 2026-05-04, but not to section "Food". That list or day was removed.\n\nCheck the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.',
+        'Only part of the change was saved: Time Out Market was added to day 2026-05-04, but section "Food" was removed at the same moment, so Time Out Market was not added.\n\nCheck the trip with wanderlog_get_trip before adding it again.',
       ),
     );
     expect(sentOps(w)).toHaveLength(1);
@@ -323,7 +325,11 @@ describe("addPlace through the server", () => {
       const w = await toolWorld();
       vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementation(() => undefined);
 
-      expect(await market(w, args)).toEqual(failed("Inserted place could not be found"));
+      expect(await market(w, args)).toEqual(
+        failed(
+          "someone removed Time Out Market at the same moment, so it is not in the trip.\n\nCheck the trip with wanderlog_get_trip before adding it again.",
+        ),
+      );
       expect(sentOps(w)).toHaveLength(1);
     },
   );
