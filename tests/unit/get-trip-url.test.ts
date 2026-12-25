@@ -35,6 +35,23 @@ describe("pickKey", () => {
   });
 });
 
+describe("pickKey with keys that can't be trusted", () => {
+  const edit = queenstownTrip.editKey;
+  it.each(["view", "suggest"] as const)("treats a %s key that would edit as missing", (mode) => {
+    const field = mode === "view" ? "viewKey" : "suggestKey";
+    for (const value of ["  ", edit, ` ${String(edit)} `]) {
+      expect(pickKey({ ...queenstownTrip, [field]: value }, mode)).toBeUndefined();
+    }
+    // The trip's own key edits too, whatever the edit key says
+    const trip = { ...queenstownTrip, key: "own", [field]: "own" };
+    expect(pickKey(trip, mode)).toBeUndefined();
+  });
+
+  it.each(["", "  "])("uses the trip's own key for an edit key of %j", (editKey) => {
+    expect(pickKey({ ...queenstownTrip, editKey }, "edit")).toBe(queenstownTrip.key);
+  });
+});
+
 describe("buildTripUrl", () => {
   it("builds an edit URL with the default base", () => {
     expect(buildTripUrl(queenstownTrip, "edit")).toBe(

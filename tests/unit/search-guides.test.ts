@@ -750,3 +750,44 @@ describe("search_guides and space around a title", () => {
     expect(result.text.split("\n")).toContain("1. Loop");
   });
 });
+
+describe("search_guides with what Wanderlog leaves out or writes oddly", () => {
+  const show = async (guide: object, geo: object = { id: 7, name: "Hue" }) => {
+    __resetCacheForTests();
+    const ctx = handlerCtx({
+      getGuidesForGeo: () =>
+        Promise.resolve({ geo, guides: [guide] } as unknown as GuidesForGeoResponse),
+    });
+    return reply(await searchGuides(ctx, { geo_id: 7, response_format: "detailed" }));
+  };
+  const guide = { id: 1, keyType: "view", key: "abc", type: "recommendations" };
+
+  it.each([
+    ["null", { title: null, user: { id: 1, username: null, name: null } }],
+    ["blank", { title: " ", user: { id: 1, username: " ", name: "" } }],
+    ["missing", {}],
+  ])("lists a guide whose title and username are %s", async (_how, fields) => {
+    const result = await show({ ...guide, ...fields });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain("\n1. (untitled)\n   by unknown");
+  });
+
+  it("keeps the distinction, edit date and place names to their lines", async () => {
+    const odd = "a\nb";
+    const result = await show(
+      {
+        ...guide,
+        title: "t",
+        user: { id: 1, username: odd, name: "n" },
+        distinction: odd,
+        editedAt: odd,
+      },
+      { id: 7, name: odd, countryName: odd },
+    );
+
+    expect(result.text).toContain("for a b, a b (geo_id 7)");
+    expect(result.text).toContain("edited a b · distinction: a b");
+    expect(result.text).not.toMatch(/^b/m);
+  });
+});

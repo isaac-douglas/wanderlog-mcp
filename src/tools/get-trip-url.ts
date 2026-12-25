@@ -27,11 +27,15 @@ interface Args {
 
 type Mode = "edit" | "view" | "suggest";
 
-/** The key for a kind of link, if the trip has one. An edit key never stands in for another. */
+/**
+ * The key for a kind of link, if the trip has one. A key that could edit never
+ * stands in for another kind, nor does a blank one count.
+ */
 export function pickKey(trip: TripPlan, mode: Mode): string | undefined {
-  if (mode === "view") return nonEmpty(trip.viewKey);
-  if (mode === "suggest") return nonEmpty(trip.suggestKey);
-  return trip.editKey ?? trip.key;
+  const edit = nonEmpty(trip.editKey?.trim()) ?? trip.key;
+  if (mode === "edit") return edit;
+  const key = nonEmpty((mode === "view" ? trip.viewKey : trip.suggestKey)?.trim());
+  return key === edit || key === trip.key ? undefined : key;
 }
 
 export function buildTripUrl(

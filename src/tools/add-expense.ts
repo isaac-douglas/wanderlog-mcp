@@ -1,11 +1,18 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { describeBlock } from "../resolvers/booking.js";
 import { retryAdvice } from "../resolvers/retry.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
-import { appendOp, generateBlockId, requireUserId, submitOp, requireDate } from "./shared.js";
+import {
+  appendOp,
+  configuredCurrency,
+  generateBlockId,
+  requireUserId,
+  submitOp,
+  requireDate,
+} from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addExpenseInputSchema = {
@@ -70,19 +77,6 @@ interface Args {
   description: string;
   place?: string | undefined;
   date?: string | undefined;
-}
-
-/** The server's own setting is checked here: only an argument goes through the schema. */
-function configuredCurrency(ctx: AppContext): string {
-  const set = ctx.config.defaultCurrency?.trim();
-  if (!set) return "USD";
-  if (!/^[a-z]{3}$/i.test(set)) {
-    throw new WanderlogValidationError(
-      `WANDERLOG_DEFAULT_CURRENCY is "${set}", which is not a three-letter currency code`,
-      "Pass currency, or correct that setting.",
-    );
-  }
-  return set;
 }
 
 export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResult> {

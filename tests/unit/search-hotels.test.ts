@@ -1,3 +1,4 @@
+import { WanderlogAuthError, WanderlogError, WanderlogNetworkError } from "../../src/errors.ts";
 import { describe, expect, it, vi } from "vitest";
 import {
   aggregateFacets,
@@ -930,7 +931,14 @@ describe("offer projection edges", () => {
       location: { lat: 1, lng: 2 },
       thumbnail: null,
       deals: [
-        { vendor: "Google", price: 10, url: "u", free_cancellation: false, member_deal: false },
+        {
+          vendor: "Google",
+          price: 10,
+          currency: "USD",
+          url: "u",
+          free_cancellation: false,
+          member_deal: false,
+        },
       ],
       amenities: [],
       hotel_class: null,
@@ -949,13 +957,31 @@ describe("offer projection edges", () => {
   it.each([
     ["no rate field", bare("h1")],
     ["an empty rate list", bare("h1", { priceRates: [] })],
-  ])("rejects an offer with %s", (_case, offer) => {
-    expect(() => projectOffer(offer)).toThrow(
-      expect.objectContaining({
-        message: "Lodging offer h1 has no priceRate(s)",
-        code: "missing_price_rate",
-      }) as Error,
-    );
+  ])("keeps an offer with %s, without a price", (_case, offer) => {
+    expect(projectOffer(offer)).toMatchObject({
+      name: "h1",
+      price_min: null,
+      price_max: null,
+      url: "",
+      currency: "",
+      deals: [],
+    });
+  });
+
+  it("compares prices only within one currency", () => {
+    const offer = bare("x", {
+      priceRates: [
+        { ...rate(900, "First"), currencyCode: "THB" },
+        { ...rate(30, "Second"), currencyCode: "USD" },
+      ],
+    });
+
+    expect(projectOffer(offer)).toMatchObject({
+      url: "https://example.com/first",
+      currency: "THB",
+      price_min: 900,
+      price_max: 900,
+    });
   });
 });
 
@@ -1085,7 +1111,7 @@ describe("search_hotels as the assistant reads it", () => {
     },
     {
       lodging: lodging("Plain"),
-      priceRate: { amount: 300, currencyCode: "", site: "google", bookingUrl: "https://g" },
+      priceRate: { amount: 300, currencyCode: "EUR", site: "google", bookingUrl: "https://g" },
     },
   ];
   const ctx = (extra: Partial<AppContext["rest"]> = {}) =>
@@ -1168,6 +1194,27 @@ describe("search_hotels as the assistant reads it", () => {
     expect(found.currency).toBe("EUR");
   });
 
+  it("labels a price that arrives without a currency with the configured one", async () => {
+    const unlabelled = ctx({
+      searchLodgings: () =>
+        Promise.resolve({
+          isComplete: true,
+          offers: [
+            {
+              lodging: lodging("Bare"),
+              priceRate: { amount: 7, currencyCode: "", site: "google", bookingUrl: "https://g" },
+            },
+          ],
+        }),
+    });
+    Object.assign(unlabelled.config, { defaultCurrency: "chf" });
+
+    const result = reply(await searchHotels(unlabelled, ARGS));
+
+    expect(result.text).toContain("   - google CHF 7: https://g");
+    expect(result.text).toContain("price_range, in CHF: 7 or more (1)");
+  });
+
   it("says when the search had not finished, and leaves empty parts out", async () => {
     vi.useFakeTimers();
     const unfinished = ctx({
@@ -1199,11 +1246,116 @@ describe("search_hotels as the assistant reads it", () => {
     );
   });
 
-  it("claims no change when Wanderlog did not take the currency", async () => {
-    const refused = ctx({ setCurrencyPreference: () => Promise.reject(new Error("refused")) });
+  it.each([
+    ["refused it", new WanderlogError("Wanderlog refused it", "refused")],
+    ["turned it away unread", new WanderlogError("Slow down", "rate_limited")],
+    ["wants a new login", new WanderlogAuthError()],
+  ])("claims no change when Wanderlog %s", async (_how, error) => {
+    const refused = ctx({ setCurrencyPreference: () => Promise.reject(error) });
 
     expect(reply(await searchHotels(refused, { ...ARGS, currency: "EUR" }))).toEqual(
-      failure("Unexpected error: refused"),
+      failure(error.toUserMessage()),
     );
+  });
+
+  const MAYBE =
+    "The currency preference of your Wanderlog login may have been changed to EUR: Wanderlog did not confirm it, and it is not put back.";
+
+  it.each([
+    ["the reply never came", new WanderlogNetworkError("timed out")],
+    ["its server failed", new WanderlogError("500", "upstream_error")],
+    ["something unforeseen broke", new Error("socket hang up")],
+  ])("says the currency may have changed when %s", async (_how, error) => {
+    const failing = ctx({ setCurrencyPreference: () => Promise.reject(error) });
+
+    const result = reply(await searchHotels(failing, { ...ARGS, currency: "EUR" }));
+
+    expect(result.isError).toBe(true);
+    expect(result.text.endsWith(`\n\n${MAYBE}`)).toBe(true);
+  });
+
+  const mixed: LodgingOffer[] = [
+    {
+      lodging: lodging("Mixed"),
+      priceRates: [
+        { amount: 900, currencyCode: "THB", site: "kayak", bookingUrl: "https://k" },
+        { amount: 30, currencyCode: "USD", site: "expedia", bookingUrl: "https://e" },
+      ],
+    },
+    { lodging: lodging("Unpriced") },
+    {
+      lodging: lodging("Half"),
+      priceRates: [
+        { amount: null as never, currencyCode: "USD", site: "google", bookingUrl: "https://g" },
+        { amount: 5, currencyCode: "USD", site: "kayak", bookingUrl: "https://k2" },
+      ],
+    },
+  ];
+
+  it("shows each price in its own currency, unsorted unless they compare", async () => {
+    const searched = ctx({
+      searchLodgings: () => Promise.resolve({ isComplete: true, offers: mixed }),
+    });
+
+    const result = reply(await searchHotels(searched, ARGS));
+
+    expect(result.text.split("\n\n").slice(1, 4)).toEqual([
+      "1. Mixed · at 1.5,2\n   - kayak THB 900: https://k\n   - expedia USD 30: https://e",
+      "2. Unpriced · at 1.5,2\n   no price",
+      "3. Half · at 1.5,2\n   - google no price: https://g\n   - kayak USD 5: https://k2",
+    ]);
+    // Price buckets across currencies would mean nothing
+    expect(result.text).not.toContain("price_range");
+  });
+
+  it("keeps everything Wanderlog's partners wrote to its own line", async () => {
+    const odd = "a\nb";
+    const said: LodgingOffer[] = [
+      {
+        lodging: lodging(odd, {
+          lodgingType: odd,
+          accommodationType: odd,
+          amenities: [{ name: odd, category: null }],
+          images: [{ url: "u", thumbnailUrl: odd }],
+        }),
+        priceRate: { amount: 1, currencyCode: odd, site: odd, bookingUrl: odd },
+      },
+    ];
+    const searched = ctx({
+      geoAutocomplete: () =>
+        Promise.resolve([
+          { id: 1, name: odd, countryName: odd, latitude: 0, longitude: 0, bounds: [1, 2, 3, 4] },
+          { id: 2, name: odd, latitude: 0, longitude: 0 },
+        ]),
+      searchLodgings: () => Promise.resolve({ isComplete: true, offers: said }),
+    });
+
+    const result = reply(await searchHotels(searched, { ...ARGS, response_format: "detailed" }));
+
+    expect(result.text).not.toMatch(/^b/m);
+    expect(result.text).toContain("   - a b a b 1: a b");
+  });
+
+  it.each(["rupees", "U$D"])(
+    "refuses a default currency of %j before searching",
+    async (configured) => {
+      const searched = ctx({
+        geoAutocomplete: () => Promise.reject(new Error("should not be asked")),
+      });
+      Object.assign(searched.config, { defaultCurrency: configured });
+
+      expect(reply(await searchHotels(searched, ARGS))).toEqual(
+        failure(
+          `WANDERLOG_DEFAULT_CURRENCY is "${configured}", which is not a three-letter currency code\n\nPass currency, or correct that setting.`,
+        ),
+      );
+    },
+  );
+
+  it("does not mind that setting when a currency is passed", async () => {
+    const searched = ctx();
+    Object.assign(searched.config, { defaultCurrency: "rupees" });
+
+    expect(reply(await searchHotels(searched, { ...ARGS, currency: "EUR" })).isError).toBe(false);
   });
 });

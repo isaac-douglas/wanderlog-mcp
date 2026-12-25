@@ -10,7 +10,7 @@ import type {
 import { WanderlogError, WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { counted } from "../formatters/trip-summary.js";
-import { defined, oneLine } from "../guards.js";
+import { defined, nonEmpty, oneLine } from "../guards.js";
 
 export const searchGuidesInputSchema = {
   destination: z.string().min(1).optional().describe("Where to look, e.g. 'Vietnam' or 'Kyoto'."),
@@ -132,10 +132,15 @@ function imageUrl(key: string | null | undefined): string | null {
 }
 
 export function projectGuide(g: WanderlogGuide, format: "concise" | "detailed"): GuideSummary {
+  // Wanderlog can send these as null, whatever the type says
+  const { title, user } = g as {
+    title?: string | null;
+    user?: { username?: string | null; name?: string | null; profilePictureKey?: string | null };
+  };
   const base: GuideSummary = {
     guide_key: g.key,
-    title: g.title,
-    author: g.user.username,
+    title: nonEmpty(oneLine(title ?? "")) ?? "(untitled)",
+    author: nonEmpty(oneLine(user?.username ?? "")) ?? "unknown",
     place_count: g.placeCount ?? null,
     view_count: g.viewCount ?? null,
     like_count: g.likeCount ?? null,
@@ -146,8 +151,8 @@ export function projectGuide(g: WanderlogGuide, format: "concise" | "detailed"):
   if (format === "concise") return base;
   return {
     ...base,
-    author_name: g.user.name,
-    profile_picture_url: imageUrl(g.user.profilePictureKey),
+    author_name: user?.name ?? "",
+    profile_picture_url: imageUrl(user?.profilePictureKey),
     distinction: g.distinction ?? null,
     header_image_url: imageUrl(g.headerImageKey),
   };
@@ -212,29 +217,25 @@ export async function findGuides(ctx: AppContext, args: SearchGuidesArgs): Promi
 function geoLabel({ name, country, geo_id }: GuideGeoRef): string {
   const named = [name, country].filter(Boolean).join(", ");
   const id = `geo_id ${String(geo_id)}`;
-  return named ? `${named} (${id})` : id;
+  return oneLine(named ? `${named} (${id})` : id);
 }
 
 function formatGuide(g: GuideSummary): string {
-  const full = g.author_name ? ` (${oneLine(g.author_name)})` : "";
-  const author = `${oneLine(g.author)}${full}`;
+  const full = g.author_name ? ` (${g.author_name})` : "";
   const facts = [
-    `by ${author}`,
+    `by ${g.author}${full}`,
     g.place_count === null ? "" : counted(g.place_count, "place"),
     g.view_count === null ? "" : counted(g.view_count, "view"),
     g.like_count === null ? "" : counted(g.like_count, "like"),
     g.edited_at ? `edited ${g.edited_at}` : "",
     g.distinction ? `distinction: ${g.distinction}` : "",
   ].filter(Boolean);
-  const lines = [
-    oneLine(g.title),
-    `   ${facts.join(" · ")}`,
-    `   guide_key ${g.guide_key}: ${g.url}`,
-  ];
-  if (g.blurb) lines.push(`   "${oneLine(g.blurb)}"`);
-  if (g.profile_picture_url) lines.push(`   Author picture: ${g.profile_picture_url}`);
-  if (g.header_image_url) lines.push(`   Header picture: ${g.header_image_url}`);
-  return lines.join("\n");
+  const lines = [facts.join(" · "), `guide_key ${g.guide_key}: ${g.url}`];
+  if (g.blurb) lines.push(`"${g.blurb}"`);
+  if (g.profile_picture_url) lines.push(`Author picture: ${g.profile_picture_url}`);
+  if (g.header_image_url) lines.push(`Header picture: ${g.header_image_url}`);
+  // Each line whole, so that nothing Wanderlog sent can start another
+  return [g.title, ...lines.map((line) => `   ${oneLine(line)}`)].join("\n");
 }
 
 function formatGuides(result: GuidesResult): string {

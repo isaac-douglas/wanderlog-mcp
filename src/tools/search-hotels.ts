@@ -14,7 +14,7 @@ import type {
 } from "../types.js";
 import type { RestClient } from "../transport/rest.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
-import { requireDate } from "./shared.js";
+import { configuredCurrency, requireDate } from "./shared.js";
 import { counted } from "../formatters/trip-summary.js";
 import { nonEmpty, oneLine } from "../guards.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
@@ -210,42 +210,45 @@ export function buildSearchBody(
   };
 }
 
-function pickPrimaryDeal(rates: LodgingPriceRate[]): LodgingPriceRate {
-  return rates.reduce((cheapest, r) => (r.amount < cheapest.amount ? r : cheapest));
+/** Amounts compare only within one currency. */
+function oneCurrency(rates: LodgingPriceRate[]): boolean {
+  return new Set(rates.map((r) => r.currencyCode)).size <= 1;
+}
+
+function ratesOf(offer: LodgingOffer): LodgingPriceRate[] {
+  if (offer.priceRates && offer.priceRates.length > 0) return offer.priceRates;
+  return offer.priceRate ? [offer.priceRate] : [];
+}
+
+function hasAmount(rate: LodgingPriceRate): boolean {
+  return typeof rate.amount === "number";
 }
 
 export function projectOffer(offer: LodgingOffer): HotelOffer {
-  const rates =
-    offer.priceRates && offer.priceRates.length > 0
-      ? offer.priceRates
-      : offer.priceRate
-        ? [offer.priceRate]
-        : [];
-  if (rates.length === 0) {
-    throw new WanderlogError(
-      `Lodging offer ${offer.lodging.id.lodgingId} has no priceRate(s)`,
-      "missing_price_rate",
-    );
-  }
-  const primary = pickPrimaryDeal(rates);
+  const rates = ratesOf(offer);
+  const priced = rates.filter(hasAmount);
+  // Across currencies, only the first price stands for the offer
+  const compared = oneCurrency(priced) ? priced : priced.slice(0, 1);
+  const primary = [...compared].sort((a, b) => a.amount - b.amount)[0] ?? rates[0];
+  const prices = compared.map((r) => r.amount);
   const deals: HotelDeal[] = rates.map((r) => ({
     vendor: r.site,
-    price: r.amount,
+    price: hasAmount(r) ? r.amount : null,
+    currency: r.currencyCode,
     url: r.bookingUrl,
     free_cancellation: r.hasFreeCancellation ?? false,
     member_deal: r.hasMemberDeal ?? false,
   }));
-  const prices = rates.map((r) => r.amount);
   // Wanderlog returns amenities as objects {name, category}; surface the name strings.
   const amenities = (offer.lodging.amenities ?? []).map((a: LodgingAmenity) => a.name);
   return {
     name: offer.lodging.name,
-    url: primary.bookingUrl,
+    url: primary?.bookingUrl ?? "",
     rating: offer.lodging.rating?.value ?? null,
     rating_count: offer.lodging.ratingCount ?? null,
-    price_min: Math.min(...prices),
-    price_max: Math.max(...prices),
-    currency: primary.currencyCode,
+    price_min: prices.length > 0 ? Math.min(...prices) : null,
+    price_max: prices.length > 0 ? Math.max(...prices) : null,
+    currency: primary?.currencyCode ?? "",
     location: {
       lat: offer.lodging.location.latitude,
       lng: offer.lodging.location.longitude,
@@ -312,12 +315,7 @@ export function aggregateFacets(offers: LodgingOffer[]): HotelAvailableFilters {
     inc(lodgingTypes, offer.lodging.lodgingType);
     inc(accommodationTypes, offer.lodging.accommodationType);
 
-    const rates =
-      offer.priceRates && offer.priceRates.length > 0
-        ? offer.priceRates
-        : offer.priceRate
-          ? [offer.priceRate]
-          : [];
+    const rates = ratesOf(offer);
     const sitesInThisOffer = new Set<string>();
     for (const r of rates) sitesInThisOffer.add(r.site);
     for (const site of sitesInThisOffer) inc(sources, site);
@@ -334,7 +332,10 @@ export function aggregateFacets(offers: LodgingOffer[]): HotelAvailableFilters {
     lodging_types: lodgingTypes,
     accommodation_types: accommodationTypes,
     sources,
-    price_buckets: quartileBuckets(primaryPrices),
+    // Buckets of amounts in different currencies would mean nothing
+    price_buckets: oneCurrency(offers.flatMap(ratesOf).filter(hasAmount))
+      ? quartileBuckets(primaryPrices)
+      : [],
   };
 }
 
@@ -434,9 +435,10 @@ function applied(args: SearchHotelsArgs): Record<string, unknown> {
 export async function findHotels(
   ctx: AppContext,
   args: SearchHotelsArgs,
-  changed?: (currency: string) => void,
+  changed?: (currency: string, confirmed: boolean) => void,
 ): Promise<HotelSearchResult> {
   const norm = validateArgs(args);
+  const fallback = norm.currency ?? configuredCurrency(ctx);
   const { geo, alternative_geos } = await resolveGeo(ctx, norm);
   // WHY: currencyPreference is stored on the SHARED server-side Wanderlog
   // session (POST /api/sessionStore), so setting it mutates global state for
@@ -447,8 +449,16 @@ export async function findHotels(
   // is passed, prices come back in whatever the session already uses, and we
   // label them from the offers' own currencyCode.
   if (norm.currency) {
-    await ctx.rest.setCurrencyPreference(norm.currency);
-    changed?.(norm.currency);
+    try {
+      await ctx.rest.setCurrencyPreference(norm.currency);
+    } catch (err) {
+      // A timeout or a server error can come after Wanderlog took it
+      if (!(err instanceof WanderlogError && UNTAKEN.has(err.code))) {
+        changed?.(norm.currency, false);
+      }
+      throw err;
+    }
+    changed?.(norm.currency, true);
   }
   const body = buildSearchBody(norm, geo);
 
@@ -462,7 +472,7 @@ export async function findHotels(
   const projected = offers.map(projectOffer);
   const sliced = projected.slice(0, norm.limit);
   const facets = aggregateFacets(offers);
-  const currency = norm.currency ?? projected[0]?.currency ?? ctx.config.defaultCurrency ?? "USD";
+  const currency = norm.currency ?? projected.find((o) => o.currency)?.currency ?? fallback;
 
   const result: HotelSearchResult = {
     geo,
@@ -479,49 +489,66 @@ export async function findHotels(
   return result;
 }
 
+/** Errors after which Wanderlog has certainly changed nothing. */
+const UNTAKEN = new Set(["auth_expired", "refused", "not_found", "rate_limited", "cancelled"]);
+
 export async function searchHotels(ctx: AppContext, args: SearchHotelsArgs): Promise<ToolResult> {
-  let set: string | undefined;
+  let note: string | undefined;
   const result = await runTool(async () => {
-    const found = await findHotels(ctx, args, (currency) => (set = currency));
+    const found = await findHotels(ctx, args, (currency, confirmed) => {
+      note = confirmed
+        ? `This search set the currency preference of your Wanderlog login to ${currency}. It was not put back.`
+        : `The currency preference of your Wanderlog login may have been changed to ${currency}: Wanderlog did not confirm it, and it is not put back.`;
+    });
     return textResult(formatHotels(found, args));
   });
-  if (set === undefined) return result;
-  const note = `This search set the currency preference of your Wanderlog login to ${set}. It was not put back.`;
+  if (note === undefined) return result;
   const text = `${result.content.map((c) => c.text).join("\n")}\n\n${note}`;
   return { ...result, content: [{ type: "text", text }] };
 }
 
 function geoLabel({ name, country, geo_id }: HotelGeo): string {
-  return `${[name, country].filter(Boolean).join(", ")} (geo_id ${String(geo_id)})`;
+  return oneLine(`${[name, country].filter(Boolean).join(", ")} (geo_id ${String(geo_id)})`);
 }
 
-function formatDeal(deal: HotelDeal, currency: string): string {
+function formatDeal(deal: HotelDeal, fallback: string): string {
+  const price =
+    deal.price === null
+      ? "no price"
+      : `${nonEmpty(deal.currency) ?? fallback} ${String(deal.price)}`;
   const perks = [
     deal.free_cancellation ? "free cancellation" : "",
     deal.member_deal ? "member deal" : "",
   ].filter(Boolean);
   const extra = perks.length > 0 ? ` (${perks.join(", ")})` : "";
-  return `   - ${deal.vendor} ${currency} ${String(deal.price)}${extra}: ${deal.url}`;
+  return `   - ${oneLine(`${deal.vendor} ${price}${extra}: ${deal.url}`)}`;
+}
+
+/** Cheapest first where every price is there and in one currency, else as they came. */
+function inOrder(deals: HotelDeal[]): HotelDeal[] {
+  const comparable =
+    deals.every((d) => d.price !== null) && new Set(deals.map((d) => d.currency)).size <= 1;
+  return comparable ? [...deals].sort((a, b) => defined(a.price) - defined(b.price)) : deals;
 }
 
 function formatOffer(offer: HotelOffer, fallback: string, detailed: boolean): string {
-  const currency = nonEmpty(offer.currency) ?? fallback;
   const reviews = offer.rating_count === null ? "" : ` (${counted(offer.rating_count, "review")})`;
   const rating = offer.rating === null ? "" : ` · rated ${String(offer.rating)}${reviews}`;
   const { lat, lng } = offer.location;
-  const lines = [`${oneLine(offer.name)}${rating} · at ${String(lat)},${String(lng)}`];
+  const lines = [oneLine(`${offer.name}${rating} · at ${String(lat)},${String(lng)}`)];
+  const more = (line: string) => lines.push(`   ${oneLine(line)}`);
   if (detailed) {
     const kind = [
       offer.hotel_class === null ? "" : `${String(offer.hotel_class)}-star`,
       offer.lodging_type,
       offer.accommodation_type,
     ].filter(Boolean);
-    if (kind.length > 0) lines.push(`   ${kind.join(" · ")}`);
-    if (offer.amenities.length > 0) lines.push(`   Amenities: ${offer.amenities.join(", ")}`);
-    if (offer.thumbnail) lines.push(`   Photo: ${offer.thumbnail}`);
+    if (kind.length > 0) more(kind.join(" · "));
+    if (offer.amenities.length > 0) more(`Amenities: ${offer.amenities.join(", ")}`);
+    if (offer.thumbnail) more(`Photo: ${offer.thumbnail}`);
   }
-  const cheapestFirst = [...offer.deals].sort((a, b) => a.price - b.price);
-  lines.push(...cheapestFirst.map((d) => formatDeal(d, currency)));
+  if (offer.deals.length === 0) more("no price");
+  lines.push(...inOrder(offer.deals).map((d) => formatDeal(d, fallback)));
   return lines.join("\n");
 }
 
@@ -530,7 +557,7 @@ function formatFacets(facets: HotelAvailableFilters, currency: string): string[]
   const { price_buckets, sources, ...rest } = facets;
   const lines = Object.entries({ ...rest, sources }).flatMap(([name, counts]) => {
     const values = Object.entries(counts).map(([value, n]) => `${value} (${String(n)})`);
-    return values.length > 0 ? [`  ${name}: ${values.join(", ")}`] : [];
+    return values.length > 0 ? [`  ${oneLine(`${name}: ${values.join(", ")}`)}`] : [];
   });
   const prices = price_buckets
     .filter((b) => b.count > 0)
@@ -544,7 +571,7 @@ function formatFacets(facets: HotelAvailableFilters, currency: string): string[]
 
 function formatHotels(result: HotelSearchResult, args: SearchHotelsArgs): string {
   const { offers, alternative_geos, complete } = result;
-  const currency = nonEmpty(offers[0]?.currency) ?? result.currency;
+  const currency = offers.find((o) => o.currency)?.currency ?? result.currency;
   const unfinished = complete
     ? ""
     : " (Wanderlog had not finished searching: asking again may find more)";
@@ -555,8 +582,8 @@ function formatHotels(result: HotelSearchResult, args: SearchHotelsArgs): string
   if (alternative_geos.length > 0) {
     head.push(`Other matches for that name: ${alternative_geos.map(geoLabel).join("; ")}`);
   }
-  const applied = Object.entries(result.applied_filters).map(
-    ([name, value]) => `${name} ${[value].flat().join(", ")}`,
+  const applied = Object.entries(result.applied_filters).map(([name, value]) =>
+    oneLine(`${name} ${[value].flat().join(", ")}`),
   );
   if (applied.length > 0) head.push(`Filters applied: ${applied.join("; ")}`);
 
@@ -564,7 +591,7 @@ function formatHotels(result: HotelSearchResult, args: SearchHotelsArgs): string
   const listed = offers.map(
     (o, i) => `${String(i + 1)}. ${formatOffer(o, result.currency, detailed)}`,
   );
-  const facets = formatFacets(result.available_filters, currency);
+  const facets = formatFacets(result.available_filters, oneLine(currency));
   return [head.join("\n"), ...listed, ...(facets.length > 0 ? [facets.join("\n")] : [])].join(
     "\n\n",
   );
