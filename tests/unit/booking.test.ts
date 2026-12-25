@@ -65,6 +65,8 @@ describe("a flight's cities, label and twins", () => {
 
   it("does not take a missing city for a name", () => {
     const bare = flight({ depart: { airport: {} }, arrive: {} });
+    const half = flight({ depart: { airport: { cityName: "Hanoi" } }, arrive: { airport: {} } });
+    expect(isBookedAs(half, "hanoi to stryker was here")).toBe(false);
     expect(isBookedAs(bare, "stryker to was")).toBe(false);
     expect(isBookedAs(flight({ depart: {}, arrive: { airport: {} } }), "stryker to was")).toBe(
       false,
