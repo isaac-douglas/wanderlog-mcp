@@ -6,7 +6,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
-3. Fixes, in this order: duplicate and conflicting ops; write verification; the rest.
+3. Fixes: duplicate and conflicting ops, `{ops}` rich text and write verification are done; the rest is next.
 4. Remaining gaps (#2).
 5. MCP: `structuredContent`, then SDK v2 last.
 
@@ -26,7 +26,7 @@ Still open:
 
 Serious:
 
-1. The live service itself can lose acked writes, or store a rejected one, on simultaneous commits. Verify after conflicts. (A note seen twice and every later write then failing was our own cache; fixed.)
+1. The live service itself can lose acked writes, or store a rejected one, on simultaneous commits. Every write is now checked (see "Write verification"), within the limits listed there. (A note seen twice and every later write then failing was our own cache; fixed.)
 
 Not tested: website UI edits, rate limiting, socket drop mid-write.
 
@@ -44,7 +44,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 - json0 has no move between lists, so it is `ld` plus `li` of the block as read. If someone edits that very item at the same moment their change is lost, and if two clients move it at once it ends up in both places. Edits to everything else are safe (`tests/unit/e2e/random-moves.test.ts`).
 - Assumed, confirm live: a booking cannot leave the Flights, Transit, Rental cars or Hotels list, and only notes and checklists go into Notes. `move_block` and `move_place` refuse both (a note or checklist among bookings may leave).
-- When merged with fix/write-verify: the check for a second copy elsewhere must run even when `othersChanged` is set, or an item moved by two clients at once is reported as moved while it stands twice.
+- `move_block` and `move_place` look for a second copy even when `othersChanged` is set, so an item two clients moved at once is never reported as moved while it stands twice.
 
 ## ShareDB versions (sharedb 9.0.0 client, `lib/client/doc.js`)
 
@@ -68,27 +68,53 @@ A refusal as "newer" is retried once after 750 ms at the same version and under 
 
 The live tests' REST checks read again for a few seconds (`tests/support/read-back.ts`) and print `read-back ok: N tries` or `read-back never matched` for each, so the lag can be counted from the run logs. A write that never lands still fails.
 
-## Decided 2026-12-22: guard against Wanderlog's own flakiness (build in the fix phase)
+## Write verification (`src/tools/write-check.ts`, built 2026-12-23)
 
-- After each write, check it against a fresh read from Wanderlog, not our cache.
-- After a conflict or rejection, drop the cache and refetch BEFORE deciding to retry: a rejected op may have been applied.
-- Retry only if the edit is confirmed missing; match inserts by block id so a retry can't duplicate. Bounded attempts.
-- If it can't be confirmed, say so plainly in the tool result; never report success.
-- Never auto-revert or "repair" content we didn't write (could be another editor's change).
-- Measure added latency before deciding whether to check every write or only after signs of concurrency.
-- move_place, sort_day, reorder_places, reorder_sections, delete_section, update_trip_dates, add_place, annotate_place, remove_place, remove_note, remove_expense, remove_journal and edit_flight check only our local copy after a write, and a failed check keeps the cached trip (`submitOp` invalidates on a failed submit, not when the callback throws later). Cover both here. Suggested fix: `submitOp` invalidates whenever the callback throws after a successful submit.
-- Test with the fake server's opt-in lost-ack / applied-but-rejected / stored-twice controls, then live.
+Decided 2026-12-22: check after each write; retry only what is confirmed missing, with the same block ids, a bounded number of times; say plainly when nothing can be confirmed; never "repair" content we did not write.
 
-Where this stands (2026-12-23): not built. In place beneath it: versions are tracked, a race around a write fetches a new snapshot, and a rejection drops the cache. Still open:
+What proves what:
 
-- A lost ack or timeout is reported as a plain failure ("WebSocket closed", "Submit op timeout") although the op may have landed, so a second attempt can duplicate it.
-- After a race, the tools that check their write (move, sort, reorder, remove) now check the server's document, so another editor's change to the same list can make them report failure for a write that landed.
-- Retrying needs the tool's ids to be chosen once: callbacks call `generateBlockId` on each run.
-- Measured against the fake on one machine (200 runs, median / p95): write 0.2 / 0.4 ms, fresh ShareDB snapshot on a new socket 1.0 / 4.4 ms, REST read 0.6 / 2.0 ms. Localhost shows no network cost: live, a new socket is several round trips, and cold loads (REST plus subscribe) took 1.0-1.9 s.
+- **The op log** (`{a:"f", c, d, v}` on the open socket), after every acked write: it says who wrote each version. Exactly one entry, ours, means nobody else wrote and we are done: one `op` frame and one `f` frame, and no new snapshot. It does not show that the stored snapshot has the change.
+- **The snapshot** (a new subscription), when the log is unreadable or shows anything else, and after any sign of trouble: an ack at another version than written for, a rejection, a timeout or a closed socket. `src/ot/verify.ts` judges only what our ops meant to change, matching items by id, so other editors' changes are not failures. The ops a fetch returns are applied like any others, so they bring an old snapshot up to date.
+- **A log** is readable when every entry has `src` and `seq` and no version is missing up to the snapshot's. One with a gap cannot say that something did not happen, such as a later removal.
+- **A copy older than the trip is known to be** (by the ack, the log or anything heard before) settles nothing, either way: an old copy lacks what was added and also what was removed from it. It is asked for again, and if it stays old the answer is "could not confirm". Without an ack, a change that is not there is looked for twice, 750 ms apart.
+- A missing write is sent once more only on the word of a readable log, and only if what it relies on is unchanged (`reanchorOps`). Without a log, a copy behind its own writes looks like a lost write, so the answer is "could not confirm". The resend keeps the first `src` and `seq`, so the server drops it if the edit is there after all; once the log shows the edit was taken and the trip lacks it, it goes as a new one, or it would only be acked again.
+- A socket found closing when a first send is about to go out is replaced, once, as nothing went out on it. A throttled read of the trip is tried again after 2 s.
+- A connection lost while waiting to retry counts as an unknown outcome. One lost between the steps of a call is replaced, and the next step, not yet sent, is written for the trip as it then reads.
+- "Wanderlog did not save this change" is said only when nothing went out, or after an ack whose version the copy without it has reached. A send never acked ends as done or "could not confirm". A rejection is Wanderlog's own word and is passed on, always with advice to look before trying again.
+- **A throttled fetch** (code 4001) is asked again after 2 and 4 s. If it is still throttled after a clean ack, the ack is trusted: throttling never fails a write or sends it twice.
+- **One fetch unanswered on an open socket** (a timeout, a refusal, an answer of another kind) stops the asking for 5 minutes, for the whole process; each write in between reads a new snapshot instead. After a timeout, or a frame that fails everything while a fetch waits, the socket is dropped, so that a late answer cannot pass for a later fetch's. A closed socket counts for nothing: should a server ever close on every `f`, each write would ask twice and use two sockets.
+
+Two costs of this, accepted on 2026-12-25:
+
+- An acked write whose log is unreadable can come back as "could not confirm", when the snapshot read in its place is behind.
+- A fetch still throttled after the retries: following a clean ack the ack is trusted, so a write lost from the trip among other editors' changes would go unnoticed that once; after a lost ack, a change that is not there gets "could not confirm" and is not sent again.
+
+### What Wanderlog does (live probe, 2026-12-25, run 51765046563, main 21e251e, all passed)
+
+`tests/integration/probe.test.ts`, run with the `probe` input of the Live tests workflow.
+
+- (a) `f` was answered after 91 ms and the socket kept working.
+- (b) Log entries carry `src`, `seq` and `v`, starting at the version asked for.
+- (c) A repeat of one `(src, seq)` at the same version was acked at that version and stored once (one sample).
+- (d) The ack's `v` is the version the op was applied at, and the log agrees.
+- (e) Missed ops arrive before the ack, also on a socket that never subscribed; none came after it.
+- (f) 20 writes. The log on the writer's own socket right after the ack answered 20 of 20 times (median 81 ms, at most 444), with our entry there and the only one 20 of 20 times. REST reads, new subscribes and the log were behind 0 of 16 times each. At the end 20 notes were there once, 0 missing, 0 doubled. No fetch was refused or unanswered.
+- There were 3 rate limits (code 4001) in the whole probe.
+
+So on these points it behaves like standard ShareDB (read in sharedb 9.0.0, `lib/agent.js`), and the op log is good evidence. The lag seen once on 2026-12-23 (above) stays possible, but rare.
+
+Not caught:
+
+- A write lost from, or doubled in, the stored snapshot while the log looks right and nobody else is writing (an `it.fails` test). Only reading the whole trip after every write would catch it.
+- A snapshot and log that are both behind by more than the retries, after a lost ack, should the server ever not drop a repeated `(src, seq)`: the edit would be sent again and stored twice.
+- A rejected edit that did apply, while the copy stays behind without anything showing it: reported as rejected, with advice to look first.
+
+Cost: a clean write sends two frames (`op`, `f`), up to four if the fetch is throttled. When the trip has to be read, each look adds a new socket (`hs`, `s`) and one more `f`. The probe met rate limits, so the second frame may make them come sooner.
 
 ## Bugs exposed by the offline e2e tests (marked `it.fails`)
 
-4. tools/add-place.ts:199-241 failure between ops leaves a half-written place
+4. tools/add-place.ts:199-241 a refusal or a lost write between ops leaves a half-written place; the error says only part was saved
 5. add-expense.ts, add-journal.ts, edit-journal.ts: a trip with no budget or journal is refused until one is seen live (may not occur)
    Still unknown live: the rate-limit frame.
 

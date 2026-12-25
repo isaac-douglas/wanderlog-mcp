@@ -12,7 +12,7 @@ import {
   resolveSectionRef,
   submitOp,
 } from "./shared.js";
-import { checklistText } from "./items.js";
+import { checklistText, SINCE_REMOVED } from "./items.js";
 import { extractDeltaText } from "./remove-note.js";
 import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
@@ -191,14 +191,18 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
         ) as ChecklistBlock;
         const blockId = block.id;
         await submit([{ p: [...path, target.itemIndex], ld: block.items[target.itemIndex] }]);
-        const after = defined(findBlockById(entry.snapshot, blockId)).block as ChecklistBlock;
-        const left =
-          after.items.length === 0 && !after.title
-            ? "(no items). The checklist has no items or title left, so wanderlog_get_trip shows nothing for it and no tool can name it; it can be deleted on wanderlog.com."
-            : checklistText(after);
+        // Someone else may have removed the checklist since
+        const after = findBlockById(entry.snapshot, blockId)?.block as ChecklistBlock | undefined;
+        let left = ` ${SINCE_REMOVED}`;
+        if (after?.items.length === 0 && !after.title) {
+          left =
+            " It now reads: (no items). The checklist has no items or title left, so wanderlog_get_trip shows nothing for it and no tool can name it; it can be deleted on wanderlog.com.";
+        } else if (after) {
+          left = ` It now reads: ${checklistText(after)}`;
+        }
         return {
           response: textResult(
-            `Removed "${flat(target.itemText)}" from the checklist in ${target.location} of "${trip.title}". It now reads: ${left}`,
+            `Removed "${flat(target.itemText)}" from the checklist in ${target.location} of "${trip.title}".${left}`,
           ),
         };
       }

@@ -31,7 +31,7 @@ No Wanderlog account is needed for unit tests. For live tests and `npm run dev`,
 
 CI and the weekly run split mutation testing into the jobs listed under `shard` in `ci.yml` and `mutation.yml`; keep the two lists the same. `scripts/mutation.mjs` shares out every file in `src`, so new files need no change. `npm run test:mutation -- --shard 1/10` repeats one job.
 
-`tests/unit/e2e/random.test.ts` runs 30 seeds of random writes and faults against the fake. After changing the transport or the cache, run more with `RANDOM_RUNS=4000 npx vitest run tests/unit/e2e/random` (about 90 s); a failure names its seed, which `RANDOM_SEED=<n> RANDOM_RUNS=1` replays.
+`tests/unit/e2e/random.test.ts` runs 30 seeds of random writes and faults against the fake. After changing the transport or the cache, run more with `RANDOM_RUNS=2000 npx vitest run tests/unit/e2e/random` (about 2 minutes); a failure names its seed, which `RANDOM_SEED=<n> RANDOM_RUNS=1` replays.
 
 Read the live-test rules in [AGENTS.md](AGENTS.md#testing) before running anything live.
 

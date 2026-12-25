@@ -94,7 +94,18 @@ describe("submitOp rate-limit retry", () => {
     expect(fake.invalidateCount()).toBe(0);
   });
 
-  it.each(["empty_op", "ws_not_open"])(
+  // Nothing went out, but the socket is gone, and this stand-in cannot read the trip anew
+  it("says nothing was saved when a closing socket cannot be replaced", async () => {
+    const fake = makeFakeContext([new WanderlogError("not open", "ws_not_open")]);
+    await settlesAtOnce(
+      expect(submitOp(fake.ctx, "tripA", (_entry, submit) => submit(ops))).rejects.toMatchObject({
+        code: "not_saved",
+      }),
+    );
+    expect(fake.submitCalls()).toBe(1);
+  });
+
+  it.each(["empty_op"])(
     "preserves the cache after confirmed non-application error %s",
     async (code) => {
       const fake = makeFakeContext([new WanderlogError("rejected", code)]);

@@ -106,7 +106,7 @@ export async function sortDay(ctx: AppContext, args: Args): Promise<ToolResult> 
         await submit(ops);
         const afterIds =
           entry.snapshot.itinerary.sections[found.index]?.blocks.map((block) => block.id) ?? [];
-        if (afterIds.join(",") !== desiredIds.join(",")) {
+        if (!entry.othersChanged && afterIds.join(",") !== desiredIds.join(",")) {
           throw new WanderlogError("Sorted day does not match the expected order", "stale_target");
         }
       }

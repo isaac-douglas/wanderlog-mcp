@@ -12,8 +12,8 @@ import {
   resolveOrganizationTarget,
   validatePosition,
 } from "./organization-shared.js";
-import { checkMayLeave } from "./move-block.js";
-import { describeSection, findBlockById, submitOp } from "./shared.js";
+import { checkMayLeave, checkStandsOnce } from "./move-block.js";
+import { describeSection, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const movePlaceInputSchema = z.object({
@@ -133,6 +133,9 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
             },
           ];
       await submit(ops);
+      if (entry.othersChanged) {
+        checkStandsOnce(entry.snapshot, sourceBlock.id, describeBlock(sourceBlock));
+      }
 
       const matches = entry.snapshot.itinerary.sections.flatMap((section, sectionIndex) =>
         section.blocks.flatMap((block, blockIndex) =>
@@ -140,17 +143,16 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
         ),
       );
       if (
-        matches.length !== 1 ||
-        matches[0]?.section.id !== target.section.id ||
-        !isDeepStrictEqual(matches[0].block, sourceBlock)
+        !entry.othersChanged &&
+        (matches.length !== 1 ||
+          matches[0]?.section.id !== target.section.id ||
+          !isDeepStrictEqual(matches[0].block, sourceBlock))
       ) {
         throw new WanderlogError(
           "Moved place could not be verified with all metadata intact",
           "stale_target",
         );
       }
-      const current = findBlockById(entry.snapshot, sourceBlock.id);
-      if (!current) throw new WanderlogError("Moved place could not be found", "stale_target");
 
       return {
         placeName: describeBlock(sourceBlock),

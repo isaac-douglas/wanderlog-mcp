@@ -2,7 +2,7 @@
  * Naming the things in a day or list: places and bookings as the other tools do,
  * notes and checklists by a piece of their text or title.
  */
-import { WanderlogValidationError } from "../errors.js";
+import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { describeBlock } from "../resolvers/booking.js";
 import { resolveDay } from "../resolvers/day.js";
 import { normalize, withoutArticle } from "../resolvers/booking.js";
@@ -296,6 +296,8 @@ export function findItem(
   );
 }
 
+export const SINCE_REMOVED = "Someone else has removed the checklist since.";
+
 export const POSITION_HELP =
   "'first', 'last' (default), 'before <item>' or 'after <item>', naming one already there by place name or a piece of its text";
 
@@ -341,14 +343,25 @@ export function blockInsertion(
   trip: TripPlan,
   sectionId: number,
   position: string | undefined,
-): { at: number; beside: string } {
+): { at: number; beside: string; where: (blocks: Block[]) => number } {
   const { blocks } = defined(trip.itinerary.sections.find((s) => s.id === sectionId));
   const at = insertionIndex(
     position,
     blocks.length,
     (ref) => findItem(trip, ref, "position", sectionId).blockIndex,
   );
-  return { at, beside: beside(position, blocks, at, blockName) };
+  const side = /^\s*(before|after)/i.exec(position ?? "")?.[1]?.toLowerCase();
+  const neighbour = side && defined(blocks[side === "before" ? at : at - 1]);
+  // For a later step, when the trip may have changed: beside the same item, not a second lookup
+  const where = (now: Block[]) => {
+    if (!neighbour) return position?.trim().toLowerCase() === "first" ? 0 : now.length;
+    const index = now.findIndex((block) => block.id === neighbour.id);
+    if (index < 0) {
+      throw new WanderlogError(`${blockName(neighbour)} is no longer there.`, "stale_target");
+    }
+    return index + (side === "after" ? 1 : 0);
+  };
+  return { at, beside: beside(position, blocks, at, blockName), where };
 }
 
 /** A checklist's items as quoted back. */

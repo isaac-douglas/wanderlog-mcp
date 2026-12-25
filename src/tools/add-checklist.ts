@@ -8,6 +8,7 @@ import { type Block, type ChecklistItem, isChecklistBlock, type TripPlan } from 
 import {
   beside,
   blockInsertion,
+  SINCE_REMOVED,
   blockName,
   checklistText,
   insertionIndex,
@@ -171,8 +172,10 @@ async function addItems(
       (item) => `"${quoted(deltaPlainText(item.text))}"`,
     );
     await submit(added.map((item, i) => ({ p: [...path, at + i], li: item })));
-    const now = checklistText(defined(findBlockById(entry.snapshot, block.id)).block);
-    return `Added ${String(added.length)} items to ${name} in ${describeSection(section)} of "${trip.title}"${next}. It now reads: ${now}`;
+    // Someone else may have removed it since
+    const after = findBlockById(entry.snapshot, block.id);
+    const now = after ? ` It now reads: ${checklistText(after.block)}` : ` ${SINCE_REMOVED}`;
+    return `Added ${String(added.length)} items to ${name} in ${describeSection(section)} of "${trip.title}"${next}.${now}`;
   });
   return textResult(text);
 }

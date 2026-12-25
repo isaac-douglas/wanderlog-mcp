@@ -4,7 +4,7 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import { NOTE_MARKDOWN_HINT, richTextEdit, toDelta } from "../rich-text.js";
-import type { PlaceData, RichText } from "../types.js";
+import type { Block, PlaceData, RichText } from "../types.js";
 import {
   buildNoteReplaceDelta,
   buildPlaceBlock,
@@ -168,6 +168,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       const trip = lockedEntry.snapshot;
       interface Target {
         sectionId: number;
+        where?: (blocks: Block[]) => number;
         label: string;
       }
       const targets: Target[] = [];
@@ -200,7 +201,8 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
 
       // Before anything is written: the item named must be in every place the new one goes
       for (const target of targets) {
-        target.label += blockInsertion(trip, target.sectionId, args.position).beside;
+        const { beside, where } = blockInsertion(trip, target.sectionId, args.position);
+        Object.assign(target, { label: `${target.label}${beside}`, where });
       }
 
       for (const target of targets) {
@@ -214,7 +216,17 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         // Only the name is ours: maps and routes read the rest unguarded
         const shown = args.display_name ? { ...detail, name: args.display_name } : detail;
         const block = buildPlaceBlock(shown, userId);
-        const { at } = blockInsertion(lockedEntry.snapshot, section.id, args.position);
+        let at: number;
+        try {
+          at = defined(target.where)(section.blocks);
+        } catch (err) {
+          // Only a later target can fail here: nobody has been asked anything since the first
+          throw new WanderlogError(
+            `Only part of the change was saved: added to ${defined(targets[0]).label}, but not to ${target.label}. ${(err as Error).message}`,
+            "stale_target",
+            "Check the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.",
+          );
+        }
         const blockPath = ["itinerary", "sections", sectionIndex, "blocks", at];
         const insertOps: Json0Op[] = [{ p: blockPath, li: block }];
         if (imageKeys.length > 0) {

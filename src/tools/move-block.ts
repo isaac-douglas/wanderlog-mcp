@@ -100,12 +100,9 @@ export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult
       }
 
       await submit(prepared.ops);
-      try {
-        return prepared.afterApply(entry.snapshot);
-      } catch (err) {
-        ctx.tripCache.invalidate(parsed.data.trip_key);
-        throw err;
-      }
+      if (!entry.othersChanged) return prepared.afterApply(entry.snapshot);
+      checkStandsOnce(entry.snapshot, prepared.blockId, prepared.outcome.blockName);
+      return prepared.outcome;
     });
 
     const done = outcome.across
@@ -123,6 +120,8 @@ function buildMove(
   args: Args,
 ): {
   ops: Json0Op[];
+  blockId: number;
+  outcome: MoveOutcome;
   afterApply: (snapshot: TripPlan) => MoveOutcome;
 } {
   const source = findItem(trip, args.block, "block");
@@ -196,6 +195,8 @@ function buildMove(
 
   return {
     ops,
+    blockId: originalBlock.id,
+    outcome,
     // Found by id: others may have added or removed blocks around it meanwhile
     afterApply: (snapshot) => {
       const found = snapshot.itinerary.sections.flatMap((section) =>
@@ -225,6 +226,30 @@ function buildMove(
       return { ...outcome, toPosition: only.index + 1 };
     },
   };
+}
+
+/**
+ * For a move made while others edited, which is too much for an exact check. A move across
+ * lists is a removal and an insert, so two at once leave two copies: an item standing
+ * twice, or not at all, was not simply moved.
+ */
+export function checkStandsOnce(trip: TripPlan, id: number, name: string): void {
+  const places = trip.itinerary.sections.flatMap((section) =>
+    section.blocks.filter((block) => block.id === id).map(() => placeLabel(section)),
+  );
+  if (places.length === 1) return;
+  if (places.length === 0) {
+    throw new WanderlogError(
+      `The move could not be verified: ${name} is no longer in the trip, so someone else seems to have removed it.`,
+      "move_verification_failed",
+      "Check the trip with wanderlog_get_trip before doing anything else.",
+    );
+  }
+  throw new WanderlogError(
+    `The move was saved, but ${name} now stands ${String(places.length)} times (${places.join(" and ")}), as happens when someone else moves it at the same moment.`,
+    "move_verification_failed",
+    "Check the trip with wanderlog_get_trip and remove the extra copy.",
+  );
 }
 
 /** Bookings stay in the lists made for them; notes and checklists among them may leave. */
