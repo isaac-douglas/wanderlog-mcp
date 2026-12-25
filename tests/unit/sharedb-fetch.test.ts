@@ -235,6 +235,15 @@ describe("ShareDBClient.fetchLog", () => {
     await expect(client.fetchLog(1)).resolves.toEqual([]);
   });
 
+  it("takes no notice of an answer nobody is waiting for", async () => {
+    const client = await subscribed();
+    const internals = client as unknown as { ws: { emit: (e: string, d: Buffer) => void } };
+
+    internals.ws.emit("message", Buffer.from('{"a":"f","c":"TripPlans"}'));
+
+    await expect(client.fetchLog(1)).resolves.toEqual([]);
+  });
+
   it("says that an op went unanswered", async () => {
     const client = await subscribed();
     const real = globalThis.setTimeout;

@@ -16,6 +16,7 @@ class FakeShareDBClient extends EventEmitter {
   public submitCalled = 0;
   public closeCalled = 0;
   public closeDuringSubscribe = false;
+  public needsRefetch = false;
 
   constructor(
     public version: number,
@@ -215,6 +216,29 @@ describe("TripCache subscription lifecycle", () => {
     const freshClient = must(must(pool.created.get("tripA"))[1]);
     expect(freshClient.submitCalled).toBe(1);
     expect((await cache.get("tripA")).title).toBe("recovered mutation");
+  });
+
+  // Its client has a gap, which only the write itself may act on
+  it("leaves a write under way its client, and replaces it for the next reader", async () => {
+    const { cache, pool } = makeCache();
+    const ctx = { pool: pool as unknown as ShareDBPool, tripCache: cache } as AppContext;
+
+    await submitOp(ctx, "tripA", async (entry) => {
+      (entry.client as unknown as FakeShareDBClient).needsRefetch = true;
+      expect((await cache.get("tripA")).title).toBe("tripA snapshot 1");
+    });
+
+    expect((await cache.get("tripA")).title).toBe("tripA snapshot 2");
+    expect(pool.created.get("tripA")).toHaveLength(2);
+  });
+
+  it("tells whoever still holds a dropped entry that it is out of date", async () => {
+    const { cache } = makeCache();
+    const entry = await cache.getEntry("tripA");
+
+    cache.invalidate("tripA");
+
+    expect(entry.outOfDate).toBe(true);
   });
 
   it("replaces an unsubscribed entry even when no close event was observed", async () => {
