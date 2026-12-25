@@ -95,14 +95,13 @@ describe("getTripUrl", () => {
       return w;
     };
 
-    it("says so when it has to give the edit link unasked", async () => {
+    it("does not hand out the edit link unasked", async () => {
       const w = await world();
 
-      expect(await w.call("wanderlog_get_trip_url", { trip_key: KEY })).toEqual(
-        ok(
-          `${w.ctx.config.baseUrl}/plan/editkey123\n(Wanderlog sent no view-only link for this trip, so this is the edit link: anyone who has it can change the trip.)`,
-        ),
-      );
+      expect(await w.call("wanderlog_get_trip_url", { trip_key: KEY })).toEqual({
+        isError: true,
+        text: `Wanderlog sent no view-only link for "Lisbon Getaway". The edit link (mode "edit") lets anyone who has it change the trip: ask the user before using that one.`,
+      });
     });
 
     it.each([

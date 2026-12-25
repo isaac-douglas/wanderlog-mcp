@@ -105,7 +105,15 @@ describe("getGuide output", () => {
   it("renders detail when asked", async () => {
     const { result } = await read({ guide_key: "abc", response_format: "detailed" });
 
-    expect(result).toEqual(success(`${NOTICE}${formatTrip(lisbonTrip(), "detailed")}`));
+    expect(result).toEqual(
+      success(`${NOTICE}${formatTrip(lisbonTrip(), "detailed", undefined, "guide")}`),
+    );
+  });
+
+  it("never shows the guide's key, id or forwarding address", async () => {
+    const { result } = await read({ guide_key: "abc", response_format: "detailed" });
+
+    expect(result.text).not.toMatch(/^(Key|ID):|trip\+|lisbontripkey|\b1234\b/m);
   });
 
   it("narrows to one day", async () => {

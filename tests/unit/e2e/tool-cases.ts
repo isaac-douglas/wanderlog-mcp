@@ -49,7 +49,6 @@ export const BASELINE_READ = `Lisbon Getaway · 2026-05-03 → 2026-05-05 · 3 d
 Key: lisbontripkey
 ID: 1234
 Privacy: private
-Forwarding email: trip+1234@wanderlog.com
 
 📝 Notes
   • 📝 Carry cash for trams

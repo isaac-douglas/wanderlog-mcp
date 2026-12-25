@@ -1,4 +1,3 @@
-import { tripForwardingEmail } from "../forwarding-email.js";
 import { deltaToMarkdown } from "../rich-text.js";
 import type {
   Block,
@@ -45,7 +44,6 @@ export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat)
         `ID:       ${String(t.id)}`,
         `Dates:    ${t.startDate ?? "?"} → ${t.endDate ?? "?"}`,
         `Places:   ${String(t.placeCount ?? 0)}`,
-        `Email:    ${tripForwardingEmail(t.id)}`,
       ];
       if (t.user) lines.push(`Owner:    ${t.user.username}`);
       if (t.editedAt) lines.push(`Edited:   ${t.editedAt}`);
@@ -54,11 +52,17 @@ export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat)
     .join("\n\n");
 }
 
-export function formatTrip(trip: TripPlan, format: ResponseFormat, dayFilter?: Section): string {
+/** 'guide' is someone else's published trip, whose key and id are not the reader's to use. */
+export function formatTrip(
+  trip: TripPlan,
+  format: ResponseFormat,
+  dayFilter?: Section,
+  source: "own" | "guide" = "own",
+): string {
   const omitted = new Omitted();
   if (dayFilter) return formatDay(trip, dayFilter, format, omitted) + omittedNotice(omitted);
 
-  const parts: string[] = [formatTripHeader(trip, format)];
+  const parts: string[] = [formatTripHeader(trip, format, source)];
 
   for (const section of trip.itinerary.sections) {
     const rendered = renderSection(section, format, omitted);
@@ -163,18 +167,14 @@ function sectionDefaultHeading(section: Section): string {
   }
 }
 
-function formatTripHeader(trip: TripPlan, format: ResponseFormat): string {
+// The forwarding address is left to its own tool: whoever has it can add to the trip
+function formatTripHeader(trip: TripPlan, format: ResponseFormat, source: "own" | "guide"): string {
   const dates = `${trip.startDate} → ${trip.endDate}`;
   const base = `${trip.title} · ${dates} · ${counted(trip.days, "day")} · ${counted(trip.placeCount, "place")}`;
   if (format === "concise") return base;
 
-  const extras: string[] = [
-    base,
-    `Key: ${trip.key}`,
-    `ID: ${String(trip.id)}`,
-    `Privacy: ${trip.privacy}`,
-    `Forwarding email: ${tripForwardingEmail(trip.id)}`,
-  ];
+  const ids = source === "own" ? [`Key: ${trip.key}`, `ID: ${String(trip.id)}`] : [];
+  const extras: string[] = [base, ...ids, `Privacy: ${trip.privacy}`];
   const contributorNames = trip.contributors?.map((c) => c.username).join(", ");
   if (contributorNames) extras.push(`Contributors: ${contributorNames}`);
   return extras.join("\n");

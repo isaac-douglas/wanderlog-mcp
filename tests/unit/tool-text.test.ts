@@ -130,3 +130,17 @@ describe("size of the tool definitions", () => {
     expect(listedSize).toBeLessThanOrEqual(69_500);
   });
 });
+
+describe("the forwarding address", () => {
+  it("is promised only by the tool that is for it", () => {
+    const promising = [...listed]
+      .filter(([, { description, params }]) =>
+        /forward(ing)?[ -](reservation|email|address)/i.test(
+          [description, ...Object.values(params)].join(" "),
+        ),
+      )
+      .map(([name]) => name);
+
+    expect(promising).toEqual(["wanderlog_get_trip_forwarding_email"]);
+  });
+});

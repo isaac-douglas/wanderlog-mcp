@@ -15,8 +15,10 @@ describe("getTrip", () => {
       response_format: "detailed",
     });
 
-    expect(concise.text).not.toContain("Forwarding email");
-    expect(detailed.text).toContain("Forwarding email: trip+1234@wanderlog.com");
+    expect(concise.text).not.toContain("Key:");
+    expect(detailed.text).toContain("Key: lisbontripkey");
+    // Anyone with the forwarding address can add to the trip: only its own tool gives it
+    expect(detailed.text).not.toContain("trip+");
     expect(await w.call("wanderlog_get_trip", { trip_key: KEY })).toEqual(concise);
     expect(await getTrip(w.ctx, { trip_key: KEY })).toStrictEqual({
       content: [{ type: "text", text: concise.text }],

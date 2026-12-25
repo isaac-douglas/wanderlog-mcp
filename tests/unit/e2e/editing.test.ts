@@ -717,7 +717,7 @@ describe("account-wide behaviour", () => {
     const shared = { ...lisbonTrip(), key: "sharedkey", id: 5, title: "Shared trip" };
     const w = await startWorld(lisbonTrip(), { trip: shared, friend: true });
     const entry = (title: string, key: string, id: number, owner: string) =>
-      `Title:    ${title}\nKey:      ${key}\nID:       ${String(id)}\nDates:    2026-05-03 → 2026-05-05\nPlaces:   5\nEmail:    trip+${String(id)}@wanderlog.com\nOwner:    ${owner}\nEdited:   2026-04-02T00:00:00Z`;
+      `Title:    ${title}\nKey:      ${key}\nID:       ${String(id)}\nDates:    2026-05-03 → 2026-05-05\nPlaces:   5\nOwner:    ${owner}\nEdited:   2026-04-02T00:00:00Z`;
 
     expect(await w.call("wanderlog_list_trips", { response_format: "detailed" })).toEqual({
       isError: false,

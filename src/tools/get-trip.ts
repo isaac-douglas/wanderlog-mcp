@@ -19,7 +19,7 @@ export const getTripInputSchema = {
     .enum(["concise", "detailed"])
     .default("concise")
     .describe(
-      "'detailed' adds addresses, phone numbers, confirmation numbers, travellers, full notes and checklists and, without 'day', the trip's key, id, privacy, forwarding email and contributors.",
+      "'detailed' adds addresses, phone numbers, confirmation numbers, travellers, full notes and checklists and, without 'day', the trip's key, id, privacy and contributors.",
     ),
 };
 

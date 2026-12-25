@@ -15,8 +15,7 @@ export const getTripUrlInputSchema = {
 };
 
 export const getTripUrlDescription = `
-Returns a wanderlog.com link to a trip. By default it is the view-only link (the edit link if
-Wanderlog sends no view-only one, and the reply says so).
+Returns a wanderlog.com link to a trip, by default the view-only link.
 
 Anyone with an edit link can change the trip: use mode 'edit' only when the user wants that.
 `.trim();
@@ -53,7 +52,7 @@ const NOTES: Record<Mode, string> = {
 export async function getTripUrl(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     const trip = await ctx.tripCache.get(args.trip_key);
-    const mode = args.mode ?? (pickKey(trip, "view") ? "view" : "edit");
+    const mode = args.mode ?? "view";
     const url = buildTripUrl(trip, mode, ctx.config.baseUrl);
     if (!url) {
       const name = mode === "view" ? "view-only" : "suggest-mode";
@@ -61,10 +60,6 @@ export async function getTripUrl(ctx: AppContext, args: Args): Promise<ToolResul
         `Wanderlog sent no ${name} link for "${trip.title}". The edit link (mode "edit") lets anyone who has it change the trip: ask the user before using that one.`,
       );
     }
-    const note =
-      args.mode === undefined && mode === "edit"
-        ? "Wanderlog sent no view-only link for this trip, so this is the edit link: anyone who has it can change the trip."
-        : NOTES[mode];
-    return textResult(`${url}\n(${note})`);
+    return textResult(`${url}\n(${NOTES[mode]})`);
   });
 }

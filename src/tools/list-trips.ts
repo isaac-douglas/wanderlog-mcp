@@ -8,7 +8,7 @@ export const listTripsInputSchema = {
     .enum(["concise", "detailed"])
     .default("concise")
     .describe(
-      "'concise' is one line per trip; 'detailed' adds the numeric id, owner, last-edited time and the address to forward reservation emails to.",
+      "'concise' is one line per trip; 'detailed' adds the numeric id, owner and last-edited time.",
     ),
 };
 

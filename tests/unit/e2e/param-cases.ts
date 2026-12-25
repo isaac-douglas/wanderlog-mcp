@@ -159,7 +159,7 @@ export const PARAM_CASES: ParamCase[] = [
     tool: "wanderlog_list_trips",
     args: { response_format: "detailed" },
     reply:
-      "Title:    Lisbon Getaway\nKey:      lisbontripkey\nID:       1234\nDates:    2026-05-03 → 2026-05-05\nPlaces:   5\nEmail:    trip+1234@wanderlog.com\nOwner:    traveller\nEdited:   2026-04-02T00:00:00Z",
+      "Title:    Lisbon Getaway\nKey:      lisbontripkey\nID:       1234\nDates:    2026-05-03 → 2026-05-05\nPlaces:   5\nOwner:    traveller\nEdited:   2026-04-02T00:00:00Z",
   },
   {
     tool: "wanderlog_search_guides",
