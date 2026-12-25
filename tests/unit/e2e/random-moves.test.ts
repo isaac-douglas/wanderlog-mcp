@@ -94,6 +94,8 @@ async function run(w: World, seed: number): Promise<number> {
     // A position past the end, or one where it already is, sends nothing
     w.fake.clearFaults();
 
+    // Across lists the block is either there or the call failed for a reason given beforehand
+    if (result.isError) expect(result.text).toContain("is outside");
     if (!result.isError) {
       moves++;
       const list = must(doc().itinerary.sections[to.section]).blocks;

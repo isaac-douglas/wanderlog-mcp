@@ -205,8 +205,9 @@ function buildMove(
         copies.length > 0 ||
         only?.section.id !== destination.section.id ||
         !isDeepStrictEqual(only.block, originalBlock) ||
-        // Still in the old order: the move is not there
-        (moved &&
+        // Still in the old order: the move within the list is not there
+        (same &&
+          moved &&
           isDeepStrictEqual(
             only.section.blocks.map((block) => block.id),
             order,

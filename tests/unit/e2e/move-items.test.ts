@@ -49,6 +49,15 @@ describe("moving any item to another day or list", () => {
     expect(everything(must(w.fake.trips.get(KEY)).doc)).toEqual(everything(START()));
   });
 
+  it("moves the only item of a list into an empty one", async () => {
+    const w = await startWorld(START());
+
+    const result = await move(w, { block: "carry cash", target_section: "Food" });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(ids(w, S.food)).toEqual([101]);
+  });
+
   it.each<[Record<string, unknown>, string]>([
     [
       { block: "tram", position: 1 },
