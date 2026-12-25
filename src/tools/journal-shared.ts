@@ -57,7 +57,8 @@ export function findStopMatches(trip: TripPlan, filters: StopFilters): StopMatch
 /**
  * Finds places already referenced by the trip — both itinerary place blocks and
  * existing journal-stop places — whose name matches the query (diacritic- and
- * case-insensitive substring). Deduplicated by place_id. Lets add_journal reuse
+ * case-insensitive substring). A place whose whole name was given beats those
+ * that only contain it. Deduplicated by place_id. Lets add_journal reuse
  * a place the user already has rather than embedding a fresh search result.
  */
 export function findTripPlaces(trip: TripPlan, query: string): PlaceData[] {
@@ -74,7 +75,9 @@ export function findTripPlaces(trip: TripPlan, query: string): PlaceData[] {
     }
   }
   for (const { stop } of getJournalStops(trip)) collect(stop.place);
-  return [...byKey.values()].filter((p) => fold(p.name).includes(q));
+  const matches = [...byKey.values()].filter((p) => fold(p.name).includes(q));
+  const exact = matches.filter((p) => fold(p.name) === q);
+  return exact.length > 0 ? exact : matches;
 }
 
 /**

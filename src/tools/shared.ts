@@ -197,6 +197,31 @@ export function findSectionByRef(
   return resolved.kind === "unique" ? resolved.match : null;
 }
 
+/**
+ * The section that the `section` parameter of an add tool names. It asks for a
+ * list, so a day sharing a list's heading is not in the running.
+ */
+export function requireSectionByRef(trip: TripPlan, ref: string): SectionMatch {
+  const resolved = resolveSectionRef(trip, ref);
+  if (resolved.kind === "unique") return resolved.match;
+  if (resolved.kind === "none") {
+    throw new WanderlogValidationError(
+      `Section "${ref}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
+    );
+  }
+  const [list, ...others] = resolved.candidates.filter((each) => each.section.mode !== "dayPlan");
+  if (list && others.length === 0) return list;
+  throw new WanderlogValidationError(
+    `Section "${ref}" is ambiguous: ${String(resolved.candidates.length)} sections have that heading. Nothing was added.`,
+    'No tool can tell them apart. Ask the user to rename one in Wanderlog and retry, or add to another list, or to a day with "day".',
+  );
+}
+
+/** How a reply names the list it added to: an untitled one is never passed off as another. */
+export function listLabel(section: Section, heading: string): string {
+  return section.heading ? heading : "the (untitled) list";
+}
+
 export interface SectionMatch {
   index: number;
   section: Section;
@@ -206,6 +231,8 @@ export type SectionRefResult =
   | { kind: "unique"; match: SectionMatch }
   | { kind: "ambiguous"; candidates: SectionMatch[] }
   | { kind: "none" };
+
+const DASHES = /[\u2010-\u2015\u2212]/g;
 
 /**
  * Resolve a section heading without silently picking the first duplicate.
@@ -220,12 +247,13 @@ export function resolveSectionRef(trip: TripPlan, ref: string): SectionRefResult
     return found ? { kind: "unique", match: found } : { kind: "none" };
   }
 
-  const candidates: SectionMatch[] = [];
-  for (const [i, section] of trip.itinerary.sections.entries()) {
-    if (section.heading.trim().toLowerCase() === normalized) {
-      candidates.push({ index: i, section });
-    }
-  }
+  const headed = (fold: (heading: string) => string): SectionMatch[] =>
+    trip.itinerary.sections.flatMap((section, index) =>
+      fold(section.heading.trim().toLowerCase()) === fold(normalized) ? [{ index, section }] : [],
+    );
+  // A hyphen typed for an en or em dash finds the heading, after one spelled exactly
+  const exact = headed((heading) => heading);
+  const candidates = exact.length > 0 ? exact : headed((heading) => heading.replace(DASHES, "-"));
   const [first, ...others] = candidates;
   if (!first) return { kind: "none" };
   if (others.length === 0) return { kind: "unique", match: first };
@@ -245,9 +273,19 @@ export function isCustomSection(trip: TripPlan, index: number): boolean {
   return findPlacesToVisitSection(trip)?.index !== index;
 }
 
+/**
+ * A section's heading for a reply. A booking section without one is named by its
+ * kind; a list never is, as no tool accepts "normal" for one.
+ */
+export function headingLabel(section: { heading?: string; type?: string }): string {
+  const { heading, type = "" } = section;
+  if (heading) return heading;
+  return SYSTEM_SECTION_TYPES.has(type) ? type : "(untitled)";
+}
+
 export function describeSection(section: Section): string {
   if (section.mode === "dayPlan" && section.date) return `day ${section.date}`;
-  return `section "${section.heading || "(untitled)"}"`;
+  return `section "${headingLabel(section)}"`;
 }
 
 export function findBlockById(
@@ -341,16 +379,15 @@ export function findPlacesToVisitSection(trip: TripPlan): {
   index: number;
   section: Section;
 } | null {
-  for (const [i, s] of trip.itinerary.sections.entries()) {
-    if (
-      s.type === "normal" &&
-      s.mode === "placeList" &&
-      (s.heading === "Places to visit" || s.heading === "")
-    ) {
-      return { index: i, section: s };
-    }
-  }
-  return null;
+  const lists = trip.itinerary.sections.flatMap((section, index) =>
+    section.type === "normal" && section.mode === "placeList" ? [{ index, section }] : [],
+  );
+  // A trip can hold an untitled list besides this one, on either side of it
+  return (
+    lists.find(({ section }) => section.heading === "Places to visit") ??
+    lists.find(({ section }) => section.heading === "") ??
+    null
+  );
 }
 
 /** Finds the first hotels-type section in the trip. */
@@ -428,7 +465,8 @@ export function findTargetSection(trip: TripPlan, day?: string): TargetSection {
       "This is unexpected — Wanderlog usually creates one automatically. Try adding to a specific day instead.",
     );
   }
-  return { index: places.index, section: places.section, label: "places to visit" };
+  const label = listLabel(places.section, "places to visit");
+  return { index: places.index, section: places.section, label };
 }
 
 /**
@@ -442,12 +480,7 @@ export function findBlockTargetSection(
   blockLabel: string,
 ): TargetSection {
   if (target.section !== undefined) {
-    const found = findSectionByRef(trip, target.section);
-    if (!found) {
-      throw new WanderlogValidationError(
-        `Section "${target.section}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
-      );
-    }
+    const found = requireSectionByRef(trip, target.section);
     if (found.section.mode === "dayPlan") {
       throw new WanderlogValidationError(
         `Section "${found.section.heading || target.section}" is a dated section. Use the "day" parameter to add a ${blockLabel} to an itinerary day.`,
@@ -456,7 +489,7 @@ export function findBlockTargetSection(
     return {
       index: found.index,
       section: found.section,
-      label: `section "${found.section.heading || target.section}"`,
+      label: listLabel(found.section, `section "${found.section.heading}"`),
     };
   }
 
@@ -616,22 +649,10 @@ export function validateChronology(
   endDate: string,
   endTime: string,
 ): void {
-  for (const [label, d] of [
-    [`${startLabel}_date`, startDate],
-    [`${endLabel}_date`, endDate],
-  ] as const) {
-    if (!isValidDate(d)) {
-      throw new WanderlogValidationError(`Invalid ${label}: "${d}". Use YYYY-MM-DD.`);
-    }
-  }
-  for (const [label, t] of [
-    [`${startLabel}_time`, startTime],
-    [`${endLabel}_time`, endTime],
-  ] as const) {
-    if (!TIME_REGEX.test(t)) {
-      throw new WanderlogValidationError(`Invalid ${label}: "${t}". Use HH:mm (00:00–23:59).`);
-    }
-  }
+  requireDate(`${startLabel}_date`, startDate);
+  requireDate(`${endLabel}_date`, endDate);
+  requireTime(`${startLabel}_time`, startTime);
+  requireTime(`${endLabel}_time`, endTime);
   // Zero-padded ISO "YYYY-MM-DDTHH:mm" sorts chronologically as a string.
   if (`${endDate}T${endTime}` < `${startDate}T${startTime}`) {
     throw new WanderlogValidationError(
@@ -695,21 +716,13 @@ export function buildChecklistBlock(
 const TIME_REGEX = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 export function validateTimeInputs(startTime?: string, endTime?: string): void {
-  if (startTime && !TIME_REGEX.test(startTime)) {
+  // An empty string means no time, as the tools that take these read it
+  requireTime("start_time", startTime === "" ? undefined : startTime);
+  requireTime("end_time", endTime === "" ? undefined : endTime);
+  // An end before the start runs overnight
+  if (startTime && startTime === endTime) {
     throw new WanderlogValidationError(
-      `Invalid start_time: "${startTime}". Hours must be between 00 and 23, and minutes between 00 and 59.`,
-    );
-  }
-  if (endTime && !TIME_REGEX.test(endTime)) {
-    throw new WanderlogValidationError(
-      `Invalid end_time: "${endTime}". Hours must be between 00 and 23, and minutes between 00 and 59.`,
-    );
-  }
-  // Format is validated above, so a lexicographic compare on zero-padded HH:mm
-  // is equivalent to a chronological compare.
-  if (startTime && endTime && startTime >= endTime) {
-    throw new WanderlogValidationError(
-      `end_time (${endTime}) must be after start_time (${startTime}).`,
+      `start_time and end_time are both ${startTime}; they must differ.`,
     );
   }
 }
@@ -725,6 +738,56 @@ export function isValidDate(dateStr: string): boolean {
   const date = new Date(Date.UTC(year, month - 1, day));
   return (
     date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+}
+
+/**
+ * Appends to a list of the itinerary. A trip that lacks it is refused: its real shape is
+ * unknown, and writing a whole guessed object could wipe one made at the same moment.
+ */
+export function appendOp(
+  itinerary: object,
+  holder: "budget" | "journal",
+  list: "expenses" | "stops",
+  item: unknown,
+): Json0Op {
+  const held = (itinerary as Record<string, Record<string, unknown[] | undefined> | undefined>)[
+    holder
+  ];
+  const items = held?.[list];
+  if (!items) throw missingContainer(holder);
+  return { p: ["itinerary", holder, list, items.length], li: item };
+}
+
+export function missingContainer(holder: "budget" | "journal"): WanderlogValidationError {
+  return new WanderlogValidationError(
+    `This trip has no ${holder} yet, and this server cannot safely create one. Nothing was changed.`,
+    `Ask the user to open the ${holder} once on wanderlog.com, or to add it there, then retry.`,
+  );
+}
+
+/** A place's time window, whichever ends it has, for a reply. */
+export function describeTimes(start: string | undefined, end: string | undefined): string {
+  if (start === undefined) return `ends ${String(end)}`;
+  if (end === undefined) return start;
+  const overnight =
+    end < start ? ` (ends ${end} the next day; if that's not meant, change it)` : "";
+  return `${start}–${end}${overnight}`;
+}
+
+/** Refuses a date that is given but is not one on the calendar. */
+export function requireDate(field: string, value: string | undefined): void {
+  if (value === undefined || isValidDate(value)) return;
+  throw new WanderlogValidationError(
+    `Invalid ${field}: "${value}" is not a date on the calendar. Use a real date as YYYY-MM-DD.`,
+  );
+}
+
+/** Refuses a time that is given but is not one of the day: 24:00 is not. */
+export function requireTime(field: string, value: string | undefined): void {
+  if (value === undefined || TIME_REGEX.test(value)) return;
+  throw new WanderlogValidationError(
+    `Invalid ${field}: "${value}" is not a time of day. Use HH:mm from 00:00 to 23:59.`,
   );
 }
 

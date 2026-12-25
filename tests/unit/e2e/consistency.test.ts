@@ -317,9 +317,8 @@ describe("concurrent writes", () => {
     expect(result.isError, result.text).toBe(false);
     w.expectTrip(untouched, (t) => {
       list(t, S.places).unshift(noteBlock(900, "Theirs\n"));
-      // The doubled newline is a separate bug
       list(t, S.places).push(
-        newPlaceBlock("Time Out Market", { text: { ops: [{ insert: "Go hungry\n\n" }] } }),
+        newPlaceBlock("Time Out Market", { text: { ops: [{ insert: "Go hungry\n" }] } }),
       );
     });
     // One refetch for the race; the note's own write needed none

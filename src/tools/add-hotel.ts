@@ -9,6 +9,7 @@ import {
   findTripCenter,
   requireUserId,
   submitOp,
+  requireDate,
 } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
@@ -46,6 +47,8 @@ interface Args {
 
 export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
+    requireDate("check_in", args.check_in);
+    requireDate("check_out", args.check_out);
     if (args.check_out <= args.check_in) {
       throw new WanderlogValidationError(
         `check_out (${args.check_out}) must be after check_in (${args.check_in})`,

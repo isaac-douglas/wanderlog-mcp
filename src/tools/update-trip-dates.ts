@@ -3,7 +3,7 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { Section, TripPlan } from "../types.js";
-import { generateBlockId, submitOp, isValidDate, validateDateRange } from "./shared.js";
+import { generateBlockId, submitOp, requireDate, validateDateRange } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const updateTripDatesInputSchema = {
@@ -237,16 +237,8 @@ function hasBlocks(section: { blocks?: unknown[] }): boolean {
 
 export async function updateTripDates(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
-    if (!isValidDate(args.start_date)) {
-      throw new WanderlogValidationError(
-        `Invalid start_date: "${args.start_date}". Must be a valid calendar date.`,
-      );
-    }
-    if (!isValidDate(args.end_date)) {
-      throw new WanderlogValidationError(
-        `Invalid end_date: "${args.end_date}". Must be a valid calendar date.`,
-      );
-    }
+    requireDate("start_date", args.start_date);
+    requireDate("end_date", args.end_date);
     validateDateRange(args.start_date, args.end_date);
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;

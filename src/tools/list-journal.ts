@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { findStopMatches, formatStop } from "./journal-shared.js";
+import { requireDate } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const listJournalInputSchema = {
@@ -35,6 +36,7 @@ interface Args {
 
 export async function listJournal(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
+    requireDate("date", args.date);
     const trip = await ctx.tripCache.get(args.trip_key);
     const matches = findStopMatches(trip, { title: args.title, date: args.date });
     const summary = trip.itinerary.journal?.summary?.trim();

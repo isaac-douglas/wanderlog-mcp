@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { WanderlogValidationError } from "../errors.js";
-import { isValidDate } from "./shared.js";
+import { requireDate, requireTime } from "./shared.js";
 import { parseFlightCode } from "../resolvers/flight-ref.js";
 import type { AirportEndpoint, TripPlan } from "../types.js";
 import { isFlightBlock } from "../types.js";
@@ -15,7 +15,6 @@ export const flightTimeSchema = z
   .string()
   .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "must be HH:mm (00:00–23:59)");
 
-const TIME_REGEX = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const MAX_LOCAL_TIME_REWIND_MINUTES = 24 * 60;
 
 /**
@@ -31,22 +30,10 @@ export function validateFlightChronology(
   arriveDate: string,
   arriveTime: string,
 ): void {
-  for (const [label, d] of [
-    ["depart_date", departDate],
-    ["arrive_date", arriveDate],
-  ] as const) {
-    if (!isValidDate(d)) {
-      throw new WanderlogValidationError(`Invalid ${label}: "${d}". Use YYYY-MM-DD.`);
-    }
-  }
-  for (const [label, t] of [
-    ["depart_time", departTime],
-    ["arrive_time", arriveTime],
-  ] as const) {
-    if (!TIME_REGEX.test(t)) {
-      throw new WanderlogValidationError(`Invalid ${label}: "${t}". Use HH:mm (00:00–23:59).`);
-    }
-  }
+  requireDate("depart_date", departDate);
+  requireDate("arrive_date", arriveDate);
+  requireTime("depart_time", departTime);
+  requireTime("arrive_time", arriveTime);
   const diffMinutes =
     (Date.parse(`${arriveDate}T${arriveTime}:00Z`) -
       Date.parse(`${departDate}T${departTime}:00Z`)) /

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { findExpenseMatches, formatExpense } from "./expenses-shared.js";
+import { requireDate } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const listExpensesInputSchema = {
@@ -48,6 +49,7 @@ interface Args {
 
 export async function listExpenses(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
+    requireDate("date", args.date);
     const trip = await ctx.tripCache.get(args.trip_key);
     const matches = findExpenseMatches(trip, {
       description: args.description,

@@ -4,7 +4,7 @@ import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { Expense } from "../types.js";
 import { findExpenseMatches, formatCandidateList, formatExpense } from "./expenses-shared.js";
-import { submitOp } from "./shared.js";
+import { submitOp, requireDate } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
@@ -122,19 +122,31 @@ function buildEditOps(
     changes.push(`category → ${args.new_category}`);
   }
 
-  if (args.new_amount !== undefined && args.new_amount !== expense.amount?.amount) {
-    ops.push(replaceField([...base, "amount", "amount"], expense.amount?.amount, args.new_amount));
-    changes.push(`amount → ${String(args.new_amount)}`);
-  }
-
-  if (args.new_currency !== undefined) {
-    const normalized = args.new_currency.toUpperCase();
-    if (normalized !== expense.amount?.currencyCode) {
-      ops.push(
-        replaceField([...base, "amount", "currencyCode"], expense.amount?.currencyCode, normalized),
-      );
-      changes.push(`currency → ${normalized}`);
+  const stored = expense.amount;
+  if (stored) {
+    if (args.new_amount !== undefined && args.new_amount !== stored.amount) {
+      ops.push(replaceField([...base, "amount", "amount"], stored.amount, args.new_amount));
+      changes.push(`amount → ${String(args.new_amount)}`);
     }
+
+    if (args.new_currency !== undefined) {
+      const normalized = args.new_currency.toUpperCase();
+      if (normalized !== stored.currencyCode) {
+        ops.push(
+          replaceField([...base, "amount", "currencyCode"], stored.currencyCode, normalized),
+        );
+        changes.push(`currency → ${normalized}`);
+      }
+    }
+  } else if (args.new_amount !== undefined || args.new_currency !== undefined) {
+    if (args.new_amount === undefined || args.new_currency === undefined) {
+      throw new WanderlogValidationError(
+        "This expense has no amount yet, so pass both new_amount and new_currency. Nothing was changed.",
+      );
+    }
+    const amount = { amount: args.new_amount, currencyCode: args.new_currency.toUpperCase() };
+    ops.push(replaceField([...base, "amount"], expense.amount, amount));
+    changes.push(`amount → ${amount.currencyCode} ${String(amount.amount)}`);
   }
 
   if (args.new_date !== undefined) {
@@ -158,6 +170,8 @@ function buildEditOps(
 
 export async function editExpense(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
+    requireDate("date", args.date);
+    requireDate("new_date", args.new_date);
     const hasNewValue =
       args.new_description !== undefined ||
       args.new_amount !== undefined ||

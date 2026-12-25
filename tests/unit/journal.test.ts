@@ -517,7 +517,9 @@ describe("findTripPlaces", () => {
     );
 
     expect(findTripPlaces(trip, "castle")).toEqual([place("Castle")]);
-    expect(findTripPlaces(trip, "KIOSK").map((p) => p.name)).toEqual(["Kiosk", "Kiosk Two"]);
+    expect(findTripPlaces(trip, "KIOS").map((p) => p.name)).toEqual(["Kiosk", "Kiosk Two"]);
+    // The whole name beats the names that only contain it
+    expect(findTripPlaces(trip, "KIOSK").map((p) => p.name)).toEqual(["Kiosk"]);
     expect(findTripPlaces(trip, "").map((p) => p.place_id)).not.toContain("nameless");
   });
 
@@ -943,9 +945,7 @@ describe("add_journal: what is sent and said", () => {
     expect(sent).toEqual([]);
   });
 
-  // BUG: trip places are matched by substring only, so a name that is part of another can never be
-  // picked, and add_journal has no filter to narrow by.
-  it.fails("takes the place whose whole name was given", async () => {
+  it("takes the place whose whole name was given", async () => {
     const trip = lisbonTrip();
     blocksOf(trip, S.food).push(placeBlock(900, "Castle Cafe"));
 
