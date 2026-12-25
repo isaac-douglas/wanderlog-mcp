@@ -9,7 +9,8 @@ import {
   submitOp,
   validateChronology,
 } from "./shared.js";
-import { runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
+import { runTool, quoted, type ToolResult } from "./tool-result.js";
+import { Added } from "./added.js";
 
 export const addTransitInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the transit leg to."),
@@ -93,6 +94,7 @@ export async function addTransit(ctx: AppContext, args: Args): Promise<ToolResul
       time: args.arrive_time,
     };
 
+    const additions = new Added();
     const tripTitle = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {
       const block = buildTransitBlock(args.type, userId, {
         carrier: args.carrier,
@@ -101,11 +103,15 @@ export async function addTransit(ctx: AppContext, args: Args): Promise<ToolResul
         confirmationNumber: args.confirmation_number,
         notes: args.notes,
       });
-      await submit([sectionInsertOp(lockedEntry.snapshot, "transit", block)]);
+      const op = sectionInsertOp(lockedEntry.snapshot, "transit", block);
+      await additions.submit(lockedEntry, submit, [op]);
       return lockedEntry.snapshot.title;
     });
 
     const text = `Added ${args.type} ${args.carrier} to "${tripTitle}" · ${fromPlace.name} → ${toPlace.name} · ${args.depart_date} ${args.depart_time}.`;
-    return textResult(args.notes ? `${text} Notes: "${quoted(args.notes)}"` : text);
+    return additions.reply(
+      `the ${args.type} leg`,
+      args.notes ? `${text} Notes: "${quoted(args.notes)}"` : text,
+    );
   });
 }

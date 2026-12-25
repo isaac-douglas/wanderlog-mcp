@@ -635,7 +635,7 @@ describe("a write of several steps", () => {
 
     expect(result).toEqual({
       isError: true,
-      text: 'Only part of the change was saved: added to day 2026-05-03, but not to section "Food". That list or day was removed.\n\nCheck the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.',
+      text: 'Only part of the change was saved: Time Out Market was added to day 2026-05-03, but section "Food" was removed at the same moment, so Time Out Market was not added.\n\nCheck the trip with wanderlog_get_trip before adding it again.',
     });
     expect(blocksOf(w.fake.trip(KEY), S.day1).at(-1)?.type).toBe("place");
   });
@@ -838,8 +838,14 @@ describe("a checklist removed by someone else while it is changed", () => {
 
     const result = await w.call(tool, { trip_key, ...args });
 
-    expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain("Someone else has removed the checklist since.");
+    // An add lost with the checklist is an error; a removal that did happen is not
+    if (tool === "wanderlog_add_checklist") {
+      expect(result.isError, result.text).toBe(true);
+      expect(result.text).toContain("someone removed the checklist at the same moment");
+    } else {
+      expect(result.isError, result.text).toBe(false);
+      expect(result.text).toContain("Someone else has removed the checklist since.");
+    }
     expect(result.text).not.toContain("It now reads");
   });
 });

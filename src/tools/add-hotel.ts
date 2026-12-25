@@ -11,7 +11,8 @@ import {
   submitOp,
   requireDate,
 } from "./shared.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { runTool, type ToolResult } from "./tool-result.js";
+import { Added } from "./added.js";
 
 export const addHotelInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the hotel to."),
@@ -82,6 +83,7 @@ export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult>
     const detail: PlaceData = await ctx.rest.getPlaceDetails(prediction.place_id);
     const imageKeys = await ctx.rest.getPlacePhotos(detail);
 
+    const additions = new Added();
     const tripTitle = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {
       const trip = lockedEntry.snapshot;
       const block = buildPlaceBlock(detail, userId, {
@@ -118,11 +120,11 @@ export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult>
       if (imageKeys.length > 0) {
         ops.push({ p: [...blockPath, "imageKeys"], oi: imageKeys });
       }
-      await submit(ops);
+      await additions.submit(lockedEntry, submit, ops);
       return trip.title;
     });
 
     const text = `Added ${detail.name} to "${tripTitle}" · check-in ${args.check_in} → check-out ${args.check_out}.`;
-    return textResult(text);
+    return additions.reply(detail.name, text);
   });
 }

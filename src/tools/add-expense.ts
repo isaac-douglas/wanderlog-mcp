@@ -6,6 +6,7 @@ import { describeBlock } from "../resolvers/booking.js";
 import { retryAdvice } from "../resolvers/retry.js";
 import { refuseNoName, resolvePlaceRef } from "../resolvers/place-ref.js";
 import {
+  findBlockById,
   appendOp,
   configuredCurrency,
   generateBlockId,
@@ -13,7 +14,8 @@ import {
   submitOp,
   requireDate,
 } from "./shared.js";
-import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { errorResult, runTool, type ToolResult } from "./tool-result.js";
+import { Added } from "./added.js";
 
 export const addExpenseInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the expense to."),
@@ -85,6 +87,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
     const currency = (args.currency ?? configuredCurrency(ctx)).toUpperCase();
     const userId = requireUserId(ctx);
     const expenseDate = args.date ?? new Date().toISOString().slice(0, 10);
+    const additions = new Added();
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       let blockId: number | null = null;
@@ -138,13 +141,20 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
         associatedDate: associatedDate ?? expenseDate,
       };
       const ops: Json0Op[] = [appendOp(trip.itinerary, "budget", "expenses", expense)];
-      await submit(ops);
-      return { tripTitle: trip.title };
+      await additions.submit(entry, submit, ops);
+      // Number(null) is 0, which no block has as its id
+      const linked = findBlockById(entry.snapshot, Number(blockId)) !== null;
+      return { linked, tripTitle: trip.title };
     });
     if ("response" in result) return result.response;
 
-    const linkLabel = args.place ? ` (linked to ${args.place})` : "";
-    const text = `Added expense: ${currency} ${String(args.amount)} for "${args.description}"${linkLabel} in "${result.tripTitle}".`;
-    return textResult(text);
+    const linkLabel = result.linked ? ` (linked to ${String(args.place)})` : "";
+    // The expense is stored all the same, pointing at nothing
+    const unlinked =
+      args.place && !result.linked
+        ? " The place it was to be linked to was removed at the same moment."
+        : "";
+    const text = `Added expense: ${currency} ${String(args.amount)} for "${args.description}"${linkLabel} in "${result.tripTitle}".${unlinked}`;
+    return additions.reply("the expense", text);
   });
 }

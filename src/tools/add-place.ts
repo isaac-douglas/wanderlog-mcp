@@ -19,7 +19,8 @@ import {
   submitOp,
   validateTimeInputs,
 } from "./shared.js";
-import { quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { quoted, runTool, type ToolResult } from "./tool-result.js";
+import { Added } from "./added.js";
 import { defined } from "../guards.js";
 import { blockInsertion, POSITION_HELP } from "./items.js";
 
@@ -156,6 +157,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
     }
     const imageKeys = await ctx.rest.getPlacePhotos(detail);
 
+    const additions = new Added();
     const mutation = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {
       const trip = lockedEntry.snapshot;
       interface Target {
@@ -203,10 +205,15 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         // Only the name is ours: maps and routes read the rest unguarded
         const shown = args.display_name ? { ...detail, name: args.display_name } : detail;
         const block = buildPlaceBlock(shown, userId);
+        const section = sections[sectionIndex];
+        if (!section) {
+          additions.missed(
+            defined(trip.itinerary.sections.find((each) => each.id === target.sectionId)),
+          );
+          continue;
+        }
         let at: number;
         try {
-          const section = sections[sectionIndex];
-          if (!section) throw new WanderlogValidationError("That list or day was removed.");
           at = defined(target.where)(section.blocks);
         } catch (err) {
           // Only a later target can fail here: nothing has been awaited before the first
@@ -220,13 +227,16 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         if (imageKeys.length > 0) {
           insertOps.push({ p: [...blockPath, "imageKeys"], oi: imageKeys });
         }
-        await submit(insertOps);
+        await additions.submit(lockedEntry, submit, insertOps, {
+          note: args.note,
+          startTime: args.start_time,
+          endTime: args.end_time,
+        });
 
         if (args.note) {
           const inserted = findBlockById(lockedEntry.snapshot, block.id);
-          if (inserted?.block.type !== "place") {
-            throw new WanderlogError("Inserted place could not be found", "stale_target");
-          }
+          // Removed since it went in: the reply says so
+          if (inserted?.block.type !== "place") continue;
           const path = [
             "itinerary",
             "sections",
@@ -243,9 +253,8 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
 
         if (args.start_time || args.end_time) {
           const inserted = findBlockById(lockedEntry.snapshot, block.id);
-          if (inserted?.block.type !== "place") {
-            throw new WanderlogError("Inserted place could not be found", "stale_target");
-          }
+          // Removed since it went in: the reply says so
+          if (inserted?.block.type !== "place") continue;
           const currentPath = [
             "itinerary",
             "sections",
@@ -280,6 +289,6 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       parts.push(`Note: "${quoted(args.note)}"`);
     }
     const text = parts.join(" ");
-    return textResult(text);
+    return additions.reply(detail.name, text);
   });
 }

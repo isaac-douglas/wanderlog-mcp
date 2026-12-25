@@ -8,7 +8,6 @@ import { type Block, type ChecklistItem, isChecklistBlock, type TripPlan } from 
 import {
   beside,
   blockInsertion,
-  SINCE_REMOVED,
   blockName,
   checklistText,
   insertionIndex,
@@ -23,7 +22,8 @@ import {
   requireUserId,
   submitOp,
 } from "./shared.js";
-import { runTool, textResult, type ToolResult, quoted } from "./tool-result.js";
+import { runTool, type ToolResult, quoted } from "./tool-result.js";
+import { Added } from "./added.js";
 
 export const addChecklistInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the checklist to."),
@@ -147,6 +147,7 @@ async function addItems(
   existing: string,
   userId: number,
 ): Promise<ToolResult> {
+  const additions = new Added();
   const text = await submitOp(ctx, args.trip_key, async (entry, submit) => {
     const trip = entry.snapshot;
     const found = findChecklist(trip, args, existing);
@@ -163,13 +164,14 @@ async function addItems(
       at,
       (item) => `"${quoted(deltaPlainText(item.text))}"`,
     );
-    await submit(added.map((item, i) => ({ p: [...path, at + i], li: item })));
-    // Someone else may have removed it since
+    const ops = added.map((item, i) => ({ p: [...path, at + i], li: item }));
+    await additions.submit(entry, submit, ops);
+    // Gone only with the items, and then the reply below says so instead
     const after = findBlockById(entry.snapshot, block.id);
-    const now = after ? ` It now reads: ${checklistText(after.block)}` : ` ${SINCE_REMOVED}`;
-    return `Added ${counted(added.length)} to ${name} in ${describeSection(section)} of "${trip.title}"${next}.${now}`;
+    const now = after && ` It now reads: ${checklistText(after.block)}`;
+    return `Added ${counted(added.length)} to ${name} in ${describeSection(section)} of "${trip.title}"${next}.${String(now)}`;
   });
-  return textResult(text);
+  return additions.reply("the new checklist items", text, true);
 }
 
 export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolResult> {
@@ -183,6 +185,7 @@ export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolRes
       }
       return addItems(ctx, args, args.existing, userId);
     }
+    const additions = new Added();
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const target = findBlockTargetSection(trip, args, "checklist");
@@ -194,7 +197,7 @@ export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolRes
           li: block,
         },
       ];
-      await submit(ops);
+      await additions.submit(entry, submit, ops);
       return {
         targetLabel: `${target.label}${next}`,
         tripTitle: trip.title,
@@ -204,6 +207,6 @@ export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolRes
 
     const titlePart = args.title ? `"${args.title}" ` : "";
     const text = `Added checklist ${titlePart}(${counted(args.items.length)}) to ${result.targetLabel} in "${result.tripTitle}": ${result.reads}`;
-    return textResult(text);
+    return additions.reply("the checklist", text);
   });
 }
