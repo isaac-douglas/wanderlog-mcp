@@ -36,8 +36,9 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - Within a section the site moves a block with one `lm`. Across sections it sends `ld` of the old block and `li` of a copy with a new id and `previousIds: [old, ...]` (5 at most), and repoints the budget expenses that have that `blockId`. `move_block` keeps the id, so those links stay right.
 - The site has no custom place. Maps and routes read `place.geometry.location` and `place.name` unguarded, so never write a place without them.
 
-- `update_section` and `rename_day` write it (`note`). Seen live 2026-12-25 (run 51829341452): a list's and a day's own note were set and then edited, and both read back. How the website displays them has not been seen.
+## Own notes and display names (seen live 2026-12-25)
 
+- `update_section` and `rename_day` write a list's or day's own note (`note`). Seen live 2026-12-25 (run 51829341452): a list's and a day's own note were set and then edited, and both read back. How the website displays them has not been seen.
 - `add_place` takes `display_name`, which replaces only `place.name` of a real place. Seen live 2026-12-25 (run 51829341452): it was kept on re-read. How the website displays it has not been seen. In the website's code the itinerary, maps and journal read `place.name`; picking another location there replaces the whole `place`, name included, and its place card prefers the name it has for the `place_id`, so that card may show Google's. Nothing found rewrites a stored name by itself.
 
 ## Moving items
