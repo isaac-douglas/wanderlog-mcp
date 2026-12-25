@@ -437,12 +437,12 @@ describe("moveBlock replies", () => {
     [
       "a missing block",
       { block: "Nowhere", position: 1 },
-      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.',
+      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role. To mean a note or checklist that says so, write "note: Nowhere" or "checklist: Nowhere".',
     ],
     [
       "a missing target",
       { block: "Castle", after: "Nowhere" },
-      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.',
+      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role. To mean a note or checklist that says so, write "note: Nowhere" or "checklist: Nowhere".',
     ],
     [
       "an ambiguous source",

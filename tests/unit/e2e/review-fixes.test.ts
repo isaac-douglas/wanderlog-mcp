@@ -600,7 +600,7 @@ describe("notes are not places", () => {
     const result = await call(w, "wanderlog_move_block", args);
 
     expect(result.isError, result.text).toBe(true);
-    expect(result.text).toContain('"note:"');
+    expect(result.text).toContain('write "note: ');
     expect(w.fake.ops).toEqual([]);
   });
 

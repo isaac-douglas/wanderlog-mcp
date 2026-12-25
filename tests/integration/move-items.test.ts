@@ -83,8 +83,12 @@ it("adds at a position, adds a checklist item and removes it", async () => {
 it("writes a day's and a list's own note, then rewrites them", async () => {
   const { ctx } = must(session);
   for (const note of ["First words", "**Bold** [link](https://example.com)"]) {
-    await renameDay(ctx, { trip_key: tripKey, day: "day 1", note });
-    await updateSection(ctx, { trip_key: tripKey, section: "Notes", note });
+    // A refusal would only show as words that are not there, without its reason
+    const day1 = await renameDay(ctx, { trip_key: tripKey, day: "day 1", note });
+    const list = await updateSection(ctx, { trip_key: tripKey, section: "Notes", note });
+    for (const result of [day1, list]) {
+      expect(result.isError, result.content[0]?.text).toBeFalsy();
+    }
     ctx.tripCache.clear();
     ctx.pool.closeAll();
     const { sections } = (await ctx.tripCache.get(tripKey)).itinerary;

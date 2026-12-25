@@ -124,14 +124,20 @@ function splitDay(trip: TripPlan, name: string) {
 function candidatesFor(trip: TripPlan, ref: string) {
   const { kind, position, name } = readRef(ref);
   const { bare, dates } = splitDay(trip, name);
+  const onDay = (m: PlaceRefMatch) => !dates || dates.includes(m.section.date ?? "");
+  // The words as written, ordinal and all, without day and article
+  const whole = splitDay(trip, ref.trim().replace(KIND_PREFIX, "")).bare;
+  const phrase = withoutArticle(whole.toLowerCase());
+  const read = { kind, position, name, bare, booked: true, written: [] as PlaceRefMatch[] };
   if (!kind) {
     // "Second Cup" may be a name, which the resolver weighs against the second cup
-    const spelt = normalize(withoutArticle(ref.trim().toLowerCase()));
     const isName = trip.itinerary.sections.some((s) =>
-      s.blocks.some((b) => isPlaceBlock(b) && holdsWords(normalize(b.place.name), spelt)),
+      s.blocks.some(
+        (b) => isPlaceBlock(b) && holdsWords(normalize(b.place.name), normalize(phrase)),
+      ),
     );
     if (position !== undefined && isName) {
-      return { pool: findPlaceRefs(trip, ref), position: undefined, name, bare, booked: true };
+      return { ...read, pool: findPlaceRefs(trip, ref), position: undefined, bare: whole };
     }
     const eitherWay = (words: string) => {
       const typed = findPlaceRefs(trip, words);
@@ -140,20 +146,24 @@ function candidatesFor(trip: TripPlan, ref: string) {
     const pool = eitherWay(name);
     // None on the day asked for still means places are meant, not notes
     if (pool.length > 0 || eitherWay(bare).length > 0) {
-      return { pool, position, name, bare, booked: true };
+      // "first aid" in a note says more than the "aid" in "Adelaide Zoo"
+      const partly = pool.every(
+        (m) => isPlaceBlock(m.block) && normalize(m.block.place.name) !== normalize(bare),
+      );
+      const said =
+        position !== undefined && pool.length > 0 && partly
+          ? byText(trip, phrase, undefined).filter(onDay)
+          : [];
+      return { ...read, pool, written: said };
     }
   }
-  // "first aid" may be what a note says
-  const typed = ref.trim().replace(KIND_PREFIX, "");
-  const spelt = position === undefined ? [] : byText(trip, splitDay(trip, typed).bare, kind);
-  const pool = (spelt.length > 0 ? spelt : byText(trip, bare, kind)).filter(
-    (m) => !dates || dates.includes(m.section.date ?? ""),
-  );
+  const spelt = position === undefined ? [] : byText(trip, phrase, kind);
+  const words = withoutArticle(bare.toLowerCase());
   return {
-    pool,
+    ...read,
+    pool: (spelt.length > 0 ? spelt : byText(trip, words, kind)).filter(onDay),
     position: spelt.length > 0 ? undefined : position,
     name: kind ? `${kind}: ${name}` : name,
-    bare,
     booked: false,
   };
 }
@@ -178,7 +188,8 @@ function count(
 type Found =
   | PlaceRefResult
   | { kind: "elsewhere"; match: PlaceRefMatch }
-  | { kind: "counts"; inside: PlaceRefMatch[] };
+  | { kind: "counts"; inside: PlaceRefMatch[] }
+  | { kind: "both"; matches: PlaceRefMatch[] };
 
 /**
  * What `ref` names in the section with `sectionId`, or the whole trip without one. A
@@ -187,9 +198,10 @@ type Found =
  */
 function lookUp(trip: TripPlan, ref: string, sectionId: number | undefined) {
   const read = candidatesFor(trip, ref);
-  const { pool, position, booked } = read;
-  const whole = count(pool, position, booked);
+  const { pool, position, booked, written } = read;
   const result = (found: Found) => ({ ...read, found });
+  if (written.length > 0) return result({ kind: "both", matches: [...written, ...pool] });
+  const whole = count(pool, position, booked);
   if (sectionId === undefined) return result(whole);
   const inside = pool.filter((m) => m.section.id === sectionId);
   const here = count(inside, position, booked);
@@ -258,14 +270,25 @@ export function findItem(
   label: string,
   sectionId?: number,
 ): PlaceRefMatch {
-  const { found, booked, name, bare } = lookUp(trip, ref, sectionId);
+  const { found, booked, kind, name, bare } = lookUp(trip, ref, sectionId);
   if (found.kind === "unique") return found.match;
-  const written = booked
-    ? ' To mean a note or checklist that says so, start with "note:" or "checklist:".'
-    : "";
+  const given = ref.trim();
+  const byWords = `write "note: ${given}" or "checklist: ${given}"`;
+  const otherwise = ` To mean a note or checklist that says so, ${byWords}.`;
+  if (found.kind === "both") {
+    const { matches } = found;
+    const listed = matches
+      .slice(0, 10)
+      .map((m, i) => `  ${String(i + 1)}. ${blockName(m.block)} — ${placeLabel(m.section)}`);
+    const cut = matches.length > 10 ? ` (10 of ${String(matches.length)} shown)` : "";
+    throw new WanderlogValidationError(
+      `"${ref}" may be the words of a note or checklist, or a place, so nothing was changed${cut}:\n${listed.join("\n")}`,
+      `For the words, ${byWords}; for a place, give its full name.`,
+    );
+  }
   if (found.kind === "elsewhere") {
     throw new WanderlogValidationError(
-      `"${ref}" is not in the destination; it is in ${placeLabel(found.match.section)}. Nothing was changed.${written}`,
+      `"${ref}" is not in the destination; it is in ${placeLabel(found.match.section)}. Nothing was changed.${booked ? otherwise : ""}`,
     );
   }
   if (found.kind === "none") {
@@ -273,12 +296,12 @@ export function findItem(
     if (places.length > 0) {
       const where = [...new Set(places.map((m) => placeLabel(m.section)))].join(", ");
       throw new WanderlogValidationError(
-        `No place or booking matches "${ref}"; "${bare}" is in ${where}. Nothing was changed.${written}`,
+        `No place or booking matches "${ref}"; "${bare}" is in ${where}. Nothing was changed.${otherwise}`,
       );
     }
     throw new WanderlogValidationError(
       `No itinerary block matching "${ref}" was found in "${trip.title}".`,
-      "Use wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.",
+      `Use wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.${kind ? "" : otherwise}`,
     );
   }
   const undatedAdvice = `An undated list cannot be counted apart from the trip: ${

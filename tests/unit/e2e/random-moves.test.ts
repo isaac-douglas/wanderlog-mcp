@@ -157,6 +157,8 @@ it("moves items without losing, doubling or changing any, while others edit", as
 // no place anywhere has the name, not even partly; otherwise only places count, those called just
 // that before longer names, on the day named. A destination only narrows them: "1st" and "2nd" must
 // then pick the same there as over the trip, and "last" is the last there.
+// A name starting with an ordinal is that name where a place has it, and otherwise counts. Words
+// that a note says whole, where a place only has their end, are neither.
 type Named = Block & { place?: { name: string }; text?: { ops: { insert: string }[] } };
 
 interface Filed {
@@ -170,14 +172,27 @@ function meant(all: Filed[], ref: string) {
   const nameOf = ({ block }: Filed) => (block as Named).place?.name ?? "";
   const textOf = ({ block }: Filed) =>
     block.type === "note" ? ((block as Named).text?.ops[0]?.insert ?? "") : "";
-  const partly = all.filter((each) => nameOf(each).includes(name));
+  const onDay = (each: Filed) => day === undefined || each.section === [S.day1, S.day2][+day - 1];
+  const named = (part: string) => all.filter((each) => nameOf(each).includes(part));
+  const saying = (part: string) => all.filter((each) => textOf(each).includes(part));
+  if (name.endsWith("Second Cup")) {
+    const spelt = note === undefined ? named("Second Cup") : [];
+    if (spelt.length > 0) return { pool: spelt.filter(onDay), nth: 0 };
+    return { pool: note === undefined ? named("Cup").filter(onDay) : [], nth: 2 };
+  }
+  if (name.endsWith("first night")) {
+    const words = saying("first night").filter(onDay);
+    const places = named("Night Market");
+    if (note !== undefined || places.length === 0) return { pool: words, nth: 0 };
+    return { pool: words.length > 0 ? [] : places.filter(onDay), nth: 1 };
+  }
+  const partly = named(name);
   const exactly = partly.filter((each) => nameOf(each) === name);
   let pool = exactly.length > 0 ? exactly : partly;
   if (note !== undefined || partly.length === 0) {
-    pool = all.filter((each) => textOf(each).includes(name));
+    pool = saying(name);
   }
-  if (day !== undefined) pool = pool.filter((each) => each.section === [S.day1, S.day2][+day - 1]);
-  return { pool, nth: last === undefined ? Number(digit ?? 0) : -1 };
+  return { pool: pool.filter(onDay), nth: last === undefined ? Number(digit ?? 0) : -1 };
 }
 
 function count(pool: Filed[], nth: number): Filed | undefined {
@@ -206,6 +221,10 @@ function mixed(below: (n: number) => number): TripPlan {
   scatter(below(4), (id) => placeBlock(id, "Starbucks"), 500);
   scatter(below(3), (id) => placeBlock(id, "Starbucks Reserve"), 600);
   scatter(below(4), (id) => noteBlock(id, `see Starbucks q${String(id)}q\n`), 1000);
+  scatter(below(3), (id) => placeBlock(id, "Second Cup"), 700);
+  scatter(below(3), (id) => placeBlock(id, "Cup Bar"), 800);
+  scatter(below(3), (id) => placeBlock(id, "Night Market"), 900);
+  scatter(below(3), (id) => noteBlock(id, `our first night q${String(id)}q\n`), 1100);
   return trip;
 }
 
@@ -215,6 +234,11 @@ function typed(below: (n: number) => number): string {
   const ordinal = ["", "", "1st ", "2nd ", "3rd ", "last "][below(6)] ?? "";
   const name = ["Starbucks", "Starbucks", "Starbucks Reserve"][below(3)] ?? "";
   const day = ["", "", " on day 1", " on day 2"][below(4)] ?? "";
+  // Names that bring their own ordinal
+  if (below(4) === 0) {
+    const article = below(3) === 0 ? "the " : "";
+    return `${note}${article}${below(2) === 0 ? "Second Cup" : "first night"}${day}`;
+  }
   return `${note}${ordinal}${name}${day}`;
 }
 
@@ -227,7 +251,7 @@ it("puts things beside the item the one rule means, or nowhere", async () => {
   vi.spyOn(globalThis, "setTimeout").mockImplementation(patient);
   const tally = { placed: 0, refused: 0, retried: 0, moved: 0 };
 
-  for (let seed = FIRST; seed < FIRST + RUNS * 6; seed++) {
+  for (let seed = FIRST; seed < FIRST + RUNS * 12; seed++) {
     const below = generator(seed);
     w.fake.addTrip(mixed(below));
     const doc = () => must(w.fake.trips.get(KEY)).doc;
@@ -296,6 +320,7 @@ it("puts things beside the item the one rule means, or nowhere", async () => {
     w.ctx.tripCache.clear();
     w.ctx.pool.closeAll();
   }
+  console.log(JSON.stringify(tally));
   // Each way out must be taken, or this checks little
   // One seed replayed takes few of them
   for (const [outcome, times] of RUNS < 40 ? [] : Object.entries(tally)) {

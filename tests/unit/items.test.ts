@@ -170,16 +170,16 @@ describe("what a list may not decide against the trip", () => {
 
   it("says what the destination has instead", () => {
     expect(refusal(() => inDay2(spread(), "Belem Tower"))).toBe(
-      '"Belem Tower" is not in the destination; it is in day 2026-05-03. Nothing was changed. To mean a note or checklist that says so, start with "note:" or "checklist:".',
+      '"Belem Tower" is not in the destination; it is in day 2026-05-03. Nothing was changed. To mean a note or checklist that says so, write "note: Belem Tower" or "checklist: Belem Tower".',
     );
     expect(refusal(() => inDay2(spread(), "Castle"))).toBe(
-      '"Castle" is not in the destination; it is in "Places to visit". Nothing was changed. To mean a note or checklist that says so, start with "note:" or "checklist:".',
+      '"Castle" is not in the destination; it is in "Places to visit". Nothing was changed. To mean a note or checklist that says so, write "note: Castle" or "checklist: Castle".',
     );
   });
 
   it("refuses a name that no place in the destination has on the day named", () => {
     expect(refusal(() => inDay2(spread(), "Belem Tower on day 2"))).toBe(
-      'No place or booking matches "Belem Tower on day 2"; "Belem Tower" is in day 2026-05-03. Nothing was changed. To mean a note or checklist that says so, start with "note:" or "checklist:".',
+      'No place or booking matches "Belem Tower on day 2"; "Belem Tower" is in day 2026-05-03. Nothing was changed. To mean a note or checklist that says so, write "note: Belem Tower on day 2" or "checklist: Belem Tower on day 2".',
     );
   });
 
@@ -251,5 +251,83 @@ describe("shortName", () => {
     [{ type: "place", place: { name: "Tea" } }, "Tea"],
   ])("names %o", (block, name) => {
     expect(shortName({ id: 1, ...block } as Block)).toBe(name);
+  });
+});
+
+/** The lisbon trip with these places and notes added to day 1. */
+const onDay1 = (places: string[], notes: string[] = []): TripPlan => {
+  const trip = noted();
+  must(trip.itinerary.sections[S.day1]).blocks.push(
+    ...places.map((name, i) => placeBlock(920 + i, name)),
+    ...notes.map((words, i) => noteBlock(940 + i, `${words}\n`)),
+  );
+  return trip;
+};
+
+describe("a name that starts with an ordinal, with a day", () => {
+  it.each<[string[], string]>([
+    [["Second Cup", "Cup Bar"], "Second Cup on day 1"],
+    [["The Last Bookstore", "City Bookstore"], "The Last Bookstore on May 3"],
+    [["The Last Bookstore", "City Bookstore"], "the Last Bookstore on day 1"],
+  ])("takes %j by its own name in %j", (places, ref) => {
+    expect(found(onDay1(places), ref)).toBe(920);
+  });
+
+  it("says the name it looked for when the day has it not", () => {
+    expect(refusal(() => found(onDay1(["Second Cup"]), "Second Cup on day 2"))).toContain(
+      '"Second Cup" is in day 2026-05-03',
+    );
+  });
+});
+
+describe("words a note says that a place only partly has", () => {
+  it.each<[string, string, string]>([
+    ["Adelaide Zoo", "first aid", "first aid"],
+    ["Night Market", "first night", "our first night"],
+    ["Night Market", "the first night on day 1", "first night out"],
+  ])("lists %s and the note for %j", (place, ref, words) => {
+    const message = refusal(() => found(onDay1([place], [words]), ref));
+    expect(message).toContain("nothing was changed");
+    expect(message).toContain(`1. note "${words}" — day 2026-05-03`);
+    expect(message).toContain(`2. ${place} — day 2026-05-03`);
+    expect(message).toContain(`write "note: ${ref}" or "checklist: ${ref}"`);
+    expect(found(onDay1([place], [words]), `note: ${ref}`)).toBe(940);
+    expect(found(onDay1([place], [words]), place)).toBe(920);
+  });
+
+  it("takes the place when it is called just that", () => {
+    expect(found(onDay1(["Night"], ["first night"]), "first Night")).toBe(920);
+  });
+
+  it("takes the place when no note says the whole of it", () => {
+    expect(found(onDay1(["Night Market"], ["late night"]), "first night")).toBe(920);
+    expect(found(onDay1(["Night Market"], ["first night"]), "night")).toBe(920);
+  });
+});
+
+describe("the article before the words of a note", () => {
+  it.each(["the dinner reservation", "my dinner reservation", "The Dinner reservation"])(
+    "is ignored in %j",
+    (ref) => {
+      expect(found(onDay1([], ["Dinner reservation at 8"]), ref)).toBe(940);
+    },
+  );
+
+  it.each(["first aid", "the first aid"])("leaves two notes for %j to choose from", (ref) => {
+    expect(refusal(() => found(onDay1([], ["first aid", "first aid kit"]), ref))).toContain(
+      "is ambiguous",
+    );
+  });
+});
+
+describe("when nothing is found", () => {
+  it.each(["plum", "2nd plum on day 1"])("says how to look for the words of %j", (ref) => {
+    expect(refusal(() => found(noted(), ref))).toContain(
+      `write "note: ${ref}" or "checklist: ${ref}"`,
+    );
+  });
+
+  it("does not say it of a reference that says it", () => {
+    expect(refusal(() => found(noted(), "note: plum"))).not.toContain("write");
   });
 });
