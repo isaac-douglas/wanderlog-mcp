@@ -84,10 +84,10 @@ Tool descriptions, parameter docs and error messages are prompts for other agent
 - The WebSocket **accepts** a made-up cookie at upgrade, and a subscribe then returned the whole document of our own throwaway trip: for that trip the key alone was enough to read it. Treat trip keys as secrets.
 - A new trip has two default lists, the second headed `""`. The server updates `placeCount` itself; our cached trip does not follow (1 on the server, 0 cached after `add_place`).
 - A transformed rich-text op arrives as `{o: {ops: [...]}}`, not a bare array. Read rich text, stored or in a payload, through `deltaOps` (`src/rich-text.ts`), and write edits with `richTextEdit`.
+- ShareDB's fetch (`a: "f"`) returns the op log, each entry with `src`, `seq` and `v`, and a repeated `(src, seq)` is stored once (live probe, docs/findings.md, "Write verification").
 
 **Reported or assumed, not confirmed by us:**
 
-- ShareDB's fetch (`a: "f"`) is used to read the op log; whether Wanderlog answers it has not been seen (docs/findings.md, "Write verification").
 - Rate limiting is a bare `{code: 4001, message: "Too many requests"}` frame with no `a` or `seq` (a comment in `sharedb.ts` says observed).
 - New trips have an empty budget and journal.
 - Website UI edits and a socket drop mid-write have not been tested.

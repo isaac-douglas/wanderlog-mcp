@@ -3,6 +3,7 @@ import type { Config } from "../../src/config.ts";
 import { askForLogsAgain, type ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
 import { FakeWanderlog, SESSION_SECRET, type FetchMode } from "../support/fake-wanderlog.ts";
 import { must } from "../support/must.ts";
+import { until } from "../support/harness.ts";
 import { KEY, lisbonTrip } from "../support/trips.ts";
 
 let fake: FakeWanderlog;
@@ -147,6 +148,27 @@ describe("ShareDBClient.fetchLog", () => {
     expect(client.isSubscribed).toBe(false);
 
     restore();
+    pass(300_000);
+    pool.evict(KEY);
+    const next = (await subscribed()).fetchLog(1);
+    release();
+    await expect(next).resolves.toHaveLength(1);
+  });
+
+  // A refusal that names nothing ends the wait, though the answer asked for may still come
+  it("drops the socket when something else ends the wait for its answer", async () => {
+    const pass = clock();
+    const client = await subscribed();
+    await client.submit(rename("Mine"));
+    const release = fake.holdNextFetch();
+    const first = client.fetchLog(1);
+    await until(() => fake.fetchCount === 1);
+    const internals = client as unknown as { ws: { emit: (e: string, d: Buffer) => void } };
+
+    internals.ws.emit("message", Buffer.from('{"code":4002,"message":"Nope"}'));
+
+    await expect(first).resolves.toBeUndefined();
+    expect(client.isSubscribed).toBe(false);
     pass(300_000);
     pool.evict(KEY);
     const next = (await subscribed()).fetchLog(1);

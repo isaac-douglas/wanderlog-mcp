@@ -63,10 +63,7 @@ export interface SentOp {
   src: string | undefined;
 }
 
-/**
- * Wanderlog has not been seen to answer a fetch. After this many in a row go unanswered or are
- * refused, we stop asking rather than make every write wait.
- */
+/** Live answers a fetch well within this (docs/findings.md, "Write verification"). */
 const FETCH_TIMEOUT_MS = 3_000;
 
 /** How long one unanswered fetch stops the asking, as each would slow a write. */
@@ -475,6 +472,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   }
 
   private failAllPending(err: Error): void {
+    // Given up on without its own answer, which may still come on this socket
+    const abandoned = this.pendingFetch !== undefined;
     this.pendingFetch?.finish("unanswered");
     const subscribe = this.subscribePending;
     if (subscribe) {
@@ -487,6 +486,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       pending.reject(err);
       this.pendingOps.delete(seq);
     }
+    // So that it cannot pass for the answer to a later fetch
+    if (abandoned) this.close();
   }
 
   private scheduleReconnect(resubscribe: boolean): void {

@@ -68,20 +68,30 @@ export async function checkedSubmit(
 ): Promise<void> {
   let ops = batch;
   let resend: SentOp | undefined;
+  // Only for a batch of which nothing has gone out, and only once
+  const moved: { already?: boolean } = {};
+  const move = async () => {
+    moved.already = true;
+    ops = await onNewClient(ctx, tripKey, entry, ops);
+    link.client = entry.client;
+  };
   for (let attempt = 1; ; attempt++) {
     // The connection can go between the steps of one call. Nothing of this one has been sent
     // yet, so it is written again for the trip as it now is
-    if (attempt === 1 && !link.client.isSubscribed) {
-      ops = await onNewClient(ctx, tripKey, entry, ops);
-      link.client = entry.client;
-    }
+    if (attempt === 1 && !moved.already && !link.client.isSubscribed) await move();
     const before = entry.snapshot;
     let failure: { error: unknown; rejected: boolean } | undefined;
     try {
       await submitWithRateLimitRetry(link.client, ops, resend);
     } catch (error) {
-      if (!isNeverProcessed(error)) ctx.tripCache.invalidate(tripKey);
       const code = error instanceof WanderlogError ? error.code : undefined;
+      // A socket can be closing and not yet reported closed. Nothing went out on it
+      if (code === "ws_not_open" && attempt === 1 && !moved.already) {
+        await move();
+        attempt = 0;
+        continue;
+      }
+      if (!isNeverProcessed(error)) ctx.tripCache.invalidate(tripKey);
       if (!code || !OUTCOME_UNKNOWN_CODES.has(code)) throw error;
       failure = { error, rejected: code === "ws_op_rejected" };
     }
@@ -108,9 +118,8 @@ export async function checkedSubmit(
     // than this can: the version we wrote for, or the one our ack promised
     const known = link.client.latestVersion;
     const reread = async () => {
-      const refresh = () => ctx.tripCache.refresh(tripKey, entry);
       try {
-        await refresh().catch(refresh);
+        await refreshEntry(ctx, tripKey, entry);
       } catch {
         // The cause may carry transport details; all the caller needs is what we know
         if (failure) throw unconfirmed();
@@ -187,6 +196,19 @@ export async function checkedSubmit(
 const isOurs = (logged: LogEntry, sent: SentOp) =>
   logged.src === sent.src && logged.seq === sent.seq;
 
+const REFRESH_THROTTLED_MS = 2_000;
+
+/** Reads the trip afresh into `entry`, trying twice, with a wait if the first was throttled. */
+async function refreshEntry(ctx: AppContext, tripKey: string, entry: CacheEntry): Promise<void> {
+  const refresh = () => ctx.tripCache.refresh(tripKey, entry);
+  await refresh().catch(async (err: unknown) => {
+    if (err instanceof WanderlogError && err.code === "rate_limited") {
+      await new Promise((resolve) => setTimeout(resolve, REFRESH_THROTTLED_MS));
+    }
+    await refresh();
+  });
+}
+
 /** Brings `entry` over to a new connection, and `ops` to what it shows. */
 async function onNewClient(
   ctx: AppContext,
@@ -195,9 +217,8 @@ async function onNewClient(
   ops: Json0Op[],
 ): Promise<Json0Op[]> {
   const before = entry.snapshot;
-  const refresh = () => ctx.tripCache.refresh(tripKey, entry);
   try {
-    await refresh().catch(refresh);
+    await refreshEntry(ctx, tripKey, entry);
   } catch {
     ctx.tripCache.invalidate(tripKey);
     // The cause may carry transport details

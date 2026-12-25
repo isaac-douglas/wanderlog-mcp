@@ -129,6 +129,7 @@ export class FakeWanderlog {
   private staleFetches: number[] = [];
   private fetchHolds: Promise<void>[] = [];
   private fetchLimits = 0;
+  private subscribeLimits = 0;
   /**
    * Refuse to commit a resent op twice, as ShareDB does by its `src` and `seq`. Not observed of
    * Wanderlog, so tests of what a client does without it turn this off.
@@ -353,6 +354,10 @@ export class FakeWanderlog {
     this.fetchLimits += count;
   }
 
+  rateLimitNextSubscribes(count = 1): void {
+    this.subscribeLimits += count;
+  }
+
   staleNextRestReads(count = 1, behind = 1): void {
     for (let i = 0; i < count; i++) this.staleRestReads.push(behind);
   }
@@ -469,6 +474,11 @@ export class FakeWanderlog {
               send({ ...frame, error: { message: unknownWording() } });
               return;
             }
+          }
+          if (this.subscribeLimits > 0) {
+            this.subscribeLimits--;
+            send({ code: 4001, message: "Too many requests" });
+            return;
           }
           state.subscribed = true;
           this.subscribeCount++;

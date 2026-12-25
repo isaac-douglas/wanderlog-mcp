@@ -19,7 +19,9 @@ import {
   noteBlock,
   S,
 } from "../../support/trips.ts";
+import { WanderlogError } from "../../../src/errors.ts";
 import { submitOp } from "../../../src/tools/shared.ts";
+import { ShareDBClient } from "../../../src/transport/sharedb.ts";
 import type { TripPlan } from "../../../src/types.ts";
 
 beforeEach(skipLagWaits);
@@ -95,23 +97,9 @@ describe("an ordinary write", () => {
 });
 
 describe("a throttled fetch", () => {
-  /** Skips the waits between asks, and lists them. */
-  const skipWaits = () => {
-    const waits: number[] = [];
-    vi.spyOn(globalThis, "setTimeout").mockImplementation(
-      (fn: () => void, ms?: number, ...args: []) => {
-        const asked = ms === 2_000 || ms === 4_000;
-        if (asked) waits.push(ms);
-        const wait = asked || LAG_WAITS_MS.includes(ms ?? 0) ? 0 : ms;
-        return realSetTimeout(fn, wait, ...args);
-      },
-    );
-    return waits;
-  };
-
   it("is asked again, and the write neither fails nor goes twice", async () => {
     const w = await world();
-    const waits = skipWaits();
+    const waits = skipThrottleWaits();
     w.fake.rateLimitNextFetches(1);
 
     expect(await addNote(w)).toEqual(added);
@@ -122,7 +110,7 @@ describe("a throttled fetch", () => {
 
   it("leaves the ack to be trusted when it stays throttled, this once", async () => {
     const w = await world();
-    const waits = skipWaits();
+    const waits = skipThrottleWaits();
     w.fake.rateLimitNextFetches(3);
 
     expect(await addNote(w)).toEqual(added);
@@ -133,9 +121,21 @@ describe("a throttled fetch", () => {
     expect(w.fake.fetchCount).toBe(4);
   });
 
+  it("waits out a throttle on the read that follows a write it could not check", async () => {
+    const w = await world();
+    const waits = skipThrottleWaits();
+    w.fake.fetchMode = "error";
+    w.fake.rateLimitNextSubscribes();
+
+    expect(await addNote(w)).toEqual(added);
+
+    expect(waits).toEqual([2_000]);
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
   it("is asked again after trouble, so a lost write is still sent again", async () => {
     const w = await world();
-    skipWaits();
+    skipThrottleWaits();
     w.fake.dropOnNextOp({ applied: false });
     w.fake.rateLimitNextFetches(1);
 
@@ -463,6 +463,58 @@ describe("a server that does not answer the fetch", () => {
 });
 
 // Each of these tools checks its own result, which another editor's change must not upset
+/** Skips the waits after a throttle, and lists them. */
+function skipThrottleWaits(): number[] {
+  const waits: number[] = [];
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(
+    (fn: () => void, ms?: number, ...args: []) => {
+      const throttle = ms === 2_000 || ms === 4_000;
+      if (throttle) waits.push(ms);
+      const wait = throttle || LAG_WAITS_MS.includes(ms ?? 0) ? 0 : ms;
+      return realSetTimeout(fn, wait, ...args);
+    },
+  );
+  return waits;
+}
+
+/** A socket that is closing, which its client has not been told: nothing can go out on it. */
+function closingSocket(times: number): void {
+  const prototype = ShareDBClient.prototype as unknown as { send: (frame: { a: string }) => void };
+  const { send } = prototype;
+  let left = times;
+  vi.spyOn(prototype, "send").mockImplementation(function (this: unknown, frame) {
+    if (frame.a === "op" && left > 0) {
+      left--;
+      throw new WanderlogError("WebSocket is not open", "ws_not_open");
+    }
+    send.call(this, frame);
+  });
+}
+
+describe("a socket found closing when a write is about to go out", () => {
+  it("is replaced, and the write sent once", async () => {
+    const w = await world();
+    closingSocket(1);
+
+    expect(await addNote(w)).toEqual(added);
+
+    w.expectTrip(untouched, ourNote);
+    expect(w.fake.ops).toHaveLength(1);
+    await w.expectInSync(KEY);
+  });
+
+  it("is replaced only once", async () => {
+    const w = await world();
+    closingSocket(2);
+
+    const result = await addNote(w);
+
+    expect(result.isError, result.text).toBe(true);
+    expect(w.fake.subscribeCount).toBe(2);
+    expect(w.fake.ops).toHaveLength(0);
+  });
+});
+
 describe("a write of several steps", () => {
   const addPlace = (w: W) =>
     w.call("wanderlog_add_place", {
@@ -543,6 +595,20 @@ describe("a write of several steps", () => {
 
     expect(await addPlace(w)).toEqual(partly);
     expect(w.fake.ops).toHaveLength(1);
+  });
+
+  it("waits out a throttle on the new connection", async () => {
+    const w = await world();
+    const waits = skipThrottleWaits();
+    dropAfterFirstStep(w, () => {
+      w.fake.rateLimitNextSubscribes();
+    });
+
+    const result = await addPlace(w);
+
+    expect(result.isError, result.text).toBe(false);
+    expect(waits).toEqual([2_000]);
+    w.expectTrip(untouched, (t) => void blocksOf(t, S.day2).push(wholePlace));
   });
 
   it("leaves the next step unsent when the trip cannot be read again", async () => {
