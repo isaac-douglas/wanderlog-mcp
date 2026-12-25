@@ -69,15 +69,18 @@ export interface SentOp {
  */
 const FETCH_TIMEOUT_MS = 3_000;
 
+/** How long one unanswered fetch stops the asking, as each would slow a write. */
+const FETCH_PAUSE_MS = 5 * 60_000;
+
 /**
- * Set once a fetch goes unanswered: asking again would slow every write, or cost its socket. A
- * fact about the server, not about a trip or a pool, so one for the whole process.
+ * When to ask again, by `performance.now`. A fact about the server, not about a trip or a pool,
+ * so one for the whole process.
  */
-let fetchUnanswered = false;
+let askAgainAt = 0;
 
 /** For tests, each of which has a server of its own. */
 export function askForLogsAgain(): void {
-  fetchUnanswered = false;
+  askAgainAt = 0;
 }
 
 /** A fetch given up for our own reasons has none, and says nothing about whether fetches work. */
@@ -271,6 +274,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         const wasSubscribed = this.subscribed;
         this.handshakeComplete = false;
         this.subscribed = false;
+        // A closed socket says nothing about whether fetches are answered
+        this.pendingFetch?.finish();
         this.failAllPending(new WanderlogError("WebSocket closed", "ws_closed"));
         this.emit("closed", code);
         // A socket that never finished its handshake has already rejected its
@@ -632,13 +637,13 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
    * says nothing about what the log holds.
    */
   async fetchLog(from: number): Promise<LogEntry[] | "throttled" | undefined> {
-    if (fetchUnanswered || !this.subscribed) return undefined;
+    if (performance.now() < askAgainAt || !this.subscribed) return undefined;
     return new Promise((resolve) => {
       const log = new Map<number, LogEntry>();
       const finish = (outcome?: FetchOutcome) => {
         clearTimeout(timer);
         this.pendingFetch = undefined;
-        if (outcome === "unanswered") fetchUnanswered = true;
+        if (outcome === "unanswered") askAgainAt = performance.now() + FETCH_PAUSE_MS;
         if (outcome === "throttled") resolve("throttled");
         // A broadcast can arrive ahead of the answer, so the versions are not in order
         else
@@ -646,6 +651,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       };
       const timer = setTimeout(() => {
         finish("unanswered");
+        // Its answer may still come, and must not pass for a later fetch's
+        this.close();
       }, FETCH_TIMEOUT_MS);
       this.pendingFetch = { from, log, finish };
       try {

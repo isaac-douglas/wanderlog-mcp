@@ -368,21 +368,24 @@ describe("a server that does not answer the fetch", () => {
   const modes: FetchMode[] = ["silent", "error", "bare", "close", "snapshot"];
 
   it.each(modes)("never makes a good write fail (%s)", async (mode) => {
-    holdTimeouts();
+    // Elsewhere an answer or a close ends the wait, and a busy machine could lose to 20 ms
+    if (mode === "silent") holdTimeouts();
     const w = await world();
     w.fake.fetchMode = mode;
 
     for (let i = 0; i < 4; i++) expect(await addNote(w)).toEqual(added);
 
     expect(w.fake.ops).toHaveLength(4);
-    expect(w.fake.fetchCount).toBe(1);
-    // Without a log each write is checked against a new snapshot
-    expect(w.fake.subscribeCount).toBe(5);
+    // Without a log each write is checked against a new snapshot. A closed socket says nothing
+    // about the server, so there each write asks twice, and each ask costs its socket
+    const [fetches, sockets] = mode === "close" ? [8, 8] : [1, 5];
+    expect([w.fake.fetchCount, w.fake.subscribeCount]).toEqual([fetches, sockets]);
     expect(blocksOf(w.fake.trip(KEY), S.day2)).toHaveLength(4);
   });
 
   it.each(modes)("never makes a write of several steps fail (%s)", async (mode) => {
-    holdTimeouts();
+    // Elsewhere an answer or a close ends the wait, and a busy machine could lose to 20 ms
+    if (mode === "silent") holdTimeouts();
     const w = await world();
     w.fake.fetchMode = mode;
 
@@ -399,7 +402,7 @@ describe("a server that does not answer the fetch", () => {
     expect(must(blocksOf(w.fake.trip(KEY), S.day2)[0])).toMatchObject({ startTime: "10:00" });
   });
 
-  it("is not asked again after an answer that came too late", async () => {
+  it("is not asked again for a while after an answer that came too late", async () => {
     holdTimeouts();
     const w = await world();
     const release = w.fake.holdNextFetch();
@@ -410,6 +413,14 @@ describe("a server that does not answer the fetch", () => {
     for (let i = 0; i < 2; i++) expect(await addNote(w)).toEqual(added);
 
     expect(w.fake.fetchCount).toBe(1);
+
+    // A busy machine can be slower to answer than the shortened timeout
+    vi.restoreAllMocks();
+    const later = performance.now() + 300_000;
+    vi.spyOn(performance, "now").mockReturnValue(later);
+    const reads = w.fake.subscribeCount;
+    expect(await addNote(w)).toEqual(added);
+    expect([w.fake.fetchCount, w.fake.subscribeCount]).toEqual([2, reads]);
   });
 
   it("still reads the trip after trouble, and reports what is there", async () => {

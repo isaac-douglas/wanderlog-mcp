@@ -72,7 +72,12 @@ What proves what:
 - A connection lost while waiting to retry counts as an unknown outcome. One lost between the steps of a call is replaced, and the next step, not yet sent, is written for the trip as it then reads.
 - "Wanderlog did not save this change" is said only when nothing went out, or after an ack whose version the copy without it has reached. A send never acked ends as done or "could not confirm". A rejection is Wanderlog's own word and is passed on, always with advice to look before trying again.
 - **A throttled fetch** (code 4001) is asked again after 2 and 4 s. If it is still throttled after a clean ack, the ack is trusted: throttling never fails a write or sends it twice.
-- **One unanswered fetch** (a timeout, a refusal, a closed socket) stops the asking for the life of the process. Each write after that reads a new snapshot instead.
+- **One fetch unanswered on an open socket** (a timeout, a refusal, an answer of another kind) stops the asking for 5 minutes, for the whole process; each write in between reads a new snapshot instead. After a timeout the socket is dropped, so that a late answer cannot pass for a later fetch's. A closed socket counts for nothing: should a server ever close on every `f`, each write would ask twice and use two sockets.
+
+Two costs of this, accepted on 2026-12-25:
+
+- An acked write whose log is unreadable can come back as "could not confirm", when the snapshot read in its place is behind.
+- A fetch still throttled after the retries: following a clean ack the ack is trusted, so a write lost from the trip among other editors' changes would go unnoticed that once; after a lost ack, a change that is not there gets "could not confirm" and is not sent again.
 
 ### What Wanderlog does (live probe, 2026-12-25, run 51765046563, main 21e251e, all passed)
 

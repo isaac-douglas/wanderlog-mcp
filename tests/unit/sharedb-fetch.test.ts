@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../../src/config.ts";
 import { askForLogsAgain, type ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
-import { until } from "../support/harness.ts";
 import { FakeWanderlog, SESSION_SECRET, type FetchMode } from "../support/fake-wanderlog.ts";
 import { must } from "../support/must.ts";
 import { KEY, lisbonTrip } from "../support/trips.ts";
@@ -38,12 +37,17 @@ async function subscribed(): Promise<ShareDBClient> {
 
 const rename = (to: string) => [{ p: ["title"], od: fake.trip(KEY).title, oi: to }];
 
-/** Fires the client's fetch timeout at once. */
-function expireFetches(): void {
+/** Fires the client's fetch timeout at once, until the returned function is called. */
+function expireFetches(): () => void {
   const real = globalThis.setTimeout;
-  vi.spyOn(globalThis, "setTimeout").mockImplementation(
-    (fn: () => void, ms?: number, ...args: []) => real(fn, ms === 3_000 ? 20 : ms, ...args),
-  );
+  const spy = vi
+    .spyOn(globalThis, "setTimeout")
+    .mockImplementation((fn: () => void, ms?: number, ...args: []) =>
+      real(fn, ms === 3_000 ? 20 : ms, ...args),
+    );
+  return () => {
+    spy.mockRestore();
+  };
 }
 
 describe("ShareDBClient.fetchLog", () => {
@@ -84,7 +88,7 @@ describe("ShareDBClient.fetchLog", () => {
     expect(fake.trip(KEY).title).toBe("Still fine");
   });
 
-  it("is not asked again after one refusal, by any pool", async () => {
+  it("is not asked, by any pool, for a while after one refusal", async () => {
     const client = await subscribed();
     fake.fetchMode = "error";
     await expect(client.fetchLog(1)).resolves.toBeUndefined();
@@ -98,6 +102,56 @@ describe("ShareDBClient.fetchLog", () => {
     other.closeAll();
 
     expect(fake.fetchCount).toBe(1);
+  });
+
+  /** Lets `ms` pass on the clock the pause is measured by. */
+  function clock(): (ms: number) => void {
+    const real = performance.now.bind(performance);
+    let ahead = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => real() + ahead);
+    return (ms) => {
+      ahead += ms;
+    };
+  }
+
+  it.each<FetchMode>(["silent", "error", "bare", "snapshot"])(
+    "is asked again 5 minutes after an answer of %s, and not before",
+    async (mode) => {
+      const restore = expireFetches();
+      const pass = clock();
+      fake.fetchMode = mode;
+      await (await subscribed()).fetchLog(1);
+      // A busy machine can be slower than the shortened timeout to answer
+      restore();
+      fake.fetchMode = "answer";
+      pool.evict(KEY);
+      const client = await subscribed();
+
+      pass(299_000);
+      await expect(client.fetchLog(1)).resolves.toBeUndefined();
+      pass(1_000);
+      await expect(client.fetchLog(1)).resolves.toEqual([]);
+      expect(fake.fetchCount).toBe(2);
+    },
+  );
+
+  // So that an answer that comes after all cannot pass for the next one
+  it("drops the socket whose answer it stopped waiting for", async () => {
+    const restore = expireFetches();
+    const pass = clock();
+    const client = await subscribed();
+    await client.submit(rename("Mine"));
+    const release = fake.holdNextFetch();
+
+    await expect(client.fetchLog(1)).resolves.toBeUndefined();
+    expect(client.isSubscribed).toBe(false);
+
+    restore();
+    pass(300_000);
+    pool.evict(KEY);
+    const next = (await subscribed()).fetchLog(1);
+    release();
+    await expect(next).resolves.toHaveLength(1);
   });
 
   it.each<[string, (client: ShareDBClient) => void]>([
@@ -118,6 +172,12 @@ describe("ShareDBClient.fetchLog", () => {
       (client) => {
         const internals = client as unknown as { ws: { emit: (e: string, d: Buffer) => void } };
         internals.ws.emit("message", Buffer.from('{"code":4001,"message":"Too many requests"}'));
+      },
+    ],
+    [
+      "the connection is lost",
+      () => {
+        fake.dropConnections();
       },
     ],
   ])("is asked again when %s before the answer", async (why, interrupt) => {
@@ -151,26 +211,6 @@ describe("ShareDBClient.fetchLog", () => {
     await expect(first).resolves.toBeUndefined();
     // Nothing was asked, so nothing went unanswered
     await expect(client.fetchLog(1)).resolves.toEqual([]);
-  });
-
-  it("ignores an answer that comes after we gave up on it", async () => {
-    const client = await subscribed();
-    const real = globalThis.setTimeout;
-    vi.spyOn(globalThis, "setTimeout").mockImplementation(
-      (fn: () => void, ms?: number, ...args: []) => {
-        if (ms !== 3_000) return real(fn, ms, ...args);
-        // Before the request has even gone out
-        queueMicrotask(fn);
-        return real(() => undefined, 0);
-      },
-    );
-
-    await expect(client.fetchLog(1)).resolves.toBeUndefined();
-    await until(() => fake.fetchCount === 1);
-    await fake.flush();
-
-    await client.submit(rename("Still fine"));
-    expect(fake.trip(KEY).title).toBe("Still fine");
   });
 
   it("says that an op went unanswered", async () => {
