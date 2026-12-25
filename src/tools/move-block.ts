@@ -11,6 +11,8 @@ import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export { shortName as blockName } from "./items.js";
 
+const UNVERIFIED = "move_verification_failed";
+
 export const moveBlockInputSchema = z
   .object({
     trip_key: z.string().min(1).describe("The trip containing the item."),
@@ -219,7 +221,7 @@ function buildMove(
       ) {
         throw new WanderlogError(
           `The move was accepted but could not be verified. It may have been applied; refresh "${trip.title}" before retrying.`,
-          "move_verification_failed",
+          UNVERIFIED,
           "Use wanderlog_get_trip to inspect the current itinerary order before making another move.",
         );
       }
@@ -241,13 +243,13 @@ export function checkStandsOnce(trip: TripPlan, id: number, name: string): void 
   if (places.length === 0) {
     throw new WanderlogError(
       `The move could not be verified: ${name} is no longer in the trip, so someone else seems to have removed it.`,
-      "move_verification_failed",
+      UNVERIFIED,
       "Check the trip with wanderlog_get_trip before doing anything else.",
     );
   }
   throw new WanderlogError(
     `The move was saved, but ${name} now stands ${String(places.length)} times (${places.join(" and ")}), as happens when someone else moves it at the same moment.`,
-    "move_verification_failed",
+    UNVERIFIED,
     "Check the trip with wanderlog_get_trip and remove the extra copy.",
   );
 }
@@ -257,7 +259,7 @@ export function checkMayLeave(from: Section, block: Block, to: Section): void {
   const written = block.type === "note" || block.type === "checklist";
   if (isSystemSection(from) && !written) {
     const stay =
-      from.type === "hotels" && block.type === "place"
+      block.type === "place"
         ? " To have it on a day too, call wanderlog_add_place for that day; the booking stays."
         : "";
     throw new WanderlogValidationError(

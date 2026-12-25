@@ -532,3 +532,37 @@ describe("a hotel that cannot be moved", () => {
     expect(result.text).not.toContain("wanderlog_add_place");
   });
 });
+
+describe("the whole of a hotel refusal", () => {
+  it.each<[string, Record<string, unknown>, string]>([
+    [
+      "the hotel",
+      { block: "the hotel", target_day: "day 1" },
+      'Bairro Hotel is a booking kept in "Hotels and lodging": it can be reordered there but not moved out. Nothing was changed. To have it on a day too, call wanderlog_add_place for that day; the booking stays.',
+    ],
+    [
+      "the flight",
+      { block: "the flight", target_day: "day 1" },
+      'TP202 flight is a booking kept in "Flights": it can be reordered there but not moved out. Nothing was changed.',
+    ],
+  ])("about %s", async (_what, args, message) => {
+    const w = await startWorld(lisbonTrip());
+
+    const result = await call(w, "wanderlog_move_block", args);
+
+    expect(result.text).toBe(message);
+  });
+
+  it("offers no adding for a note kept among hotels", async () => {
+    const trip = lisbonTrip();
+    blocksOf(trip, S.hotels).push(noteBlock(800, "late check-in\n"));
+    const w = await startWorld(trip);
+
+    const result = await call(w, "wanderlog_move_block", {
+      block: "late check",
+      target_day: "day 1",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+  });
+});

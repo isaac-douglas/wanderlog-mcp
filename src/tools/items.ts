@@ -2,7 +2,7 @@
  * Naming the things in a day or list: places and bookings as the other tools do,
  * notes and checklists by a piece of their text or title.
  */
-import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { WanderlogValidationError } from "../errors.js";
 import { describeBlock } from "../resolvers/booking.js";
 import { resolveDay } from "../resolvers/day.js";
 import { normalize, withoutArticle } from "../resolvers/booking.js";
@@ -168,38 +168,26 @@ type Found =
   | { kind: "elsewhere"; match: PlaceRefMatch; instead?: PlaceRefMatch | undefined }
   | { kind: "counts" };
 
-/**
- * What `ref` names in the section with `sectionId`, or the whole trip without one.
- * A section never wins with less than the trip has: not with a mention of a place
- * that is elsewhere under that very name, nor with another count than the lists show.
- */
 function lookUp(trip: TripPlan, ref: string, sectionId: number | undefined): Found {
   const here = matchesFor(trip, ref, sectionId);
-  if (sectionId === undefined) return pickOf(here);
   const [first] = here;
   const exact = calledExactly(trip, ref);
-  if (first && !here.some((m) => exact.is(m.block))) {
+  // Without a section these change nothing: `here` then holds whatever the trip does
+  if (first && !exact.is(first.block)) {
     const match = trip.itinerary.sections
       .flatMap((section, sectionIndex) =>
         section.blocks.map((block, blockIndex) => ({ section, sectionIndex, block, blockIndex })),
       )
-      .find(
-        (m) =>
-          m.section.id !== sectionId &&
-          (!exact.day || m.section.id === exact.day.id) &&
-          exact.is(m.block),
-      );
+      .find((m) => (!exact.day || m.section.id === exact.day.id) && exact.is(m.block));
     if (match) return { kind: "elsewhere", match, instead: first };
   }
   const whole = matchesFor(trip, ref);
-  if (ORDINAL.test(ref.trim()) && whole.length === 1 && here.length < 2) {
-    const named = defined(whole[0]);
-    const counted = first ? first.block !== named.block : named.section.id === sectionId;
-    if (counted) return { kind: "counts" };
+  const [named] = whole;
+  if (ORDINAL.test(ref.trim()) && whole.length === 1 && named && first?.block !== named.block) {
+    if (first || named.section.id === sectionId) return { kind: "counts" };
   }
   if (first) return pickOf(here);
-  const match = whole.find((m) => m.section.id !== sectionId);
-  return match ? { kind: "elsewhere", match } : { kind: "none" };
+  return named ? { kind: "elsewhere", match: named } : { kind: "none" };
 }
 
 const LOST = " [cannot be told apart here]";
@@ -214,20 +202,18 @@ function listing(
   // Only references that are checked to reach their entry are offered
   const resolve = (tried: string): PlaceRefResult => {
     const found = lookUp(trip, tried, sectionId);
-    return found.kind === "unique" || found.kind === "ambiguous" ? found : { kind: "none" };
+    return found.kind === "unique" ? found : { kind: "none" };
   };
   const listed = candidates.slice(0, 10);
   let { notes, advice } = retryAdvice(trip, listed, ref, resolve);
   const section = trip.itinerary.sections.find((s) => s.id === sectionId);
   if (section && notes.some((note) => note.includes(LOST))) {
-    if (section.mode === "dayPlan" && section.date) {
+    if (section.date) {
       // Notes have no names to add a day to, but the reference can take one
       const dated = `${ref} on ${section.date}`;
-      notes = listed.map((m, i) => {
+      notes = notes.map((note, i) => {
         const tried = `${ordinalLabel(i + 1)} ${dated}`;
-        const found = resolve(tried);
-        const works = found.kind === "unique" && found.match.block === m.block;
-        return works ? ` [use "${tried}"]` : String(notes[i]);
+        return resolve(tried).kind === "unique" ? ` [use "${tried}"]` : note;
       });
       advice = "Call this tool again with the reference shown by the one you mean.";
     } else {
@@ -239,8 +225,10 @@ function listing(
     (m, i) =>
       `  ${String(i + 1)}. ${blockName(m.block)} — ${placeLabel(m.section)}${String(notes[i])}`,
   );
-  const total =
-    candidates.length < 10 ? candidates.length : countMatches(ref, candidates.length, resolve);
+  // How many there are is counted as filed, whatever may be offered
+  const total = countMatches(ref, candidates.length, (tried) =>
+    pickOf(matchesFor(trip, tried, sectionId)),
+  );
   const cut = total > listed.length ? ` (${String(listed.length)} of ${String(total)} shown)` : "";
   return { lines: lines.join("\n"), advice, cut };
 }
@@ -289,10 +277,10 @@ export function findItem(
   const bare = ref.trim().replace(ORDINAL, "$1");
   const { lines, advice, cut } = listing(trip, bare, matchesFor(trip, bare, sectionId), options);
   const where = placeLabel(section);
-  const dated = section.mode === "dayPlan" && section.date;
+  // Some candidate is not reached by counting here, so there is advice
   throw new WanderlogValidationError(
     `"${ref}" counts differently in ${where} and over the whole trip, as the lists show, so nothing was changed. In ${where}${cut}:\n${lines}`,
-    dated ? (advice ?? `Retry with "1st ${bare}" and so on, in the order listed.`) : undatedAdvice,
+    String(advice),
   );
 }
 
@@ -323,6 +311,12 @@ export function insertionIndex(
   return indexOf(defined(beside[2])) + (after ? 1 : 0);
 }
 
+/** Which side of an item `position` asks for, if it names one. */
+function sideOf(position: string | undefined): "before" | "after" | undefined {
+  const side = /^(before|after)/i.exec(position?.trim() ?? "")?.[1]?.toLowerCase();
+  return side as "before" | "after" | undefined;
+}
+
 /**
  * ", before <neighbour>" for a reply, so that a wrong pick shows. `at` is where
  * `position` puts the new entry among `entries` as they were.
@@ -333,7 +327,7 @@ export function beside<T>(
   at: number,
   name: (entry: T) => string,
 ): string {
-  const side = /^\s*(before|after)/i.exec(position ?? "")?.[1]?.toLowerCase();
+  const side = sideOf(position);
   if (!side) return "";
   return `, ${side} ${name(defined(entries[side === "before" ? at : at - 1]))}`;
 }
@@ -350,14 +344,14 @@ export function blockInsertion(
     blocks.length,
     (ref) => findItem(trip, ref, "position", sectionId).blockIndex,
   );
-  const side = /^\s*(before|after)/i.exec(position ?? "")?.[1]?.toLowerCase();
+  const side = sideOf(position);
   const neighbour = side && defined(blocks[side === "before" ? at : at - 1]);
   // For a later step, when the trip may have changed: beside the same item, not a second lookup
   const where = (now: Block[]) => {
     if (!neighbour) return position?.trim().toLowerCase() === "first" ? 0 : now.length;
     const index = now.findIndex((block) => block.id === neighbour.id);
     if (index < 0) {
-      throw new WanderlogError(`${blockName(neighbour)} is no longer there.`, "stale_target");
+      throw new WanderlogValidationError(`${blockName(neighbour)} is no longer there.`);
     }
     return index + (side === "after" ? 1 : 0);
   };

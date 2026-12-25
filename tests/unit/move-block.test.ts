@@ -551,6 +551,10 @@ describe("moveBlock verification", () => {
     ["the section is gone", (trip) => trip.itinerary.sections.splice(S.places, 1)],
     ["the section got shorter", (trip) => blocksOf(trip, S.places).pop()],
     [
+      "it stands in a later list as well",
+      (trip) => blocksOf(trip, S.sights).push(structuredClone(placeBlock(131, "Castle"))),
+    ],
+    [
       "the block at the destination lost content",
       (trip) => {
         blocksOf(trip, S.places)[1] = { ...placeBlock(131, "Castle"), text: { ops: [] } } as Block;

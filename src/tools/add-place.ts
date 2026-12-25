@@ -221,9 +221,8 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
           at = defined(target.where)(section.blocks);
         } catch (err) {
           // Only a later target can fail here: nobody has been asked anything since the first
-          throw new WanderlogError(
+          throw new WanderlogValidationError(
             `Only part of the change was saved: added to ${defined(targets[0]).label}, but not to ${target.label}. ${(err as Error).message}`,
-            "stale_target",
             "Check the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.",
           );
         }
