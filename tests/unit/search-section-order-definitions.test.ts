@@ -179,7 +179,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "search_places",
-    rules: ["not global", "call again with detailed format to get place_ids"],
+    rules: ["biased toward the trip", "search once with response_format 'detailed'"],
     required: ["trip_key", "query"],
     params: {
       trip_key: [name, "geographically biased"],

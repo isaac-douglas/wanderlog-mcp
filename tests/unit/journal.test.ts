@@ -922,7 +922,7 @@ describe("add_journal: what is sent and said", () => {
 
     expect(reply(result)).toEqual(
       failure(
-        '"market" isn\'t a place in "Lisbon Getaway" yet. Add it to the trip first with wanderlog_add_place and then journal it, or re-call wanderlog_add_journal with allow_new_place: true to add it as a new (unplanned) journal place.',
+        '"market" isn\'t a place in "Lisbon Getaway" yet, so nothing was added. Ask the user which they want: add it to the trip with wanderlog_add_place and then journal it, or journal it without adding it to the itinerary (wanderlog_add_journal with allow_new_place: true).',
       ),
     );
     expect(requests).toEqual([]);

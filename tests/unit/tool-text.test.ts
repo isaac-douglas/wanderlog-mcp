@@ -72,3 +72,32 @@ describe("get_guide", () => {
     expect(params["day"]).not.toContain("heading");
   });
 });
+
+describe("search_places", () => {
+  it("asks for one search when a place is to be added, not two", () => {
+    const { description } = tool("search_places");
+
+    expect(description).toContain("search once with response_format 'detailed'");
+    expect(description).not.toContain("then call again");
+  });
+});
+
+describe("list_trips", () => {
+  it("says every trip tool takes the key, not two of them", () => {
+    const { description } = tool("list_trips");
+
+    expect(description).toContain("every tool that works on one trip");
+    expect(description).not.toContain("wanderlog_search_places");
+  });
+});
+
+describe("add_journal", () => {
+  it("has the assistant ask before journaling a place that isn't in the trip", () => {
+    const { description, params } = tool("add_journal");
+
+    expect(description).toContain("Ask the user before");
+    expect(params["allow_new_place"]).toContain("only after the user agreed");
+    // The date is the day the place is scheduled, and today only failing that
+    expect(params["date"]).toContain("the day the trip schedules the place, else today");
+  });
+});
