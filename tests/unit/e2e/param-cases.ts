@@ -7,6 +7,7 @@ import {
   type HotelGeo,
   type HotelSearchResult,
   type LodgingOffer,
+  type PlaceBlock,
   type TripPlan,
 } from "../../../src/types.ts";
 import {
@@ -372,6 +373,18 @@ export const PARAM_CASES: ParamCase[] = [
     args: { trip_key, day: "day 2", note: "Slow day" },
     reply: 'Updated day 2026-05-04 in "Lisbon Getaway". Its note now reads: "Slow day"',
     change: (t) => (must(t.itinerary.sections[S.day2]).text = text("Slow day\n")),
+  },
+  {
+    tool: "wanderlog_add_place",
+    name: "under our own name",
+    args: { trip_key, place_id: "pid-time-out-market", display_name: " Our flat " },
+    reply:
+      'Added Our flat (Google\'s "Time Out Market", Time Out Market Street, Lisbon) to places to visit in "Lisbon Getaway".',
+    change: (t) => {
+      const block = newPlaceBlock("Time Out Market");
+      Object.assign(block, { place: { ...(block as PlaceBlock).place, name: "Our flat" } });
+      blocksOf(t, S.places).push(block);
+    },
   },
   {
     tool: "wanderlog_list_expenses",

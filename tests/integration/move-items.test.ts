@@ -4,6 +4,8 @@ import { addNote } from "../../src/tools/add-note.ts";
 import { deltaPlainText } from "../../src/rich-text.ts";
 import { renameDay } from "../../src/tools/rename-day.ts";
 import { updateSection } from "../../src/tools/update-section.ts";
+import { addPlace } from "../../src/tools/add-place.ts";
+import { isPlaceBlock } from "../../src/types.ts";
 import { moveBlock } from "../../src/tools/move-block.ts";
 import { setChecklistItem } from "../../src/tools/set-checklist-item.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
@@ -94,3 +96,23 @@ it("writes a day's and a list's own note, then rewrites them", async () => {
     ]);
   }
 }, 60_000);
+
+// To confirm live: that the server keeps a name that is not Google's for the place_id
+it("keeps a place's own display name", async () => {
+  const { ctx } = must(session);
+  const added = await addPlace(ctx, {
+    trip_key: tripKey,
+    place: "Time Out Market Lisboa",
+    display_name: "Our flat",
+    day: "day 3",
+  });
+  expect(added.isError, must(added.content[0]).text).toBeFalsy();
+
+  ctx.tripCache.clear();
+  ctx.pool.closeAll();
+  const { sections } = (await ctx.tripCache.get(tripKey)).itinerary;
+  const names = must(sections.find((s) => s.date === "2099-01-03")).blocks.flatMap((b) =>
+    isPlaceBlock(b) ? [b.place.name] : [],
+  );
+  expect(names).toContain("Our flat");
+}, 30_000);

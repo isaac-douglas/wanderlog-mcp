@@ -95,7 +95,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_search_hotels`             | Search Wanderlog's hotel aggregator (airbnb/expedia/google/kayak) with per-vendor deal comparison |
 | `wanderlog_create_trip`               | Create a new trip with destination + date range                                                   |
 | `wanderlog_delete_trip`               | Delete a trip you own; requires its exact title as confirmation                                   |
-| `wanderlog_add_place`                 | Add a place to a day or list, by name or by `place_id` from a detailed search                     |
+| `wanderlog_add_place`                 | Add a place by name or `place_id`, optionally at a position or under your own name                |
 | `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice), at the end or a chosen position            |
 | `wanderlog_edit_note`                 | Find-and-replace text in notes, place annotations, and checklists                                 |
 | `wanderlog_remove_note`               | Remove a standalone note block by natural-language reference                                      |

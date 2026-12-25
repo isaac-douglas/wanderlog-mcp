@@ -230,3 +230,31 @@ describe("removing a checklist item", () => {
     expect(w.fake.ops).toEqual([]);
   });
 });
+
+it("finds a place by the name it is shown under, and keeps Google's everything else", async () => {
+  const w = await world();
+
+  await call(w, "wanderlog_add_place", {
+    place_id: "pid-time-out-market",
+    display_name: "Our flat",
+    day: "day 2",
+  });
+  const moved = await call(w, "wanderlog_move_block", {
+    block: "our flat",
+    target_section: "Food",
+  });
+
+  expect(moved.isError, moved.text).toBe(false);
+  const [block] = blocksOf(doc(w), S.food);
+  const found = CATALOG.find((p) => p.place_id === "pid-time-out-market");
+  expect(block).toMatchObject({ place: { ...found, name: "Our flat" } });
+});
+
+it("says when the place shown under our name has no address", async () => {
+  const w = await world();
+  w.fake.places = [{ name: "Spot", place_id: "p1", geometry: { location: { lat: 1, lng: 2 } } }];
+
+  const result = await call(w, "wanderlog_add_place", { place_id: "p1", display_name: "Ours" });
+
+  expect(result.text).toContain('Added Ours (Google\'s "Spot", no address) to places to visit');
+});

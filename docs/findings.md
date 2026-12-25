@@ -7,7 +7,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes, in this order: duplicate and conflicting ops; write verification; the rest.
-4. Remaining gaps (#2, #8, #11).
+4. Remaining gaps (#2, #11).
 5. MCP: `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
@@ -23,7 +23,6 @@ Still open:
 - edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
 - edit_note line breaks all end like the first changed line, so replacing across a list of mixed kinds (bulleted, then numbered) gives later new lines the first kind (rich-text.ts `replaceInDelta`)
 - edit_note around a bare URL, not chased (rich-text.ts `replaceInDelta`): text typed against the front of a URL leaves it linked unless `old_text` includes the URL; text outside `old_text` glued to the end of an edited URL does not join its link; text added right after a URL that `old_text` does not include stays plain even where it extends the address, while text that `new_text` glues onto a quoted URL joins its link; only `http(s)` text linked to itself (or to itself plus "/") follows an edit, any other link is treated as a label; a URL typed against the text before it (`📍https://…`) loses its link if `old_text` includes it and changes reach past both sides of it (or `old_text` also ends partway through a later URL), because one span is retyped
-- #8 no custom places
 - #11 concise cuts notes and shows 5 checklist items (formatters/trip-summary.ts:199,223,250); detailed is complete
 
 Serious:
@@ -39,6 +38,8 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - The site has no custom place. Maps and routes read `place.geometry.location` and `place.name` unguarded, so never write a place without them.
 
 - `update_section` and `rename_day` write it (`note`). Confirm live: that a list and a day take both the set and the rich-text edit, and the website shows them.
+
+- `add_place` takes `display_name`, which replaces only `place.name` of a real place. To confirm on a throwaway trip that it stays. In the website's code the itinerary, maps and journal read `place.name`; picking another location there replaces the whole `place`, name included, and its place card prefers the name it has for the `place_id`, so that card may show Google's. Nothing found rewrites a stored name by itself.
 
 ## Moving items
 

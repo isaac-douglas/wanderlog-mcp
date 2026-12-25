@@ -42,6 +42,14 @@ export const addPlaceInputSchema = {
     .describe(
       "Optional Google place_id to add directly, bypassing the free-text search entirely. Get this from a prior wanderlog_search_places call made with response_format: 'detailed' — use it when the top autocomplete match for 'place' resolves to the wrong branch of a chain or the wrong city. Takes precedence over 'place' when both are given.",
     ),
+  display_name: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "Show the place under this name instead of Google's, e.g. a rental at its street address (give the address as 'place', the listing link in 'note'). Location and details stay Google's.",
+    ),
   day: z
     .string()
     .optional()
@@ -102,6 +110,7 @@ interface Args {
   trip_key: string;
   place?: string | undefined;
   place_id?: string | undefined;
+  display_name?: string | undefined;
   day?: string | undefined;
   section?: string | undefined;
   note?: string | undefined;
@@ -200,7 +209,9 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
           throw new WanderlogError("Target section moved or was removed", "stale_target");
         }
         const section = defined(lockedEntry.snapshot.itinerary.sections[sectionIndex]);
-        const block = buildPlaceBlock(detail, userId);
+        // Only the name is ours: maps and routes read the rest unguarded
+        const shown = args.display_name ? { ...detail, name: args.display_name } : detail;
+        const block = buildPlaceBlock(shown, userId);
         const at = blockInsertionIndex(lockedEntry.snapshot, section.id, args.position);
         const blockPath = ["itinerary", "sections", sectionIndex, "blocks", at];
         const insertOps: Json0Op[] = [{ p: blockPath, li: block }];
@@ -256,7 +267,10 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       };
     });
 
-    const parts = [`Added ${detail.name} to ${mutation.labelList} in "${mutation.tripTitle}".`];
+    const added = args.display_name
+      ? `${args.display_name} (Google's "${detail.name}", ${detail.formatted_address ?? "no address"})`
+      : detail.name;
+    const parts = [`Added ${added} to ${mutation.labelList} in "${mutation.tripTitle}".`];
     if (args.start_time || args.end_time) {
       parts.push(`Scheduled: ${describeTimes(args.start_time, args.end_time)}.`);
     }
