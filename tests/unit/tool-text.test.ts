@@ -101,3 +101,11 @@ describe("add_journal", () => {
     expect(params["date"]).toContain("the day the trip schedules the place, else today");
   });
 });
+
+describe("add_expense", () => {
+  it("says which currency an expense gets when none is given", () => {
+    expect(tool("add_expense").params["currency"]).toContain(
+      "WANDERLOG_DEFAULT_CURRENCY, else USD",
+    );
+  });
+});

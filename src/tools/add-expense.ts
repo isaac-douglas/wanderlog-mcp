@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
+import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { describeBlock } from "../resolvers/booking.js";
 import { retryAdvice } from "../resolvers/retry.js";
@@ -15,8 +15,8 @@ export const addExpenseInputSchema = {
     .string()
     .min(3)
     .max(3)
-    .default("USD")
-    .describe("ISO 4217 currency code (e.g. 'USD', 'JPY', 'EUR'). Defaults to USD."),
+    .optional()
+    .describe("ISO 4217 code, e.g. 'JPY'. Defaults to the WANDERLOG_DEFAULT_CURRENCY, else USD."),
   category: z
     .enum([
       "food",
@@ -65,16 +65,30 @@ Returns confirmation with the expense amount and description.
 interface Args {
   trip_key: string;
   amount: number;
-  currency: string;
+  currency?: string | undefined;
   category: string;
   description: string;
   place?: string | undefined;
   date?: string | undefined;
 }
 
+/** The server's own setting is checked here: only an argument goes through the schema. */
+function configuredCurrency(ctx: AppContext): string {
+  const set = ctx.config.defaultCurrency?.trim();
+  if (!set) return "USD";
+  if (!/^[a-z]{3}$/i.test(set)) {
+    throw new WanderlogValidationError(
+      `WANDERLOG_DEFAULT_CURRENCY is "${set}", which is not a three-letter currency code`,
+      "Pass currency, or correct that setting.",
+    );
+  }
+  return set;
+}
+
 export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     requireDate("date", args.date);
+    const currency = (args.currency ?? configuredCurrency(ctx)).toUpperCase();
     const userId = requireUserId(ctx);
     const expenseDate = args.date ?? new Date().toISOString().slice(0, 10);
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
@@ -117,7 +131,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
         id: generateBlockId(),
         amount: {
           amount: args.amount,
-          currencyCode: args.currency.toUpperCase(),
+          currencyCode: currency,
         },
         category: args.category,
         description: args.description,
@@ -134,9 +148,8 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
     });
     if ("response" in result) return result.response;
 
-    const currencyLabel = args.currency.toUpperCase();
     const linkLabel = args.place ? ` (linked to ${args.place})` : "";
-    const text = `Added expense: ${currencyLabel} ${String(args.amount)} for "${args.description}"${linkLabel} in "${result.tripTitle}".`;
+    const text = `Added expense: ${currency} ${String(args.amount)} for "${args.description}"${linkLabel} in "${result.tripTitle}".`;
     return textResult(text);
   });
 }
