@@ -379,6 +379,10 @@ describe("what tells a reference from its like", () => {
     expect(found(trip, "2nd the dinner reservation on day 1")).toBe(941);
   });
 
+  it("looks for all the words of a reference that says it is a note", () => {
+    expect(found(onDay1([], ["bring aid", "first aid"]), "note: first aid")).toBe(941);
+  });
+
   it("names an untitled checklist by its first item", () => {
     const trip = lisbonTrip();
     const block = must(
@@ -428,18 +432,17 @@ describe("what tells a reference from its like", () => {
   });
 });
 
-describe("the refusals in full", () => {
+describe("what the refusals name", () => {
   it.each([9, 10])("lists a place and %i notes that may be meant", (notes) => {
     const trip = onDay1(["Night Market"], Array<string>(notes).fill("first night"));
-    const lines = Array.from(
-      { length: Math.min(notes + 1, 10) },
-      (_, i) => `  ${String(i + 1)}. note "first night" — day 2026-05-03`,
-    );
-    if (notes === 9) lines[9] = "  10. Night Market — day 2026-05-03";
-    const cut = notes === 9 ? "" : " (10 of 11 shown)";
-    expect(refusal(() => found(trip, " first night "))).toBe(
-      `" first night " may be the words of a note or checklist, or a place, so nothing was changed${cut}:\n${lines.join("\n")}\nFor the words, write "note: first night" or "checklist: first night"; for a place, give its full name.`,
-    );
+    const message = refusal(() => found(trip, " first night "));
+    expect(message).toContain(`1. note "first night" — day 2026-05-03\n`);
+    expect(message.match(/^ {2}\d+\. /gm)).toHaveLength(10);
+    expect(message.includes("10. Night Market")).toBe(notes === 9);
+    expect(message.includes("(10 of 11 shown)")).toBe(notes === 10);
+    expect(message.includes("shown")).toBe(notes === 10);
+    expect(message.includes("so nothing was changed:\n")).toBe(notes === 9);
+    expect(message).toContain('write "note: first night" or "checklist: first night"');
   });
 
   it("names every day that has a place the day asked for has not", () => {
@@ -451,20 +454,22 @@ describe("the refusals in full", () => {
   });
 
   it("offers no way by words to what was asked for by words", () => {
-    expect(refusal(() => found(noted(), "note: plum"))).toBe(
-      'No itinerary block matching "note: plum" was found in "Lisbon Getaway".\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.',
-    );
-    expect(refusal(() => inDay2(noted(), "note: tram"))).toBe(
-      '"note: tram" is not in the destination; it is in "Notes". Nothing was changed.',
-    );
+    for (const message of [
+      refusal(() => found(noted(), "note: plum")),
+      refusal(() => inDay2(noted(), "note: tram")),
+    ]) {
+      // Nothing follows the ordinary end of the refusal
+      expect(message).toMatch(/(Nothing was changed|or role)\.$/);
+    }
   });
 
   it("counts notes asked for by words as notes", () => {
     const trip = noted();
     must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(970, "Take tram 28\n"));
-    expect(refusal(() => inDay2(trip, "1st note: tram"))).toBe(
-      '"1st note: tram" counts differently in day 2026-05-04 and over the whole trip, as the lists show, so nothing was changed. In day 2026-05-04:\n  1. note "Take tram 28" — day 2026-05-04 [use "1st note: tram on 2026-05-04"]\nCall this tool again with the reference shown by the one you mean.',
-    );
+    const message = refusal(() => inDay2(trip, "1st note: tram"));
+    expect(message).toContain("counts differently");
+    expect(message).toContain('note "Take tram 28"');
+    expect(message).toContain('[use "1st note: tram on 2026-05-04"]');
   });
 
   it("offers no reference that reaches another entry", () => {

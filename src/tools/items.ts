@@ -5,7 +5,6 @@
 import { WanderlogValidationError } from "../errors.js";
 import {
   datesMeant,
-  describeBlock,
   holdsWords,
   inBookingOrder,
   normalize,
@@ -18,36 +17,21 @@ import {
   type PlaceRefResult,
   findPlaceRefs,
   findUncounted,
+  refuseNoName,
 } from "../resolvers/place-ref.js";
+import { blockName, flat, wordName, words } from "../resolvers/block-name.js";
 import { ordinalLabel, retryAdvice } from "../resolvers/retry.js";
 import { deltaPlainText } from "../rich-text.js";
 import type { Block, TripPlan } from "../types.js";
-import { defined, nonEmpty } from "../guards.js";
+import { defined } from "../guards.js";
 import { isChecklistBlock, isPlaceBlock, isTransitBlock } from "../types.js";
 import { headingLabel } from "./shared.js";
 import { quoted } from "./tool-result.js";
 
+export { blockName };
+
 /** "note: …" and "checklist: …" name one by its words, whatever places are called. */
 const KIND_PREFIX = /^(note|checklist):\s*/i;
-
-const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
-
-function short(text: string): string {
-  const line = flat(text);
-  return line.length > 40 ? `${line.slice(0, 37)}…` : line;
-}
-
-/** A note or checklist by its words, when it has any. */
-function wordName(block: Block): string | undefined {
-  const [title, firstItem = ""] = words(block);
-  const known = short(nonEmpty(title) ?? firstItem);
-  return known ? `${block.type} "${known}"` : undefined;
-}
-
-/** As replies and lists name an item: a place or booking with what tells it from its like. */
-export function blockName(block: Block): string {
-  return wordName(block) ?? describeBlock(block);
-}
 
 /** The shorter name, which refusals and annotate_place replies use. */
 export function shortName(block: Block): string {
@@ -66,18 +50,9 @@ export function shortName(block: Block): string {
   return block.type === "rentalCar" ? "rental car" : `${block.type} block`;
 }
 
-const textOf = (block: Block) => ("text" in block ? block.text : undefined);
-
 export function placeLabel(section: { mode?: string; date?: string | null; heading?: string }) {
   if (section.mode === "dayPlan" && section.date) return `day ${section.date}`;
   return `"${headingLabel(section)}"`;
-}
-
-/** The words a note or checklist can be found by; its own name for it first. */
-function words(block: Block): string[] {
-  if (block.type === "note") return [deltaPlainText(textOf(block))];
-  if (!isChecklistBlock(block)) return [];
-  return [block.title ?? "", ...block.items.map((item) => deltaPlainText(item.text))];
 }
 
 function byText(trip: TripPlan, ref: string, kind: string | undefined): PlaceRefMatch[] {
@@ -123,6 +98,7 @@ function splitDay(trip: TripPlan, name: string) {
  * "checklist:", or no place or booking matches its name, not even partly.
  */
 function candidatesFor(trip: TripPlan, ref: string) {
+  refuseNoName(trip, ref.trim().replace(KIND_PREFIX, ""));
   const { kind, position, name } = readRef(ref);
   const { bare, dates } = splitDay(trip, name);
   const onDay = (m: PlaceRefMatch) => !dates || dates.includes(String(m.section.date));

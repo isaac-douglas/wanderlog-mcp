@@ -4,7 +4,7 @@ import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { describeBlock } from "../resolvers/booking.js";
 import { retryAdvice } from "../resolvers/retry.js";
-import { resolvePlaceRef } from "../resolvers/place-ref.js";
+import { refuseNoName, resolvePlaceRef } from "../resolvers/place-ref.js";
 import {
   appendOp,
   configuredCurrency,
@@ -90,6 +90,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
       let blockId: number | null = null;
       let associatedDate: string | null = null;
       if (args.place) {
+        refuseNoName(trip, args.place);
         const resolved = resolvePlaceRef(trip, args.place);
         if (resolved.kind === "ambiguous") {
           const { notes, advice } = retryAdvice(trip, resolved.candidates, args.place, (ref) =>

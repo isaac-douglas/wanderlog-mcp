@@ -2,7 +2,7 @@ import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import { describeBlock } from "../resolvers/booking.js";
 import { retryAdvice } from "../resolvers/retry.js";
 import { resolveDay } from "../resolvers/day.js";
-import { resolvePlaceRef, type PlaceRefMatch } from "../resolvers/place-ref.js";
+import { refuseNoName, resolvePlaceRef, type PlaceRefMatch } from "../resolvers/place-ref.js";
 import type { PlaceBlock, Section, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
 import {
@@ -71,6 +71,7 @@ export function resolvePlaceWithinSection(
     ...trip,
     itinerary: { ...trip.itinerary, sections: [sectionMatch.section] },
   };
+  refuseNoName(trip, placeRef);
   const resolved = resolvePlaceRef(scopedTrip, placeRef);
   if (resolved.kind === "none") throw new WanderlogNotFoundError("Place", placeRef);
   if (resolved.kind === "ambiguous") {

@@ -158,7 +158,8 @@ it("moves items without losing, doubling or changing any, while others edit", as
 // that before longer names, on the day named. A destination only narrows them: "1st" and "2nd" must
 // then pick the same there as over the trip, and "last" is the last there.
 // A name starting with an ordinal is that name where a place has it, and otherwise counts. Words
-// that a note says whole, where a place only has their end, are neither.
+// that a note says whole, where a place only has their end, are neither. An order, a day or both
+// with nothing named is nothing.
 type Named = Block & { place?: { name: string }; text?: { ops: { insert: string }[] } };
 
 interface Filed {
@@ -167,6 +168,9 @@ interface Filed {
 }
 
 function meant(all: Filed[], ref: string) {
+  if (/^(?:note: )?(?:(?:the )?(?:first|second|last)(?: on .+)?|on .+)$/.test(ref)) {
+    return { pool: [], nth: 0 };
+  }
   const [, note, digit, last, name = "", day] =
     /^(note: )?(?:(\d)(?:st|nd|rd|th) |(last) )?(.+?)(?: on day (\d))?$/.exec(ref) ?? [];
   const nameOf = ({ block }: Filed) => (block as Named).place?.name ?? "";
@@ -234,6 +238,13 @@ function typed(below: (n: number) => number): string {
   const ordinal = ["", "", "1st ", "2nd ", "3rd ", "last "][below(6)] ?? "";
   const name = ["Starbucks", "Starbucks", "Starbucks Reserve"][below(3)] ?? "";
   const day = ["", "", " on day 1", " on day 2"][below(4)] ?? "";
+  // An order, a day or both, with nothing named
+  if (below(8) === 0) {
+    const order = ["", "first", "the last", "second"][below(4)] ?? "";
+    const on = [" on day 1", " on day 2", " on May 4", " on 2026-05-03", ""];
+    const when = on[below(order ? on.length : on.length - 1)] ?? "";
+    return `${note}${`${order}${when}`.trim()}`;
+  }
   // Names that bring their own ordinal
   if (below(4) === 0) {
     const article = below(3) === 0 ? "the " : "";
@@ -320,7 +331,6 @@ it("puts things beside the item the one rule means, or nowhere", async () => {
     w.ctx.tripCache.clear();
     w.ctx.pool.closeAll();
   }
-  console.log(JSON.stringify(tally));
   // Each way out must be taken, or this checks little
   // One seed replayed takes few of them
   for (const [outcome, times] of RUNS < 40 ? [] : Object.entries(tally)) {
