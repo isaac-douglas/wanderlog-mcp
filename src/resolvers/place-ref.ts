@@ -133,6 +133,11 @@ export function findPlaceRefs(trip: TripPlan, ref: string): PlaceRefMatch[] {
   return pick(trip, normalized, (candidates) => candidates);
 }
 
+/** What goes by `ref`, none of its words read as an ordinal or a day. */
+export function findUncounted(trip: TripPlan, ref: string): PlaceRefMatch[] {
+  return findByRoleOrName(trip, normalize(ref));
+}
+
 /** Resolves `ref`, which may start with an ordinal, among the candidates `narrow` keeps. */
 function pick(
   trip: TripPlan,
