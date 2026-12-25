@@ -19,26 +19,37 @@ describe("pickKey", () => {
     expect(pickKey(queenstownTrip, "suggest")).toBe("zztknrxgjxrv");
   });
 
-  it("view mode falls back to editKey when viewKey is missing", () => {
-    const trip: TripPlan = { ...queenstownTrip };
+  it.each(["view", "suggest"] as const)("never passes the edit key off as the %s key", (mode) => {
+    const trip: TripPlan = { ...queenstownTrip, viewKey: "", suggestKey: "" };
+    expect(pickKey(trip, mode)).toBeUndefined();
+    expect(buildTripUrl(trip, mode)).toBeUndefined();
     delete trip.viewKey;
-    expect(pickKey(trip, "view")).toBe("vzyrsyhgxvonvxcz");
-  });
-
-  it("suggest mode falls back to editKey when suggestKey is missing", () => {
-    const trip: TripPlan = { ...queenstownTrip };
     delete trip.suggestKey;
-    expect(pickKey(trip, "suggest")).toBe("vzyrsyhgxvonvxcz");
+    expect(pickKey(trip, mode)).toBeUndefined();
   });
 
-  it("falls back to trip.key when neither editKey nor mode-specific key exists", () => {
+  it("edit mode falls back to the trip's own key", () => {
     const trip: TripPlan = { ...queenstownTrip };
     delete trip.editKey;
-    delete trip.viewKey;
-    delete trip.suggestKey;
-    expect(pickKey(trip, "edit")).toBe("vzyrsyhgxvonvxcz");
-    expect(pickKey(trip, "view")).toBe("vzyrsyhgxvonvxcz");
-    expect(pickKey(trip, "suggest")).toBe("vzyrsyhgxvonvxcz");
+    expect(pickKey(trip, "edit")).toBe(queenstownTrip.key);
+  });
+});
+
+describe("pickKey with keys that can't be trusted", () => {
+  const edit = queenstownTrip.editKey;
+  it.each(["view", "suggest"] as const)("treats a %s key that would edit as missing", (mode) => {
+    const field = mode === "view" ? "viewKey" : "suggestKey";
+    for (const value of ["  ", edit, ` ${String(edit)} `]) {
+      expect(pickKey({ ...queenstownTrip, [field]: value }, mode)).toBeUndefined();
+    }
+    expect(pickKey({ ...queenstownTrip, editKey: "e", [field]: "e" }, mode)).toBeUndefined();
+    // The trip's own key edits too, whatever the edit key says
+    const trip = { ...queenstownTrip, key: "own", [field]: "own" };
+    expect(pickKey(trip, mode)).toBeUndefined();
+  });
+
+  it.each(["", "  "])("uses the trip's own key for an edit key of %j", (editKey) => {
+    expect(pickKey({ ...queenstownTrip, editKey }, "edit")).toBe(queenstownTrip.key);
   });
 });
 
@@ -64,15 +75,18 @@ describe("buildTripUrl", () => {
   });
 });
 
+const VIEW = "\n(View-only link: whoever has it can see the trip but not change it.)";
+const EDIT = "\n(Edit link: anyone who has it can change the trip.)";
+
 describe("getTripUrl", () => {
   it.each([
-    [{}, "editkey123", ""],
-    [{ mode: "edit" }, "editkey123", ""],
-    [{ mode: "view" }, "viewkey123", "\n(Read-only link — safe to share.)"],
+    [{}, "viewkey123", VIEW],
+    [{ mode: "view" }, "viewkey123", VIEW],
+    [{ mode: "edit" }, "editkey123", EDIT],
     [
       { mode: "suggest" },
       "suggestkey123",
-      "\n(Suggest-mode link — collaborators can propose changes.)",
+      "\n(Suggest-mode link: whoever has it can propose changes.)",
     ],
   ])("answers %j with that link", async (args, key, note) => {
     const w = await toolWorld();
@@ -82,10 +96,42 @@ describe("getTripUrl", () => {
     );
   });
 
-  it("defaults to the edit link when the handler gets no mode", async () => {
+  it("gives the view-only link when the handler gets no mode", async () => {
     const w = await toolWorld();
     expect(await getTripUrl(w.ctx, { trip_key: KEY })).toStrictEqual({
-      content: [{ type: "text", text: `${w.ctx.config.baseUrl}/plan/editkey123` }],
+      content: [{ type: "text", text: `${w.ctx.config.baseUrl}/plan/viewkey123${VIEW}` }],
+    });
+  });
+
+  describe("for a trip with no view-only or suggest key", () => {
+    const world = async () => {
+      const w = await toolWorld();
+      const trip = w.fake.trip(KEY);
+      delete trip.viewKey;
+      delete trip.suggestKey;
+      w.fake.addTrip(trip);
+      return w;
+    };
+
+    it("does not hand out the edit link unasked", async () => {
+      const w = await world();
+
+      expect(await w.call("wanderlog_get_trip_url", { trip_key: KEY })).toEqual({
+        isError: true,
+        text: `Wanderlog sent no view-only link for "Lisbon Getaway". The edit link (mode "edit") lets anyone who has it change the trip: ask the user before using that one.`,
+      });
+    });
+
+    it.each([
+      ["view", "view-only"],
+      ["suggest", "suggest-mode"],
+    ])("gives no other link in place of the %s one", async (mode, name) => {
+      const w = await world();
+
+      expect(await w.call("wanderlog_get_trip_url", { trip_key: KEY, mode })).toEqual({
+        isError: true,
+        text: `Wanderlog sent no ${name} link for "Lisbon Getaway". The edit link (mode "edit") lets anyone who has it change the trip: ask the user before using that one.`,
+      });
     });
   });
 

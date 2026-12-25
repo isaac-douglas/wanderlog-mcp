@@ -318,7 +318,7 @@ Your cookie is expired or wrong. Re-capture it from DevTools and update your con
 The server speaks stdio MCP — it's designed to be launched by an MCP host, not run directly in a terminal. Run it through Claude Code or Claude Desktop as described above.
 
 **Tools work but the agent ignores notes/checklists**
-The `wanderlog_create_trip` and `wanderlog_add_place` descriptions ask the agent to add notes, times and checklists, not only places. Ask for them if your agent leaves them out.
+Ask for them: say that you want notes, times and checklists, not only places.
 
 ## Security
 

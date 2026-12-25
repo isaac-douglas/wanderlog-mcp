@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { searchHotels } from "../../src/tools/search-hotels.ts";
+import { findHotels } from "../../src/tools/search-hotels.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
 import { must } from "../support/must.ts";
-import type { HotelSearchResult } from "../../src/types.ts";
 
 // Read-only, so it needs no trip
 describe("wanderlog_search_hotels (integration)", () => {
@@ -23,15 +22,12 @@ describe("wanderlog_search_hotels (integration)", () => {
     const end = new Date(Date.now() + 32 * 86400e3);
     const fmt = (d: Date) => d.toISOString().slice(0, 10);
 
-    const res = await searchHotels(ctx, {
+    const parsed = await findHotels(ctx, {
       destination: "Bangkok",
       check_in: fmt(start),
       check_out: fmt(end),
       limit: 5,
     });
-
-    expect(res.isError).toBeUndefined();
-    const parsed = JSON.parse(must(res.content[0]).text) as HotelSearchResult;
     expect(parsed.geo.name).toMatch(/bangkok/i);
     expect(parsed.offers.length).toBeGreaterThan(0);
     expect(parsed.offers.length).toBeLessThanOrEqual(5);

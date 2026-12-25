@@ -6,12 +6,7 @@ import { buildSectionObject, resolveSectionRef, requireUserId, submitOp } from "
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addSectionInputSchema = {
-  trip_key: z
-    .string()
-    .min(1)
-    .describe(
-      "The trip to add the section to. Use wanderlog_list_trips if you don't know the key.",
-    ),
+  trip_key: z.string().min(1).describe("The trip to add the section to."),
   heading: z
     .string()
     .optional()

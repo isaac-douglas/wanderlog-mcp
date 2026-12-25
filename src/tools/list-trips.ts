@@ -8,21 +8,16 @@ export const listTripsInputSchema = {
     .enum(["concise", "detailed"])
     .default("concise")
     .describe(
-      "Output verbosity. 'concise' (default) gives a one-line summary per trip; 'detailed' includes key, numeric id, owner, last-edited time, and the trip's forwarding email address.",
+      "'concise' is one line per trip; 'detailed' adds the numeric id, owner and last-edited time.",
     ),
 };
 
 export const listTripsDescription = `
-Lists all Wanderlog trips in the authenticated user's account (owned and shared-with-you).
+Lists the Wanderlog trips on the account: the user's own, those shared with them, and friends'
+trips that Wanderlog shows them. Each comes with its title, dates, place count and trip key.
 
-Returns a compact list with title, dates, place count, and trip_key. Use this tool first when
-the user mentions a trip by name but you don't have its trip_key yet — the key is required by
-wanderlog_get_trip and wanderlog_search_places.
-
-Each line includes a [key: ...] suffix — extract that key for downstream tool calls.
-For the numeric trip id and the import/forwarding email address, request
-response_format='detailed'. The forwarding email can be used to import
-reservation confirmations into the trip; see also wanderlog_get_trip_forwarding_email.
+Use it first when the user names a trip: the key is the trip_key that every tool that works on one
+trip takes.
 `.trim();
 
 interface Args {

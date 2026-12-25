@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { searchGuides } from "../../src/tools/search-guides.ts";
+import { findGuides } from "../../src/tools/search-guides.ts";
 import { getGuide } from "../../src/tools/get-guide.ts";
 import { openLiveSession, type LiveSession } from "../support/live.ts";
 import { must } from "../support/must.ts";
@@ -24,9 +24,9 @@ describe("wanderlog_search_guides + get_guide (integration)", () => {
 
   it("lists guides for New York City and reads the first one", async () => {
     const { ctx } = must(session);
-    const search = await searchGuides(ctx, { destination: "New York City" });
-    expect(search.isError).toBeUndefined();
-    const body = JSON.parse(must(search.content[0]).text) as GuidesReply;
+    const body = (await findGuides(ctx, {
+      destination: "New York City",
+    })) as unknown as GuidesReply;
     expect(body.kind).toBe("guides");
     expect(body.guides.length).toBeGreaterThan(0);
 

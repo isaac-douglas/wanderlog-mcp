@@ -21,20 +21,16 @@ export const searchPlacesInputSchema = {
   response_format: z
     .enum(["concise", "detailed"])
     .default("concise")
-    .describe(
-      "Output verbosity. 'concise' lists name + description only; 'detailed' adds the Google place_id needed for downstream tool calls.",
-    ),
+    .describe("'detailed' adds each result's Google place_id."),
 };
 
 export const searchPlacesDescription = `
-Search for real-world places (restaurants, attractions, hotels, parks, landmarks) near the
-destination of a Wanderlog trip. Returns candidate results with names and short descriptions.
+Searches for real places (restaurants, attractions, hotels, parks, landmarks) around a trip's
+destination. Returns up to 8 candidates with their names and addresses or areas. Results are
+biased toward the trip's location.
 
-Use this to resolve user requests like "find a good coffee shop in Queenstown" into specific
-place candidates. Results are geographically biased toward the trip's location, not global.
-
-If the user wants to *add* a place to a trip, call this first with concise format to present
-options, then call again with detailed format to get place_ids for downstream actions.
+To add one to the trip, search once with response_format 'detailed' and pass the chosen place_id
+to wanderlog_add_place.
 `.trim();
 
 interface Args {

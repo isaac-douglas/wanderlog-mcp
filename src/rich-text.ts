@@ -17,7 +17,7 @@ export const LINE_FORMATS = ["list", "indent"] as const;
 
 /** Tool-description sentence for parameters that take a note. */
 export const NOTE_MARKDOWN_HINT =
-  "Supports Markdown: **bold**, _italic_, ~~strike~~, <u>underline</u>, [label](https://…) links (bare URLs become links), and lines starting with '- ' or '1. ' as bullet or numbered lists, indented two spaces per level. Escape a literal marker with a backslash.";
+  "Markdown: **bold**, _italic_, ~~strike~~, <u>underline</u>, [label](url) (bare URLs link too), '- ' or '1. ' lists indented two spaces per level; backslash escapes a marker.";
 
 const ESCAPABLE = "\\*_~<[]-.";
 // The URL may hold parentheses in pairs, as Wikipedia's do
