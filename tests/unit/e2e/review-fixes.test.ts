@@ -566,3 +566,68 @@ describe("the whole of a hotel refusal", () => {
     expect(result.isError, result.text).toBe(false);
   });
 });
+
+/** Two places with Starbucks in their names on day 1; three notes on day 2 speak of it. */
+const branded = (): TripPlan => {
+  const trip = lisbonTrip();
+  blocksOf(trip, S.day1).push(
+    placeBlock(520, "Starbucks Reserve"),
+    placeBlock(521, "Starbucks Roastery"),
+  );
+  blocksOf(trip, S.day2).push(
+    ...[1, 2, 3].map((i) => noteBlock(530 + i, `Starbucks run ${String(i)}\n`)),
+  );
+  return trip;
+};
+
+describe("notes are not places", () => {
+  it.each<[string, TripPlan, Record<string, unknown>]>([
+    ["a third of two", branded(), { block: "3rd Starbucks", position: 1 }],
+    [
+      "none on the day named",
+      branded(),
+      { block: "1st Starbucks on day 2", target_section: "Food" },
+    ],
+    [
+      "a partial name elsewhere",
+      mentioned(),
+      { block: "tram 15", target_day: "day 2", after: "Jeronimos" },
+    ],
+  ])("refuses %s", async (_what, trip, args) => {
+    blocksOf(trip, S.day2).push(noteBlock(540, "walk on from Jeronimos\n"));
+    const w = await startWorld(trip);
+
+    const result = await call(w, "wanderlog_move_block", args);
+
+    expect(result.isError, result.text).toBe(true);
+    expect(result.text).toContain('"note:"');
+    expect(w.fake.ops).toEqual([]);
+  });
+
+  it("are reached with note:", async () => {
+    const w = await startWorld(branded());
+
+    const result = await call(w, "wanderlog_move_block", {
+      block: "note: 2nd Starbucks on day 2",
+      target_section: "Food",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(ids(w, S.food)).toEqual([532]);
+  });
+});
+
+describe("the last one", () => {
+  it.each<[string, number]>([
+    ["before last Starbucks", 501],
+    ["after last Starbucks", 501],
+  ])("of the destination is what %s means there", async (position, neighbour) => {
+    const w = await startWorld(starbucks());
+
+    const result = await call(w, "wanderlog_add_note", { text: "New", day: "day 1", position });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(ids(w, S.day1)).toContain(neighbour);
+    expect(result.text).toContain("Starbucks in");
+  });
+});

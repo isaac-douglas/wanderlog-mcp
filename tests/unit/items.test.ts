@@ -25,7 +25,7 @@ describe("findItem", () => {
     ["a kind word inside the text", ["a note: kiwi"], "a note: kiwi", 800],
     ["spacing around the whole", ["kiwi"], "  note: kiwi  ", 800],
     ["spacing inside", ["ripe\n\n  kiwi"], "ripe   kiwi", 800],
-    ["words with 'on' in them", ["kiwi on day 1"], "kiwi on day 1", 800],
+    ["a day after words that are there as typed", ["kiwi on day 1"], "kiwi on day 1", 0],
     ["the last 'on' as the day", ["kiwi on toast"], "toast on kiwi on day 1", 0],
   ])("reads %s", (_what, words, ref, id) => {
     const trip = noted(...words);
@@ -110,13 +110,10 @@ describe("references in one list", () => {
     expect(found(noted("kiwi a", "kiwi b"), "second note: kiwi")).toBe(801);
   });
 
-  it("leaves the day unread when the words are there as typed", () => {
-    const trip = noted("kiwi");
-    must(trip.itinerary.sections[S.day1]).blocks.push(noteBlock(900, "kiwi on day 1\n"));
-
+  it("applies the day though the words were found without it", () => {
+    const trip = noted("kiwi on day 1");
+    must(trip.itinerary.sections[S.day1]).blocks.push(noteBlock(900, "kiwi\n"));
     expect(found(trip, "kiwi on day 1")).toBe(900);
-    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(901, "1st kiwi on day 1\n"));
-    expect(found(trip, "1st kiwi on day 1")).toBe(901);
   });
 });
 
@@ -173,15 +170,17 @@ describe("what a list may not decide against the trip", () => {
 
   it("says what the destination has instead", () => {
     expect(refusal(() => inDay2(spread(), "Belem Tower"))).toBe(
-      '"Belem Tower" is not in the destination; it is in day 2026-05-03. Nothing was changed. There is only note "Buy Belem Tower tickets" there: to mean that, give its full name, or start with "note:" or "checklist:".',
+      '"Belem Tower" is not in the destination; it is in day 2026-05-03. Nothing was changed. To mean a note or checklist that says so, start with "note:" or "checklist:".',
     );
     expect(refusal(() => inDay2(spread(), "Castle"))).toBe(
-      '"Castle" is not in the destination; it is in "Places to visit". Nothing was changed.',
+      '"Castle" is not in the destination; it is in "Places to visit". Nothing was changed. To mean a note or checklist that says so, start with "note:" or "checklist:".',
     );
   });
 
-  it("takes the words for the destination's when the day named is its own", () => {
-    expect(inDay2(spread(), "Belem Tower on day 2")).toBe(902);
+  it("refuses a name that no place in the destination has on the day named", () => {
+    expect(refusal(() => inDay2(spread(), "Belem Tower on day 2"))).toBe(
+      'No place or booking matches "Belem Tower on day 2"; "Belem Tower" is in day 2026-05-03. Nothing was changed. To mean a note or checklist that says so, start with "note:" or "checklist:".',
+    );
   });
 
   it.each(["2nd Tea", "  2nd Tea", "the 2nd Tea", "my second Tea"])(
@@ -202,7 +201,7 @@ describe("what a list may not decide against the trip", () => {
     must(trip.itinerary.sections[S.day1]).blocks.push(placeBlock(904, "Tea"));
     expect(refusal(() => inDay2(trip, "2nd Tea"))).toContain("is in day 2026-05-03");
     expect(refusal(() => inDay2(trip, "3rd Tea"))).toContain("counts differently");
-    expect(refusal(() => inDay2(trip, "2nd Castle"))).toContain("No itinerary block");
+    expect(refusal(() => inDay2(trip, "2nd Castle"))).toContain("No place or booking matches");
     must(trip.itinerary.sections[S.day1]).blocks.push(noteBlock(905, "melon\n"));
     expect(refusal(() => inDay2(trip, "1st melon"))).toContain("is in day 2026-05-03");
   });

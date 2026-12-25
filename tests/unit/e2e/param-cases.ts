@@ -292,7 +292,7 @@ export const PARAM_CASES: ParamCase[] = [
   {
     tool: "wanderlog_add_checklist",
     args: { trip_key, items: ["Keys"], day: "day 2" },
-    reply: 'Added checklist (1 items) to day 2026-05-04 in "Lisbon Getaway": [ ] Keys',
+    reply: 'Added checklist (1 item) to day 2026-05-04 in "Lisbon Getaway": [ ] Keys',
     change: (t) =>
       blocksOf(t, S.day2).push({
         id: anyId,
@@ -329,7 +329,7 @@ export const PARAM_CASES: ParamCase[] = [
     name: "at a position",
     args: { trip_key, items: ["Keys"], day: "day 1", position: "after Belem" },
     reply:
-      'Added checklist (1 items) to day 2026-05-03, after Belem Tower in "Lisbon Getaway": [ ] Keys',
+      'Added checklist (1 item) to day 2026-05-03, after Belem Tower in "Lisbon Getaway": [ ] Keys',
     change: (t) =>
       blocksOf(t, S.day1).splice(1, 0, {
         id: anyId,
@@ -345,7 +345,7 @@ export const PARAM_CASES: ParamCase[] = [
     name: "items to one that is there",
     args: { trip_key, items: ["Keys"], existing: "Day one", position: "first" },
     reply:
-      'Added 1 items to checklist "Day one" in day 2026-05-03 of "Lisbon Getaway". It now reads: [ ] Keys; [ ] Buy transit card; [x] Charge camera',
+      'Added 1 item to checklist "Day one" in day 2026-05-03 of "Lisbon Getaway". It now reads: [ ] Keys; [ ] Buy transit card; [x] Charge camera',
     change: (t) =>
       blockAt(t, S.day1, 3, isChecklistBlock).items.unshift({
         id: anyId,

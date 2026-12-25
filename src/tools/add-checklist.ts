@@ -26,12 +26,7 @@ import {
 import { runTool, textResult, type ToolResult, quoted } from "./tool-result.js";
 
 export const addChecklistInputSchema = {
-  trip_key: z
-    .string()
-    .min(1)
-    .describe(
-      "The trip to add the checklist to. Use wanderlog_list_trips if you don't know the key.",
-    ),
+  trip_key: z.string().min(1).describe("The trip to add the checklist to."),
   items: z
     .array(z.string().min(1))
     .min(1)
@@ -73,11 +68,6 @@ export const addChecklistDescription = `
 Adds a checklist to a Wanderlog trip, or with "existing" adds items to one. Each item starts
 unchecked and can be ticked off in the Wanderlog app.
 
-Add at least one checklist per trip. Common patterns:
-- In a custom section: a packing list or "before departure" checklist
-- On day 1: an arrival-day checklist ("pick up Oyster card", "check into hotel", "buy SIM")
-- On specific days: day-of tasks ("bring swimsuit", "charge camera", "carry cash for market")
-
 Supply "day" for a dated itinerary day or "section" for an undated section such as "Notes"
 or "Trip Preparations". When both are provided, "section" takes precedence. Omit both to add
 to the default "Places to visit" list.
@@ -94,6 +84,8 @@ interface Args {
   existing?: string | undefined;
   position?: string | undefined;
 }
+
+const counted = (n: number) => `${String(n)} ${n === 1 ? "item" : "items"}`;
 
 const flat = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
 
@@ -175,7 +167,7 @@ async function addItems(
     // Someone else may have removed it since
     const after = findBlockById(entry.snapshot, block.id);
     const now = after ? ` It now reads: ${checklistText(after.block)}` : ` ${SINCE_REMOVED}`;
-    return `Added ${String(added.length)} items to ${name} in ${describeSection(section)} of "${trip.title}"${next}.${now}`;
+    return `Added ${counted(added.length)} to ${name} in ${describeSection(section)} of "${trip.title}"${next}.${now}`;
   });
   return textResult(text);
 }
@@ -211,7 +203,7 @@ export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolRes
     });
 
     const titlePart = args.title ? `"${args.title}" ` : "";
-    const text = `Added checklist ${titlePart}(${String(args.items.length)} items) to ${result.targetLabel} in "${result.tripTitle}": ${result.reads}`;
+    const text = `Added checklist ${titlePart}(${counted(args.items.length)}) to ${result.targetLabel} in "${result.tripTitle}": ${result.reads}`;
     return textResult(text);
   });
 }

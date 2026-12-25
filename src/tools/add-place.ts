@@ -24,10 +24,7 @@ import { defined } from "../guards.js";
 import { blockInsertion, POSITION_HELP } from "./items.js";
 
 export const addPlaceInputSchema = {
-  trip_key: z
-    .string()
-    .min(1)
-    .describe("The trip to add to. Use wanderlog_list_trips if you don't know the key."),
+  trip_key: z.string().min(1).describe("The trip to add to."),
   place: z
     .string()
     .min(1)
@@ -66,7 +63,7 @@ export const addPlaceInputSchema = {
     .string()
     .optional()
     .describe(
-      `Optional inline note attached directly to this place. Use for practical context: transit directions, what to order, booking tips, time guidance. Appears on the place itself in Wanderlog (not as a separate note block). ${NOTE_MARKDOWN_HINT}`,
+      `Optional note kept on the place itself in Wanderlog, not as a separate note block. ${NOTE_MARKDOWN_HINT}`,
     ),
   start_time: z
     .string()
@@ -95,13 +92,8 @@ response_format: "detailed" to see numbered candidates with their place_id, then
 one as "place_id" instead. This skips the free-text search and adds that exact place. "place" is
 required unless "place_id" is given.
 
-PREFERRED: Use the "note" parameter to attach practical context directly to each place — transit
-directions, what to order, booking tips, time guidance. This is better than a separate
-wanderlog_add_note call because the note lives on the place itself in the itinerary. Use the
-"start_time" and "end_time" parameters to give the place a scheduled time window.
-
-Use standalone wanderlog_add_note only for freestanding commentary between places (neighborhood
-context, multi-stop transit, day-level tips that aren't about a specific place).
+"note" is kept on the place itself, and "start_time" and "end_time" give it a time. For text
+between places use wanderlog_add_note.
 
 Returns a confirmation including the resolved place name and where it was added.
 `.trim();
@@ -206,21 +198,18 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       }
 
       for (const target of targets) {
-        const sectionIndex = lockedEntry.snapshot.itinerary.sections.findIndex(
-          (section) => section.id === target.sectionId,
-        );
-        if (sectionIndex < 0) {
-          throw new WanderlogError("Target section moved or was removed", "stale_target");
-        }
-        const section = defined(lockedEntry.snapshot.itinerary.sections[sectionIndex]);
+        const { sections } = lockedEntry.snapshot.itinerary;
+        const sectionIndex = sections.findIndex((section) => section.id === target.sectionId);
         // Only the name is ours: maps and routes read the rest unguarded
         const shown = args.display_name ? { ...detail, name: args.display_name } : detail;
         const block = buildPlaceBlock(shown, userId);
         let at: number;
         try {
+          const section = sections[sectionIndex];
+          if (!section) throw new WanderlogValidationError("That list or day was removed.");
           at = defined(target.where)(section.blocks);
         } catch (err) {
-          // Only a later target can fail here: nobody has been asked anything since the first
+          // Only a later target can fail here: nothing has been awaited before the first
           throw new WanderlogValidationError(
             `Only part of the change was saved: added to ${defined(targets[0]).label}, but not to ${target.label}. ${(err as Error).message}`,
             "Check the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.",

@@ -44,7 +44,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 - json0 has no move between lists, so it is `ld` plus `li` of the block as read. If someone edits that very item at the same moment their change is lost, and if two clients move it at once it ends up in both places. Edits to everything else are safe (`tests/unit/e2e/random-moves.test.ts`).
 - Assumed, confirm live: a booking cannot leave the Flights, Transit, Rental cars or Hotels list, and only notes and checklists go into Notes. `move_block` and `move_place` refuse both (a note or checklist among bookings may leave).
-- `move_block` and `move_place` look for a second copy even when `othersChanged` is set, so an item two clients moved at once is never reported as moved while it stands twice.
+- `move_block` and `move_place` look for a second copy even when `othersChanged` is set, so an item two clients moved at once is never reported as moved while it stands twice; the website's copy is found by its `previousIds`.
 
 ## ShareDB versions (sharedb 9.0.0 client, `lib/client/doc.js`)
 
@@ -122,7 +122,7 @@ Cost: a clean write sends two frames (`op`, `f`), up to four if the fetch is thr
 
 - ot/apply.ts:28 errors expose internal ShareDB paths.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
-- Cosmetic: "1 items" (tools/add-checklist.ts), "1 days" (tools/create-trip.ts).
+- Cosmetic: "1 days" (tools/create-trip.ts).
 - Raw IDs/paths reach the LLM: ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
 - Bare `{code}` frames fail all pending ops without checking seq (invariant 10).
 - probe.mjs sends WANDERLOG_COOKIE unnormalized (no connect.sid= prefix for the .env.example form).

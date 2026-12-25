@@ -153,31 +153,46 @@ it("moves items without losing, doubling or changing any, while others edit", as
   expect(moves).toBeGreaterThan(RUNS * 3);
 }, 120_000);
 
-// A plain model of how "before Starbucks" picks its item, checked against the tools: an exact
-// place elsewhere beats a mention in the destination, and both counts of a call must agree.
-const nameOf = (block: Block): string =>
-  block.type === "place" ? (block as Named).place.name : "";
-type Named = Block & { place: { name: string } };
+// A model of one rule, matching by text: a note is meant when the reference starts with "note:" or
+// no place anywhere has the name, not even partly; otherwise only places count, those called just
+// that before longer names, on the day named. A destination only narrows them: "1st" and "2nd" must
+// then pick the same there as over the trip, and "last" is the last there.
+type Named = Block & { place?: { name: string }; text?: { ops: { insert: string }[] } };
 
-/** The exact places called Starbucks, else the longer names, else the notes that say it. */
-function named(list: Block[]): Block[] {
-  const exact = list.filter((b) => nameOf(b) === "Starbucks");
-  if (exact.length > 0) return exact;
-  const partial = list.filter((b) => nameOf(b).startsWith("Starbucks "));
-  return partial.length > 0 ? partial : list.filter((b) => b.type === "note" && b.id >= 1000);
+interface Filed {
+  block: Block;
+  section: number;
 }
 
-/** The block an ordinal (0 for none, -1 for last) picks, if it picks one. */
-function counted(list: Block[], nth: number): Block | undefined {
-  const found = named(list);
-  if (nth === 0) return found.length === 1 ? found[0] : undefined;
-  return nth < 0 ? found.at(-1) : found[nth - 1];
+function meant(all: Filed[], ref: string) {
+  const [, note, digit, last, name = "", day] =
+    /^(note: )?(?:(\d)(?:st|nd|rd|th) |(last) )?(.+?)(?: on day (\d))?$/.exec(ref) ?? [];
+  const nameOf = ({ block }: Filed) => (block as Named).place?.name ?? "";
+  const textOf = ({ block }: Filed) =>
+    block.type === "note" ? ((block as Named).text?.ops[0]?.insert ?? "") : "";
+  const partly = all.filter((each) => nameOf(each).includes(name));
+  const exactly = partly.filter((each) => nameOf(each) === name);
+  let pool = exactly.length > 0 ? exactly : partly;
+  if (note !== undefined || partly.length === 0) {
+    pool = all.filter((each) => textOf(each).includes(name));
+  }
+  if (day !== undefined) pool = pool.filter((each) => each.section === [S.day1, S.day2][+day - 1]);
+  return { pool, nth: last === undefined ? Number(digit ?? 0) : -1 };
 }
 
-const written = (nth: number) => {
-  if (nth === 0) return "Starbucks";
-  return nth < 0 ? "last Starbucks" : `${["1st", "2nd", "3rd"][nth - 1] ?? "4th"} Starbucks`;
-};
+function count(pool: Filed[], nth: number): Filed | undefined {
+  if (nth === 0) return pool.length === 1 ? pool[0] : undefined;
+  return nth < 0 ? pool.at(-1) : pool[nth - 1];
+}
+
+/** The item `ref` picks in the list or day at `section`, and what would be listed there. */
+function pick(all: Filed[], ref: string, section?: number) {
+  const { pool, nth } = meant(all, ref);
+  const inside = pool.filter((each) => section === undefined || each.section === section);
+  const here = count(inside, nth);
+  const agrees = section === undefined || nth <= 0 || count(pool, nth) === here;
+  return { found: agrees ? here : undefined, inside };
+}
 
 function mixed(below: (n: number) => number): TripPlan {
   const trip = lisbonTrip();
@@ -188,13 +203,22 @@ function mixed(below: (n: number) => number): TripPlan {
       list.splice(below(list.length + 1), 0, make(id));
     }
   };
-  scatter(below(5), (id) => placeBlock(id, "Starbucks"), 500);
+  scatter(below(4), (id) => placeBlock(id, "Starbucks"), 500);
   scatter(below(3), (id) => placeBlock(id, "Starbucks Reserve"), 600);
   scatter(below(4), (id) => noteBlock(id, `see Starbucks q${String(id)}q\n`), 1000);
   return trip;
 }
 
-it("puts things beside the item both ways of counting mean, or nowhere", async () => {
+/** A reference as someone might type it, ordinals and days included. */
+function typed(below: (n: number) => number): string {
+  const note = below(6) === 0 ? "note: " : "";
+  const ordinal = ["", "", "1st ", "2nd ", "3rd ", "last "][below(6)] ?? "";
+  const name = ["Starbucks", "Starbucks", "Starbucks Reserve"][below(3)] ?? "";
+  const day = ["", "", " on day 1", " on day 2"][below(4)] ?? "";
+  return `${note}${ordinal}${name}${day}`;
+}
+
+it("puts things beside the item the one rule means, or nowhere", async () => {
   const w = await startWorld();
   w.expectAnyProblem();
   const real = globalThis.setTimeout;
@@ -203,75 +227,69 @@ it("puts things beside the item both ways of counting mean, or nowhere", async (
   vi.spyOn(globalThis, "setTimeout").mockImplementation(patient);
   const tally = { placed: 0, refused: 0, retried: 0, moved: 0 };
 
-  for (let seed = FIRST; seed < FIRST + RUNS * 3; seed++) {
+  for (let seed = FIRST; seed < FIRST + RUNS * 6; seed++) {
     const below = generator(seed);
     w.fake.addTrip(mixed(below));
     const doc = () => must(w.fake.trips.get(KEY)).doc;
+    const filed = () =>
+      doc().itinerary.sections.flatMap((s, section) =>
+        s.blocks.map((block) => ({ block, section })),
+      );
     const list = (section: number) => must(doc().itinerary.sections[section]).blocks;
     const call = async (tool: string, args: Record<string, unknown>) => {
       const result = await w.call(tool, { trip_key: KEY, ...args });
       await w.fake.flush();
       return result;
     };
-    const nth = below(5) - 1;
+    const ref = typed(below);
     const side = below(2) === 0 ? "before" : "after";
-    const why = () => `RANDOM_SEED=${String(seed)} ${side} ${written(nth)}`;
+    const why = () => `RANDOM_SEED=${String(seed)} ${side} ${ref}`;
 
     // Into a list or day
     const to = must(PLACES[below(PLACES.length)]);
     const where =
       "target_day" in to.to ? { day: to.to.target_day } : { section: to.to.target_section };
-    const here = counted(list(to.section), nth);
-    const whole = counted(blocks(doc()), nth);
-    const exactThere = blocks(doc()).some((b) => nameOf(b) === "Starbucks");
-    const exactHere = list(to.section).some((b) => nameOf(b) === "Starbucks");
-    const agrees = nth === 0 || whole === undefined || whole === here;
-    const expected = here !== undefined && (exactHere || !exactThere) && agrees;
+    const expected = pick(filed(), ref, to.section);
     const before = new Set(list(to.section).map((b) => b.id));
     const add = (position: string) =>
       call("wanderlog_add_note", { text: "new", ...where, position });
 
-    let result = await add(`${side} ${written(nth)}`);
-    expect(!result.isError, `${why()}: ${result.text}`).toBe(expected);
-    let anchor = here;
-    const offer = /\[use "([^"]+)"\]/.exec(result.text)?.[1];
+    let result = await add(`${side} ${ref}`);
+    expect(!result.isError, `${why()}: ${result.text}`).toBe(expected.found !== undefined);
+    let anchor = expected.found?.block;
     if (result.isError) tally.refused++;
-    if (result.isError && offer !== undefined) {
-      result = await add(`${side} ${offer}`);
-      expect(result.isError, `${why()} then ${offer}: ${result.text}`).toBe(false);
-      anchor = undefined;
+    // Each offer must reach the very item on whose line it stands
+    const offers = [...result.text.matchAll(/^ {2}(\d+)\. .*\[use "([^"]+)"\]/gm)];
+    const offer = offers[below(Math.max(offers.length, 1))];
+    if (result.isError && offer) {
+      anchor = expected.inside[Number(offer[1]) - 1]?.block;
+      result = await add(`${side} ${String(offer[2])}`);
+      expect(result.isError, `${why()} then ${String(offer[2])}: ${result.text}`).toBe(false);
       tally.retried++;
     }
     if (!result.isError) {
       tally.placed++;
       const order = list(to.section);
       const at = order.findIndex((b) => !before.has(b.id));
-      const beside = order[side === "before" ? at + 1 : at - 1];
-      if (anchor) expect(beside?.id, why()).toBe(anchor.id);
-      else expect(beside, why()).toBeDefined();
+      expect(order[side === "before" ? at + 1 : at - 1]?.id, why()).toBe(must(anchor).id);
     }
 
     // Without a destination both references count over the whole trip
-    const all = blocks(doc());
-    const from = below(5) - 1;
-    const source = counted(all, from);
-    const target = counted(all, nth);
-    const sectionOf = (block: Block) =>
-      doc().itinerary.sections.findIndex((s) => s.blocks.some((b) => b.id === block.id));
+    const moving = typed(below);
+    const all = filed();
+    const source = pick(all, moving).found;
+    const target = pick(all, ref).found;
     const moves =
       source !== undefined &&
       target !== undefined &&
-      source !== target &&
-      sectionOf(source) === sectionOf(target);
-    const moved = await call("wanderlog_move_block", {
-      block: written(from),
-      [side]: written(nth),
-    });
-    expect(!moved.isError, `${why()} moving ${written(from)}: ${moved.text}`).toBe(moves);
+      source.block !== target.block &&
+      source.section === target.section;
+    const moved = await call("wanderlog_move_block", { block: moving, [side]: ref });
+    expect(!moved.isError, `${why()} moving ${moving}: ${moved.text}`).toBe(moves);
     if (moves) {
       tally.moved++;
-      const ids = list(sectionOf(target)).map((b) => b.id);
-      expect(ids.indexOf(target.id) - ids.indexOf(source.id), why()).toBe(
+      const ids = list(target.section).map((b) => b.id);
+      expect(ids.indexOf(target.block.id) - ids.indexOf(source.block.id), why()).toBe(
         side === "before" ? 1 : -1,
       );
     }
@@ -279,7 +297,8 @@ it("puts things beside the item both ways of counting mean, or nowhere", async (
     w.ctx.pool.closeAll();
   }
   // Each way out must be taken, or this checks little
-  for (const [outcome, times] of Object.entries(tally)) {
-    expect(times, outcome).toBeGreaterThan(RUNS / 10);
+  // One seed replayed takes few of them
+  for (const [outcome, times] of RUNS < 40 ? [] : Object.entries(tally)) {
+    expect(times, outcome).toBeGreaterThan(RUNS / 40);
   }
-}, 120_000);
+}, 240_000);

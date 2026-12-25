@@ -3,16 +3,22 @@
  * notes and checklists by a piece of their text or title.
  */
 import { WanderlogValidationError } from "../errors.js";
-import { describeBlock } from "../resolvers/booking.js";
-import { resolveDay } from "../resolvers/day.js";
-import { normalize, withoutArticle } from "../resolvers/booking.js";
+import {
+  datesMeant,
+  describeBlock,
+  holdsWords,
+  inBookingOrder,
+  normalize,
+  nthOf,
+  withoutArticle,
+} from "../resolvers/booking.js";
 import {
   parseOrdinal,
   type PlaceRefMatch,
   type PlaceRefResult,
-  resolvePlaceRef,
+  findPlaceRefs,
 } from "../resolvers/place-ref.js";
-import { countMatches, ordinalLabel, retryAdvice } from "../resolvers/retry.js";
+import { ordinalLabel, retryAdvice } from "../resolvers/retry.js";
 import { deltaPlainText } from "../rich-text.js";
 import type { Block, TripPlan } from "../types.js";
 import { defined, nonEmpty } from "../guards.js";
@@ -20,12 +26,8 @@ import { isChecklistBlock, isPlaceBlock, isTransitBlock } from "../types.js";
 import { headingLabel } from "./shared.js";
 import { quoted } from "./tool-result.js";
 
-/** "note: …" and "checklist: …" skip the places, which a note often mentions by name. */
-const KIND_PREFIX = /^((?:\d+(?:st|nd|rd|th)|first|second|third|last)\s+)?(note|checklist):\s*/i;
-
-/** The ordinal of a reference, ahead of or behind its kind. */
-const ORDINAL =
-  /^((?:note|checklist):\s*)?(?:(?:the|my)\s+)?(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last)\s+/i;
+/** "note: …" and "checklist: …" name one by its words, whatever places are called. */
+const KIND_PREFIX = /^(note|checklist):\s*/i;
 
 const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
 
@@ -90,53 +92,70 @@ function byText(trip: TripPlan, ref: string, kind: string | undefined): PlaceRef
   );
 }
 
-function tryDay(trip: TripPlan, ref: string) {
-  try {
-    return resolveDay(trip, ref);
-  } catch {
-    return undefined;
-  }
+/** A reference taken apart: "note:", an ordinal on either side of it, and the rest. */
+function readRef(ref: string) {
+  let rest = ref.trim();
+  let position: number | "last" | undefined;
+  const takeOrdinal = () => {
+    const found = parseOrdinal(withoutArticle(rest.toLowerCase()));
+    if (position !== undefined || !found) return;
+    position = found.position;
+    rest = rest.slice(rest.length - found.rest.length);
+  };
+  takeOrdinal();
+  const prefix = KIND_PREFIX.exec(rest);
+  rest = rest.slice(prefix?.[0].length ?? 0);
+  takeOrdinal();
+  return { kind: prefix?.[1]?.toLowerCase(), position, name: rest };
 }
 
-/** Matches by text, reading an ordinal or "on <day>" only if the words are not there as typed. */
-function textMatches(trip: TripPlan, ref: string, kind: string | undefined): PlaceRefMatch[] {
-  const typed = byText(trip, ref, kind);
-  if (typed.length > 0) return typed;
-  const ordinal = parseOrdinal(ref.toLowerCase());
-  // "3rd Starbucks" with two of them means no note about Starbucks
-  if (ordinal && !kind && resolvePlaceRef(trip, ordinal.rest).kind !== "none") return [];
-  const body = ordinal ? ordinal.rest : ref;
-  let found = byText(trip, body, kind);
-  const at = body.toLowerCase().lastIndexOf(" on ");
-  const day = found.length === 0 && at > 0 ? tryDay(trip, body.slice(at + 4)) : undefined;
-  if (day) found = byText(trip, body.slice(0, at), kind).filter((m) => m.section.id === day.id);
-  if (!ordinal) return found;
-  const one = ordinal.position === "last" ? found.at(-1) : found[ordinal.position - 1];
-  return one ? [one] : [];
-}
-
-function candidatesFor(trip: TripPlan, ref: string): PlaceRefMatch[] {
-  const prefix = KIND_PREFIX.exec(ref.trim());
-  if (prefix) {
-    const rest = `${prefix[1] ?? ""}${ref.trim().slice(prefix[0].length)}`;
-    return textMatches(trip, rest, defined(prefix[2]).toLowerCase());
-  }
-  const named = resolvePlaceRef(trip, ref);
-  if (named.kind === "unique") return [named.match];
-  if (named.kind === "ambiguous") return named.candidates;
-  return textMatches(trip, ref, undefined);
+/** `name` without " on <day>", and the dates that names. */
+function splitDay(trip: TripPlan, name: string) {
+  const at = name.toLowerCase().lastIndexOf(" on ");
+  const dates = at > 0 ? datesMeant(trip, name.slice(at + 4)) : null;
+  return dates ? { bare: name.slice(0, at), dates } : { bare: name, dates };
 }
 
 /**
- * Everything `ref` names, in the whole trip or in one section of it. The others are
- * emptied rather than dropped, so that ordinals count only there and days resolve.
+ * What `ref` can mean, anywhere in the trip, before any ordinal counts. Notes and
+ * checklists are matched by their words only when the reference starts with "note:" or
+ * "checklist:", or no place or booking matches its name, not even partly.
  */
-function matchesFor(trip: TripPlan, ref: string, sectionId?: number): PlaceRefMatch[] {
-  if (sectionId === undefined) return candidatesFor(trip, ref);
-  const sections = trip.itinerary.sections.map((s) =>
-    s.id === sectionId ? s : { ...s, blocks: [] },
+function candidatesFor(trip: TripPlan, ref: string) {
+  const { kind, position, name } = readRef(ref);
+  const { bare, dates } = splitDay(trip, name);
+  if (!kind) {
+    // "Second Cup" may be a name, which the resolver weighs against the second cup
+    const spelt = normalize(withoutArticle(ref.trim().toLowerCase()));
+    const isName = trip.itinerary.sections.some((s) =>
+      s.blocks.some((b) => isPlaceBlock(b) && holdsWords(normalize(b.place.name), spelt)),
+    );
+    if (position !== undefined && isName) {
+      return { pool: findPlaceRefs(trip, ref), position: undefined, name, bare, booked: true };
+    }
+    const eitherWay = (words: string) => {
+      const typed = findPlaceRefs(trip, words);
+      return typed.length > 0 ? typed : findPlaceRefs(trip, withoutArticle(words.toLowerCase()));
+    };
+    const pool = eitherWay(name);
+    // None on the day asked for still means places are meant, not notes
+    if (pool.length > 0 || eitherWay(bare).length > 0) {
+      return { pool, position, name, bare, booked: true };
+    }
+  }
+  // "first aid" may be what a note says
+  const typed = ref.trim().replace(KIND_PREFIX, "");
+  const spelt = position === undefined ? [] : byText(trip, splitDay(trip, typed).bare, kind);
+  const pool = (spelt.length > 0 ? spelt : byText(trip, bare, kind)).filter(
+    (m) => !dates || dates.includes(m.section.date ?? ""),
   );
-  return candidatesFor({ ...trip, itinerary: { ...trip.itinerary, sections } }, ref);
+  return {
+    pool,
+    position: spelt.length > 0 ? undefined : position,
+    name: kind ? `${kind}: ${name}` : name,
+    bare,
+    booked: false,
+  };
 }
 
 function pickOf(matches: PlaceRefMatch[]): PlaceRefResult {
@@ -145,49 +164,48 @@ function pickOf(matches: PlaceRefMatch[]): PlaceRefResult {
   return others.length > 0 ? { kind: "ambiguous", candidates: matches } : { kind: "unique", match };
 }
 
-/** `ref` without " on <day>", and that day. */
-function splitDay(trip: TripPlan, ref: string) {
-  const at = ref.toLowerCase().lastIndexOf(" on ");
-  const day = at > 0 ? tryDay(trip, ref.slice(at + 4)) : undefined;
-  return day ? { name: ref.slice(0, at), day } : { name: ref, day: undefined };
-}
-
-/** Whether a block is a place called `ref`, with or without its ordinal and day. */
-function calledExactly(trip: TripPlan, ref: string) {
-  const { name, day } = splitDay(trip, ref);
-  const bare = name.trim().replace(ORDINAL, "$1");
-  const names = [ref, name, bare, withoutArticle(bare.toLowerCase())].map(normalize);
-  return {
-    day,
-    is: (block: Block) => isPlaceBlock(block) && names.includes(normalize(block.place.name)),
-  };
+/** The one of `matches` that `position` counts to. Bookings count in date order. */
+function count(
+  matches: PlaceRefMatch[],
+  position: number | "last" | undefined,
+  booked: boolean,
+): PlaceRefResult {
+  if (position === undefined) return pickOf(matches);
+  if (booked) return nthOf(inBookingOrder(matches), position);
+  return pickOf(matches.slice(position === "last" ? -1 : position - 1).slice(0, 1));
 }
 
 type Found =
   | PlaceRefResult
-  | { kind: "elsewhere"; match: PlaceRefMatch; instead?: PlaceRefMatch | undefined }
-  | { kind: "counts" };
+  | { kind: "elsewhere"; match: PlaceRefMatch }
+  | { kind: "counts"; inside: PlaceRefMatch[] };
 
-function lookUp(trip: TripPlan, ref: string, sectionId: number | undefined): Found {
-  const here = matchesFor(trip, ref, sectionId);
-  const [first] = here;
-  const exact = calledExactly(trip, ref);
-  // Without a section these change nothing: `here` then holds whatever the trip does
-  if (first && !exact.is(first.block)) {
-    const match = trip.itinerary.sections
-      .flatMap((section, sectionIndex) =>
-        section.blocks.map((block, blockIndex) => ({ section, sectionIndex, block, blockIndex })),
-      )
-      .find((m) => (!exact.day || m.section.id === exact.day.id) && exact.is(m.block));
-    if (match) return { kind: "elsewhere", match, instead: first };
+/**
+ * What `ref` names in the section with `sectionId`, or the whole trip without one. A
+ * section only narrows what the trip's matches are. "1st" or "2nd" must also count the
+ * same there as over the trip, which is how the lists show it; "last" is the last there.
+ */
+function lookUp(trip: TripPlan, ref: string, sectionId: number | undefined) {
+  const read = candidatesFor(trip, ref);
+  const { pool, position, booked } = read;
+  const whole = count(pool, position, booked);
+  const result = (found: Found) => ({ ...read, found });
+  if (sectionId === undefined) return result(whole);
+  const inside = pool.filter((m) => m.section.id === sectionId);
+  const here = count(inside, position, booked);
+  if (typeof position === "number") {
+    if (whole.kind !== "unique") return result({ kind: "none" });
+    const { match } = whole;
+    if (here.kind === "none" && match.section.id !== sectionId) {
+      return result({ kind: "elsewhere", match });
+    }
+    if (here.kind !== "unique" || here.match.block !== match.block) {
+      return result({ kind: "counts", inside });
+    }
   }
-  const whole = matchesFor(trip, ref);
-  const [named] = whole;
-  if (ORDINAL.test(ref.trim()) && whole.length === 1 && named && first?.block !== named.block) {
-    if (first || named.section.id === sectionId) return { kind: "counts" };
-  }
-  if (first) return pickOf(here);
-  return named ? { kind: "elsewhere", match: named } : { kind: "none" };
+  if (here.kind !== "none") return result(here);
+  const match = pool.find((m) => m.section.id !== sectionId);
+  return result(match ? { kind: "elsewhere", match } : { kind: "none" });
 }
 
 const LOST = " [cannot be told apart here]";
@@ -201,7 +219,7 @@ function listing(
 ) {
   // Only references that are checked to reach their entry are offered
   const resolve = (tried: string): PlaceRefResult => {
-    const found = lookUp(trip, tried, sectionId);
+    const { found } = lookUp(trip, tried, sectionId);
     return found.kind === "unique" ? found : { kind: "none" };
   };
   const listed = candidates.slice(0, 10);
@@ -225,10 +243,7 @@ function listing(
     (m, i) =>
       `  ${String(i + 1)}. ${blockName(m.block)} — ${placeLabel(m.section)}${String(notes[i])}`,
   );
-  // How many there are is counted as filed, whatever may be offered
-  const total = countMatches(ref, candidates.length, (tried) =>
-    pickOf(matchesFor(trip, tried, sectionId)),
-  );
+  const total = candidates.length;
   const cut = total > listed.length ? ` (${String(listed.length)} of ${String(total)} shown)` : "";
   return { lines: lines.join("\n"), advice, cut };
 }
@@ -243,21 +258,27 @@ export function findItem(
   label: string,
   sectionId?: number,
 ): PlaceRefMatch {
-  const found = lookUp(trip, ref, sectionId);
+  const { found, booked, name, bare } = lookUp(trip, ref, sectionId);
   if (found.kind === "unique") return found.match;
+  const written = booked
+    ? ' To mean a note or checklist that says so, start with "note:" or "checklist:".'
+    : "";
+  if (found.kind === "elsewhere") {
+    throw new WanderlogValidationError(
+      `"${ref}" is not in the destination; it is in ${placeLabel(found.match.section)}. Nothing was changed.${written}`,
+    );
+  }
   if (found.kind === "none") {
+    const places = booked ? findPlaceRefs(trip, bare) : [];
+    if (places.length > 0) {
+      const where = [...new Set(places.map((m) => placeLabel(m.section)))].join(", ");
+      throw new WanderlogValidationError(
+        `No place or booking matches "${ref}"; "${bare}" is in ${where}. Nothing was changed.${written}`,
+      );
+    }
     throw new WanderlogValidationError(
       `No itinerary block matching "${ref}" was found in "${trip.title}".`,
       "Use wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.",
-    );
-  }
-  if (found.kind === "elsewhere") {
-    const { match, instead } = found;
-    const here = instead
-      ? ` There is only ${blockName(instead.block)} there: to mean that, give its full name, or start with "note:" or "checklist:".`
-      : "";
-    throw new WanderlogValidationError(
-      `"${ref}" is not in the destination; it is in ${placeLabel(match.section)}. Nothing was changed.${here}`,
     );
   }
   const undatedAdvice = `An undated list cannot be counted apart from the trip: ${
@@ -274,13 +295,11 @@ export function findItem(
     );
   }
   const section = defined(trip.itinerary.sections.find((s) => s.id === sectionId));
-  const bare = ref.trim().replace(ORDINAL, "$1");
-  const { lines, advice, cut } = listing(trip, bare, matchesFor(trip, bare, sectionId), options);
+  const { lines, advice, cut } = listing(trip, name, found.inside, options);
   const where = placeLabel(section);
-  // Some candidate is not reached by counting here, so there is advice
   throw new WanderlogValidationError(
     `"${ref}" counts differently in ${where} and over the whole trip, as the lists show, so nothing was changed. In ${where}${cut}:\n${lines}`,
-    String(advice),
+    advice ?? `Retry with "1st ${name}" and so on, in the order listed.`,
   );
 }
 

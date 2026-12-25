@@ -617,6 +617,29 @@ describe("a write of several steps", () => {
     expect(blocksOf(w.fake.trip(KEY), S.day1).some((b) => b.type === "place")).toBe(true);
   });
 
+  it("says the first place was saved when the list for the second is deleted", async () => {
+    const w = await world();
+    const apply = w.ctx.tripCache.applyLocalOp.bind(w.ctx.tripCache);
+    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementationOnce((key, ops, version) => {
+      apply(key, ops, version);
+      const list = must(w.fake.trip(KEY).itinerary.sections[S.food]);
+      apply(key, [{ p: ["itinerary", "sections", S.food], ld: list }], version + 1);
+    });
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      day: "day 1",
+      section: "Food",
+    });
+
+    expect(result).toEqual({
+      isError: true,
+      text: 'Only part of the change was saved: added to day 2026-05-03, but not to section "Food". That list or day was removed.\n\nCheck the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.',
+    });
+    expect(blocksOf(w.fake.trip(KEY), S.day1).at(-1)?.type).toBe("place");
+  });
+
   it("writes the next step where another editor moved the thing meanwhile", async () => {
     const w = await world();
     dropAfterFirstStep(w, () => {
@@ -772,6 +795,30 @@ describe("a move made while someone else moves the same item", () => {
     expect(result.isError, result.text).toBe(true);
     expect(result.text).toContain("Belem Tower now stands 2 times");
     expect(result.text).toContain("remove the extra copy");
+  });
+});
+
+describe("a move made while the website moves the same item", () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["wanderlog_move_block", { block: "Belem Tower", target_section: "Food" }],
+    ["wanderlog_move_place", { place_ref: "Belem Tower", target_section: "Food" }],
+  ])("%s finds the website's copy by its previous id", async (tool, args) => {
+    const w = await world();
+    const block = must(blocksOf(w.fake.trip(KEY), S.day1)[0]);
+    const copy = { ...block, id: 990, previousIds: [block.id] };
+    w.fake.editAsOtherClient(
+      KEY,
+      [
+        { p: ["itinerary", "sections", S.day1, "blocks", 0], ld: block },
+        { p: ["itinerary", "sections", S.day2, "blocks", 0], li: copy },
+      ],
+      0,
+    );
+
+    const result = await w.call(tool, { trip_key, ...args });
+
+    expect(result.isError, result.text).toBe(true);
+    expect(result.text).toContain('stands 2 times ("Food" and day 2026-05-04)');
   });
 });
 

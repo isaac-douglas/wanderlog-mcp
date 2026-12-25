@@ -143,7 +143,7 @@ describe("adding to a checklist that is there", () => {
     expect(result.isError, result.text).toBe(false);
     expect(items(w).map(([text]) => text)).toEqual(order.map((text) => `${text}\n`));
     expect(result.text).toBe(
-      `Added 1 items to checklist "Day one" in day 2026-05-03 of "Lisbon Getaway"${named}. It now reads: ${order.map((text) => `[${text === "Charge camera" ? "x" : " "}] ${text}`).join("; ")}`,
+      `Added 1 item to checklist "Day one" in day 2026-05-03 of "Lisbon Getaway"${named}. It now reads: ${order.map((text) => `[${text === "Charge camera" ? "x" : " "}] ${text}`).join("; ")}`,
     );
   });
 

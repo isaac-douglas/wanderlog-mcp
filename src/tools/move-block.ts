@@ -236,8 +236,11 @@ function buildMove(
  * twice, or not at all, was not simply moved.
  */
 export function checkStandsOnce(trip: TripPlan, id: number, name: string): void {
+  // The website moves across lists by inserting a copy with a new id, listing the old ones
+  const isIt = (block: Block) =>
+    block.id === id || (block as { previousIds?: number[] }).previousIds?.includes(id) === true;
   const places = trip.itinerary.sections.flatMap((section) =>
-    section.blocks.filter((block) => block.id === id).map(() => placeLabel(section)),
+    section.blocks.filter(isIt).map(() => placeLabel(section)),
   );
   if (places.length === 1) return;
   if (places.length === 0) {

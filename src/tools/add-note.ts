@@ -7,10 +7,7 @@ import { buildNoteBlock, findBlockTargetSection, requireUserId, submitOp } from 
 import { quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addNoteInputSchema = z.object({
-  trip_key: z
-    .string()
-    .min(1)
-    .describe("The trip to add the note to. Use wanderlog_list_trips if you don't know the key."),
+  trip_key: z.string().min(1).describe("The trip to add the note to."),
   text: z.string().min(1).describe(`The note text, can be multi-line. ${NOTE_MARKDOWN_HINT}`),
   day: z
     .string()
@@ -30,18 +27,11 @@ export const addNoteInputSchema = z.object({
 });
 
 export const addNoteDescription = `
-Adds a text note to a Wanderlog trip. Notes appear inline between places in a day, acting as
-the connective tissue of the itinerary. Every well-built day should have notes between stops.
+Adds a text note to a Wanderlog trip. Notes appear inline between places in a day or list.
 Supply "day" for a dated itinerary day or "section" for an undated section such as "Notes"
 or "Food & Drink". When both are provided, "section" takes precedence. Omit both to add to
-the default "Places to visit" list.
-
-When to add a note (do this after adding each place or group of places):
-- How to get there: "Walk 15 min along the South Bank, or take the Jubilee line one stop"
-- Practical tips: "Book tickets online at least 2 days ahead — sells out in summer"
-- Food/drink recs: "Try the salt beef bagel at Beigel Bake — cash only, open 24hrs"
-- Time guidance: "Budget 2-3 hours here. Open 10am-6pm, closed Tuesdays"
-- Neighborhood context: "This area is great for wandering — no rush, just explore the lanes"
+the default "Places to visit" list. Text about one place can sit on the place itself instead,
+with wanderlog_annotate_place.
 
 Returns a confirmation of where the note was added.
 `.trim();
