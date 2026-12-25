@@ -729,3 +729,24 @@ describe("search_guides as the assistant reads it", () => {
     expect(result).toEqual(success(text));
   });
 });
+
+describe("search_guides and space around a title", () => {
+  it("drops it, so that a line starts and ends with the words", async () => {
+    __resetCacheForTests();
+    const guide: WanderlogGuide = {
+      id: 1,
+      keyType: "view",
+      key: "abc",
+      type: "recommendations",
+      title: " \n Loop \n ",
+      user: { id: 1, username: "u", name: "U" },
+    };
+    const ctx = handlerCtx({
+      getGuidesForGeo: () => Promise.resolve({ geo: { id: 7, name: "Hue" }, guides: [guide] }),
+    });
+
+    const result = reply(await searchGuides(ctx, { geo_id: 7 }));
+
+    expect(result.text.split("\n")).toContain("1. Loop");
+  });
+});

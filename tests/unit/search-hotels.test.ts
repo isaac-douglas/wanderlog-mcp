@@ -1148,6 +1148,26 @@ describe("search_hotels as the assistant reads it", () => {
     );
   });
 
+  it("adds no detail lines for a property Wanderlog tells nothing more about", async () => {
+    const plain = ctx({
+      searchLodgings: () => Promise.resolve({ isComplete: true, offers: offers.slice(1) }),
+    });
+
+    const result = reply(
+      await searchHotels(plain, { ...ARGS, currency: "EUR", response_format: "detailed" }),
+    );
+
+    expect(result.text.split("\n\n")[1]).toBe(
+      "1. Plain · at 1.5,2\n   - google EUR 300: https://g",
+    );
+  });
+
+  it("finds hotels in a currency for a caller that asks to hear nothing of it", async () => {
+    const found = await findHotels(ctx(), { ...ARGS, currency: "EUR" });
+
+    expect(found.currency).toBe("EUR");
+  });
+
   it("says when the search had not finished, and leaves empty parts out", async () => {
     vi.useFakeTimers();
     const unfinished = ctx({
