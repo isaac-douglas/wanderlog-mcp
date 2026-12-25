@@ -31,7 +31,9 @@ describe("describeBlock", () => {
 
 describe("isBookedAs", () => {
   const end = (name: string) => ({ place: { name, place_id: "p" } });
-  const leg = { id: 1, type: "train", depart: end("Paris"), arrive: end("Lyon") } as Block;
+  // Brackets, so that there is a place in each name where empty text would match
+  const [depart, arrive] = [end("Paris (Nord)"), end("Lyon (Est)")];
+  const leg = { id: 1, type: "train", depart, arrive } as Block;
 
   it.each(["→ lyon", "paris →", "> lyon", "lyon to paris", "paris to nice", "nice to lyon"])(
     "does not take %j for the route from Paris to Lyon",
@@ -43,6 +45,10 @@ describe("isBookedAs", () => {
   it("needs both ends to be there", () => {
     const half = { id: 1, type: "train", depart: end("Paris") } as Block;
     expect(isBookedAs(half, "paris to lyon")).toBe(false);
+    const noStart = { id: 3, type: "train", depart: {}, arrive: end("Lyon") } as Block;
+    const noEnd = { id: 4, type: "train", depart: end("Paris"), arrive: {} } as Block;
+    expect(isBookedAs(noStart, "stryker was here to lyon")).toBe(false);
+    expect(isBookedAs(noEnd, "paris to stryker was here")).toBe(false);
     expect(isBookedAs({ id: 2, type: "train" }, "stryker to was")).toBe(false);
   });
 

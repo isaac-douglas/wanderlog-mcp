@@ -628,12 +628,14 @@ describe("resolvePlaceRef – matching", () => {
   });
 
   it.each([
-    ["stryker was here", [""]],
+    ["stryker was here!", [""]],
     ["abc 1", ["abc"]],
     [" on day 1", ["Salon day 1"]],
   ])("finds nothing for %j among %j", (ref, names) => {
     const trip = named(...names);
-    trip.itinerary.sections.push(section("normal", [], "2026-05-03") as never);
+    trip.itinerary.sections.push(
+      section("normal", [{ id: 9, type: "note" }], "2026-05-03") as never,
+    );
     expect(ids(ref, trip)).toEqual([]);
   });
 
