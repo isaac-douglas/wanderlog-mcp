@@ -230,7 +230,7 @@ export function describeBlock(block: Block): string {
       checkIn ? `check-in ${checkIn}` : "",
       checkOut ? `check-out ${checkOut}` : "",
     ].filter(Boolean);
-    const name = oneLine(block.place.name ?? "") || "(unnamed place)";
+    const name = oneLine(block.place.name || "") || "(unnamed place)";
     return stay.length > 0 ? `${name} (${stay.join(", ")})` : name;
   }
   // A flight with no code is already called "flight"
