@@ -117,13 +117,13 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "update_trip_dates",
-    rules: ["refuses by default", "Pass force: true to override"],
+    rules: ["the tool changes nothing and lists those days", "before passing force: true"],
     required: ["trip_key", "start_date", "end_date"],
     params: {
       trip_key: [name, "The trip to update"],
       start_date: [date, "New first day"],
       end_date: [date, "Must be >= start_date"],
-      force: [{ default: false, type: "boolean" }, "DEFAULT false"],
+      force: [{ default: false, type: "boolean" }, "only after the user agreed"],
     },
   },
   {
@@ -154,7 +154,7 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "create_trip",
-    rules: ["created empty (no places yet)", "Returns the new trip key"],
+    rules: ["one empty day section per day", "Returns the new trip's key"],
     required: ["destination", "start_date", "end_date"],
     params: {
       destination: [name, "City or region name"],
@@ -258,14 +258,11 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "get_guide",
-    rules: [
-      "Pass the guide_key from a wanderlog_search_guides response",
-      "use wanderlog_get_trip instead",
-    ],
+    rules: ["Pass the guide_key from wanderlog_search_guides", "use wanderlog_get_trip"],
     required: ["guide_key"],
     params: {
       guide_key: [name, "Guide's viewKey"],
-      day: [text, "Optional day filter"],
+      day: [text, "Only this day"],
       response_format: [
         { default: "concise", type: "string", enum: ["concise", "detailed"] },
         "'detailed' adds addresses",
