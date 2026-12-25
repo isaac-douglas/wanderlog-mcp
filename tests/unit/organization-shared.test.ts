@@ -132,10 +132,11 @@ describe("resolvePlaceWithinSection", () => {
 
   it("refuses a block that is not a place", () => {
     const trip = hotels([noteBlock(900, "n\n")]);
+    section(trip, S.flights).section.blocks = [{ id: 901, type: "flight" }];
 
     expect(
-      userMessage(() => resolvePlaceWithinSection(trip, section(trip, S.hotels), "the hotel")),
-    ).toBe('"the hotel" identifies a note block, not a place.');
+      userMessage(() => resolvePlaceWithinSection(trip, section(trip, S.flights), "the flight")),
+    ).toBe('"the flight" identifies a flight block, not a place.');
   });
 });
 

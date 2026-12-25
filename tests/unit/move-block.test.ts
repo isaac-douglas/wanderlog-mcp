@@ -477,17 +477,28 @@ describe("moveBlock replies", () => {
     expect(submitted).toEqual([]);
   });
 
+  it("does not take a note filed among the hotels for the hotel", async () => {
+    const trip = lisbonTrip();
+    const hotels = must(trip.itinerary.sections.find((s) => s.type === "hotels"));
+    hotels.blocks = [noteBlock(900, "n\n"), noteBlock(901, "x\n")];
+
+    const { result, submitted } = await move({ block: "the hotel", position: 2 }, trip);
+
+    expect(result).toMatchObject({ isError: true });
+    expect(submitted).toEqual([]);
+  });
+
   // The section a role reference picks, the block it finds there, and what the reply calls it
   it.each<[string, string, Partial<Block> & Record<string, unknown>, string]>([
-    ["hotels", "the hotel", { type: "note" }, "note block"],
-    ["flights", "the flight", { type: "flight", flightInfo: { number: 12 } }, "12 flight"],
+    ["hotels", "the hotel", { type: "place", place: { name: "Inn", place_id: "p" } }, "Inn"],
+    ["flights", "the flight", { type: "flight", flightInfo: { number: 12 } }, "flight 12 ? → ?"],
     [
       "flights",
       "the flight",
       { type: "flight", flightInfo: { airline: { iata: "UA" } } },
-      "UA flight",
+      "flight UA ? → ?",
     ],
-    ["flights", "the flight", { type: "flight", flightInfo: {} }, "flight"],
+    ["flights", "the flight", { type: "flight", flightInfo: {} }, "flight ? → ?"],
   ])("names a block in the %s section: %s %o", async (type, ref, block, name) => {
     const trip = lisbonTrip();
     const section = must(trip.itinerary.sections.find((candidate) => candidate.type === type));

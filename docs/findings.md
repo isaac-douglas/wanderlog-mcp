@@ -7,7 +7,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes: duplicate and conflicting ops, `{ops}` rich text and write verification are done; the rest is next.
-4. Remaining gaps (#2-#4, #8, #9, #11, #12).
+4. Remaining gaps (#2-#4, #8, #9, #12).
 5. MCP: `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
@@ -19,7 +19,7 @@ Fixed on baseline: #6 (add/edit flight; shows "? (KBV)"), #7, #16, #19, #20. Not
 Still open:
 
 - #2 a trip whose default list was renamed has no "Places to visit": adds go to its untitled list, and the reply says "the (untitled) list". Two lists sharing a heading cannot be told apart by any tool
-- #3 notes and checklists can't move: "No itinerary block matching" (resolvers/place-ref.ts:202)
+- #3 notes and checklists can't move: "No itinerary block matching" (`resolvePlaceRef` in resolvers/place-ref.ts)
 - #4 no position parameter on add_note/add_place
 - search_hotels: a vendor deal whose amount is null counts as the cheapest (`pickPrimaryDeal`), and its null is what the offer shows
 - edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
@@ -27,7 +27,6 @@ Still open:
 - edit_note around a bare URL, not chased (rich-text.ts `replaceInDelta`): text typed against the front of a URL leaves it linked unless `old_text` includes the URL; text outside `old_text` glued to the end of an edited URL does not join its link; text added right after a URL that `old_text` does not include stays plain even where it extends the address, while text that `new_text` glues onto a quoted URL joins its link; only `http(s)` text linked to itself (or to itself plus "/") follows an edit, any other link is treated as a label; a URL typed against the text before it (`📍https://…`) loses its link if `old_text` includes it and changes reach past both sides of it (or `old_text` also ends partway through a later URL), because one span is retyped
 - #8 no custom places
 - #9 lists OK; no way to write a section's own note
-- #11 concise cuts notes and shows 5 checklist items (formatters/trip-summary.ts:199,223,250); detailed is complete
 - #12 tick/edit OK; no add/remove item
 
 Serious:
@@ -112,23 +111,19 @@ Cost: a clean write sends two frames (`op`, `f`), up to four if the fetch is thr
 
 - ot/apply.ts:28 errors expose internal ShareDB paths.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
-- Cosmetic: "1 items", "1 days".
+- Cosmetic: "1 items" (tools/add-checklist.ts), "1 days" (tools/create-trip.ts).
 - Raw IDs/paths reach the LLM: ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
 - Bare `{code}` frames fail all pending ops without checking seq (invariant 10).
 - probe.mjs sends WANDERLOG_COOKIE unnormalized (no connect.sid= prefix for the .env.example form).
 
 ## Bugs found while covering core logic (marked `it.fails`)
 
-- resolvers/day.ts:85 "Jan 1" on a Dec-Jan trip -> out of range
-- resolvers/flight-ref.ts:83 undated flights sort first; :109 "0042" misses stored "0042"
-- resolvers/place-ref.ts:256 "cafe on 2026-05-03" -> none; :112 "Stratford on Avon" -> none; :56 "Second Cup" -> none; :144 "last hotel" -> returns the first
-- formatters/trip-summary.ts:196 "out null"; :145 blank-notes day shows bare header
-- rich-text.ts:158 struck "~" becomes literal; :130 bold + bold-italic loses formatting; :138 italic "*" before "a" reads "***a"
-- rich-text: `***a** b*` should be italic containing bold "a". Debatable: flight-ref "0042" (our tools store integers). Truncation may split an emoji.
+- rich-text.ts `markdownToDelta`: a typed `_…_` around a bare URL containing `_(` closes inside the URL (our own output uses `*` there)
 
-## Bugs found while covering entry points (marked `it.fails`)
+## Bookings no reference can reach
 
-- stored note containing `retain` renders {insert: undefined}
+- Two bookings that differ only in what a reference cannot say (confirmation number, travellers, notes, a time a `... on <date>` cannot carry), with the same name or route and no date or time to order them. The tools change nothing and say to use wanderlog.com. Entries identical but for their id are not affected: an ordinal picks one as filed. If an expense is linked to one of them, the candidate list says which, so the user chooses.
+- Removing a booking does not touch a budget expense linked to it. `wanderlog_remove_place` deletes only the block, so the expense stays with a `blockId` that points to nothing, and the reply does not say so. Whether wanderlog.com would have removed it too has not been checked.
 
 ## HTTP mode: decisions before it is hosted
 
@@ -178,7 +173,6 @@ Cost: a clean write sends two frames (`op`, `f`), up to four if the fetch is thr
 ## Found while applying the strictest lint set (behaviour left as it was)
 
 - `types.ts` says every section has `blocks` and `heading`. The trip formatter and `update_trip_dates` tolerate their absence; section and block lookups (tools/shared.ts, resolvers/) would throw a TypeError. Unknown whether Wanderlog ever omits them.
-- formatters/trip-summary.ts: a hotel with no check-out prints "null" (the "out null" bug above).
 
 ## Bugs found while covering shared code, places and notes tools (marked `it.fails`)
 
