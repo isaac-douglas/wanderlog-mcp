@@ -1,9 +1,10 @@
 import { z } from "zod";
+import type { TripPlan } from "../types.js";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { validatePosition } from "./organization-shared.js";
-import { isCustomSection, resolveSectionRef, submitOp } from "./shared.js";
+import { isCustomSection, resolveSectionRef, submitOp, headingLabel } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
@@ -26,6 +27,13 @@ interface Args {
   position: number;
 }
 
+/** The Notes block at the top of a trip is custom to the other tools, but is no list. */
+function isMovable(trip: TripPlan, index: number): boolean {
+  return (
+    isCustomSection(trip, index) && defined(trip.itinerary.sections[index]).type !== "textOnly"
+  );
+}
+
 export async function reorderSections(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
@@ -41,7 +49,7 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
           `Section reference "${args.section}" is ambiguous: ${String(resolved.candidates.length)} sections have that heading. Rename the duplicates before reordering.`,
         );
       }
-      if (!isCustomSection(trip, resolved.match.index)) {
+      if (!isMovable(trip, resolved.match.index)) {
         throw new WanderlogValidationError(
           `Section "${args.section}" is not a custom list and cannot be reordered with this tool.`,
         );
@@ -49,7 +57,7 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
 
       const customSections = trip.itinerary.sections
         .map((section, index) => ({ section, index }))
-        .filter(({ index }) => isCustomSection(trip, index));
+        .filter(({ index }) => isMovable(trip, index));
       validatePosition(args.position, customSections.length, "Custom-list position");
       const currentCustomPosition =
         customSections.findIndex((item) => item.section.id === resolved.match.section.id) + 1;
@@ -77,7 +85,7 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
       }
 
       const finalCustom = entry.snapshot.itinerary.sections.filter((_section, index) =>
-        isCustomSection(entry.snapshot, index),
+        isMovable(entry.snapshot, index),
       );
       if (!entry.othersChanged && finalCustom[args.position - 1]?.id !== source.section.id) {
         throw new WanderlogError(
@@ -86,7 +94,7 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
         );
       }
       return {
-        heading: source.section.heading || "(untitled)",
+        heading: headingLabel(source.section),
         tripTitle: trip.title,
       };
     });

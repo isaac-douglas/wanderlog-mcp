@@ -22,7 +22,7 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 
 1. Never assume block shape. Real trips contain `place`, `note`, `flight`, `train`, and unknown types. Always discriminate on `block.type` with a fallback.
 2. Never expose raw IDs (`place_id`, section indices, ShareDB paths) to the LLM by default. Use natural references.
-   - Note: they reach the LLM today: `block #<id>` (`annotate-place.ts:89,103`, `add-expense.ts:88`), ShareDB paths in `pathInvalid` errors (`ot/apply.ts`), and the `place_id` in "Place '…' not found" (`rest.ts` `getPlaceDetails`).
+   - Note: they reach the LLM today: ShareDB paths in `pathInvalid` errors (`ot/apply.ts`), and the `place_id` in "Place '…' not found" (`rest.ts` `getPlaceDetails`).
 3. Every REST response is `{success, payload}`. Always unwrap.
    - Note: there is no `payload` key in `src/transport/rest.ts`. Data sits beside `success` under endpoint-specific keys (`user`, `tripPlan`, `data`, ...). Unwrap in `RestClient` and return the inner value.
    - `RestClient.request` is the one place that checks `success`. A refusal is an explicit `false`, a 403 (except on `/api/user`), or, for a `DELETE`, an `error` without `success`. It then rechecks `GET /api/user` once (shared by calls refused together) to tell an expired login from an unknown trip or a refused action. Never match on or repeat Wanderlog's error text.

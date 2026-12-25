@@ -399,10 +399,11 @@ describe("moving and reordering while someone else edits the same list", () => {
     const result = await w.call("wanderlog_reorder_sections", {
       trip_key,
       section: "Sights",
-      position: 2,
+      position: 1,
     });
 
     expect(result.isError, result.text).toBe(false);
+    expect(w.fake.ops).toHaveLength(1);
     await w.expectInSync(KEY);
   });
 

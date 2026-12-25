@@ -322,13 +322,18 @@ describe("tool definitions", () => {
   });
 });
 
-// Known bug (docs/findings.md): concise replies also carry blurb, like_count, url and edited_at
 describe("search_guides response_format", () => {
-  it.fails("does not say that concise leaves out what it returns", async () => {
-    const { searchGuidesInputSchema } = await import("../../src/tools/search-guides.ts");
+  it("says which fields each format returns", async () => {
+    const { searchGuidesInputSchema, projectGuide } =
+      await import("../../src/tools/search-guides.ts");
+    const guide = { key: "k", title: "t", user: { username: "u" } } as never;
+    const fields = (format: "concise" | "detailed") => Object.keys(projectGuide(guide, format));
+    const described = searchGuidesInputSchema.response_format.description;
+    const [concise, detailed] = String(described).split("'detailed' adds ");
 
-    expect(searchGuidesInputSchema.response_format.description).not.toMatch(
-      /'detailed' adds blurb, like_count, edited_at/,
-    );
+    for (const field of fields("concise")) expect(concise).toContain(field);
+    for (const field of fields("detailed").filter((f) => !fields("concise").includes(f))) {
+      expect(detailed).toContain(field);
+    }
   });
 });

@@ -29,7 +29,7 @@ export const searchGuidesInputSchema = {
     .enum(["concise", "detailed"])
     .default("concise")
     .describe(
-      "Output verbosity. 'concise' (default) returns guide_key, title, author, place_count, view_count. 'detailed' adds blurb, like_count, edited_at, distinction, profile_picture_url, header_image_url.",
+      "Output verbosity. 'concise' (default) returns guide_key, title, author, place_count, view_count, like_count, blurb, url, edited_at. 'detailed' adds author_name, distinction, profile_picture_url, header_image_url.",
     ),
 };
 

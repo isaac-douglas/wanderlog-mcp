@@ -11,7 +11,8 @@ import { lisbonTrip, S } from "../support/trips.ts";
 
 function makeTrip(): TripPlan {
   const trip = structuredClone(checklistTrip);
-  must(trip.itinerary.sections[0]).heading = "Food";
+  // The fixture's first section is its Notes block, which reorder_sections leaves alone
+  Object.assign(must(trip.itinerary.sections[0]), { type: "normal", heading: "Food" });
   must(trip.itinerary.sections[0]).blocks.push(
     {
       id: 50002,
@@ -331,8 +332,7 @@ describe("reorder_sections replies", () => {
     expect(submitted).toEqual([]);
   });
 
-  // Known bug (docs/findings.md): the Notes section counts as a custom list
-  it.fails("does not treat Notes as a custom list", async () => {
+  it("does not treat Notes as a custom list", async () => {
     const { result } = await move("Notes", 2, lisbonTrip());
 
     expect(result).toEqual(

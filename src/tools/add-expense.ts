@@ -3,9 +3,9 @@ import type { AppContext } from "../context.js";
 import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
-import { isPlaceBlock } from "../types.js";
-import { generateBlockId, requireUserId, submitOp } from "./shared.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { blockName } from "./move-block.js";
+import { appendOp, generateBlockId, requireUserId, submitOp, requireDate } from "./shared.js";
+import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const addExpenseInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the expense to."),
@@ -73,6 +73,7 @@ interface Args {
 
 export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
+    requireDate("date", args.date);
     const userId = requireUserId(ctx);
     const expenseDate = args.date ?? new Date().toISOString().slice(0, 10);
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
@@ -83,16 +84,12 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
         const resolved = resolvePlaceRef(trip, args.place);
         if (resolved.kind === "ambiguous") {
           const lines = resolved.candidates.map((c, i) => {
-            const name = isPlaceBlock(c.block)
-              ? c.block.place.name
-              : `block #${String(c.block.id)}`;
-            const loc = c.section.date
-              ? `day ${c.section.date}`
-              : c.section.heading || "unscheduled";
+            const name = blockName(c.block);
+            const loc = c.section.date ? `day ${c.section.date}` : c.section.heading || "untitled";
             return `  ${String(i + 1)}. ${name} (${loc})`;
           });
           return {
-            response: textResult(
+            response: errorResult(
               `Multiple places match "${args.place}":\n${lines.join("\n")}\n\nRetry with a more specific reference.`,
             ),
           };
@@ -127,15 +124,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
         blockId,
         associatedDate: associatedDate ?? expenseDate,
       };
-      const budget = (trip.itinerary as Record<string, unknown>)["budget"] as
-        Record<string, unknown> | undefined;
-      const expenses = (budget?.["expenses"] as unknown[] | undefined) ?? [];
-      const ops: Json0Op[] = [
-        {
-          p: ["itinerary", "budget", "expenses", expenses.length],
-          li: expense,
-        },
-      ];
+      const ops: Json0Op[] = [appendOp(trip.itinerary, "budget", "expenses", expense)];
       await submit(ops);
       return { tripTitle: trip.title };
     });

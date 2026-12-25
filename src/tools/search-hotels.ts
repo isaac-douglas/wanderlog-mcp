@@ -14,6 +14,7 @@ import type {
 } from "../types.js";
 import type { RestClient } from "../transport/rest.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { requireDate } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
@@ -163,6 +164,8 @@ function validateArgs(args: SearchHotelsArgs): SearchHotelsArgs & {
     SearchHotelsArgs[K]
   >;
 } {
+  requireDate("check_in", args.check_in);
+  requireDate("check_out", args.check_out);
   const modesSet = [args.destination !== undefined, args.geo_id !== undefined].filter(
     Boolean,
   ).length;
@@ -279,7 +282,6 @@ function inc(map: Record<string, number>, key: string | undefined): void {
 function quartileBuckets(prices: number[]): HotelPriceBucket[] {
   const sorted = [...prices].sort((a, b) => a - b);
   const n = sorted.length;
-  // An amount may be null on the wire, which the buckets pass through
   const [min] = sorted;
   if (min === undefined) return [];
   const q1 = sorted[Math.floor(n * 0.25)] ?? min;
@@ -338,7 +340,8 @@ export function aggregateFacets(offers: LodgingOffer[]): HotelAvailableFilters {
 
   const primaryPrices = offers
     .map((o) => o.priceRates?.[0]?.amount ?? o.priceRate?.amount)
-    .filter((p): p is number => p !== undefined);
+    // Nor an offer whose amount arrives as null
+    .filter((p): p is number => typeof p === "number");
 
   return {
     hotel_classes: hotelClasses,

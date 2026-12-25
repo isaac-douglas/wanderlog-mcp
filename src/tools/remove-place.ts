@@ -3,8 +3,8 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
-import { isPlaceBlock } from "../types.js";
-import { submitOp } from "./shared.js";
+import { isPlaceBlock, type TripPlan } from "../types.js";
+import { submitOp, headingLabel } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
@@ -62,9 +62,10 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
           ? firstCandidate.block.place.name
           : "the block";
         const retryHint = `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${firstCandidateName}" or "last ${firstCandidateName}". You can also combine with a day filter, e.g. "2nd ${firstCandidateName} on day 2".`;
+        const count = countMatches(trip, args.place_ref, resolved.candidates.length);
         return {
           response: errorResult(
-            `"${args.place_ref}" matches ${String(resolved.candidates.length)} places:\n${lines}\n\n${retryHint}`,
+            `"${args.place_ref}" matches ${String(count)} places:\n${lines}\n\n${retryHint}`,
           ),
         };
       }
@@ -102,8 +103,14 @@ function formatLocation(section: {
   if (section.mode === "dayPlan" && section.date) {
     return `day ${section.date}`;
   }
-  if (section.heading) return `"${section.heading}"`;
-  return `"${section.type ?? "section"}"`;
+  return `"${headingLabel(section)}"`;
+}
+
+/** How many blocks `ref` matches: the resolver lists ten, and an ordinal reaches the rest. */
+function countMatches(trip: TripPlan, ref: string, listed: number): number {
+  let count = listed;
+  while (resolvePlaceRef(trip, `${String(count + 1)}th ${ref}`).kind === "unique") count++;
+  return count;
 }
 
 function ordinalLabel(n: number): string {

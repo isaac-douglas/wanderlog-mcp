@@ -161,9 +161,7 @@ describe("editFlight: endpoints that are missing", () => {
     );
   });
 
-  // BUG: a stored endpoint that is not an object is spread into {"0": "T", ...} and written back,
-  // even by an edit that does not mention it. Hypothetical data; see docs/findings.md.
-  it.fails("leaves a text arrival alone for other edits", async () => {
+  it("leaves a text arrival alone for other edits", async () => {
     const trip = withFlight((f) => (f["arrive"] = "TBD"));
 
     const { sent } = await edit({ confirmation_number: "Z" }, trip);
@@ -171,8 +169,7 @@ describe("editFlight: endpoints that are missing", () => {
     expect(sent).toStrictEqual([[{ p: at("confirmationNumber"), oi: "Z" }]]);
   });
 
-  // BUG: the same spread, when the endpoint itself is edited: the text becomes {"0": "T", ...}
-  it.fails("replaces a text arrival without spelling it out", async () => {
+  it("replaces a text arrival without spelling it out", async () => {
     const trip = withFlight((f) => (f["arrive"] = "TBD"));
 
     const { sent } = await edit({ arrive_time: "21:00" }, trip);
@@ -271,7 +268,11 @@ describe("editFlight: refusals", () => {
 
     const { result, sent } = await edit({ [field]: "2026-02-30" }, trip);
 
-    expect(reply(result)).toEqual(failure(`Invalid ${field}: "2026-02-30". Use YYYY-MM-DD.`));
+    expect(reply(result)).toEqual(
+      failure(
+        `Invalid ${field}: "2026-02-30" is not a date on the calendar. Use a real date as YYYY-MM-DD.`,
+      ),
+    );
     expect(sent).toEqual([]);
   });
 

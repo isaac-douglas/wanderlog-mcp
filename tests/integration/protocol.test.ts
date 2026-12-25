@@ -430,11 +430,10 @@ describe("Protocol facts the fake server relies on (live)", () => {
       expect(cached.placeCount).toBe(1);
     });
 
-    // Known bug: there should be one newline. Update this to "Bring water\n" with the fix
-    it("stores the note with a doubled newline", async () => {
+    it("stores the note with one newline", async () => {
       const { block } = await addedPlace();
       const stored = block.text?.ops?.map((op) => (typeof op.insert === "string" ? op.insert : ""));
-      expect(stored?.join("")).toBe("Bring water\n\n");
+      expect(stored?.join("")).toBe("Bring water\n");
     });
   });
 });

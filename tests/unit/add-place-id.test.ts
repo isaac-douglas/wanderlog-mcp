@@ -202,10 +202,9 @@ describe("addPlace through the server", () => {
 
     const result = await market(w, { end_time: "09:00" });
 
-    // Whether the reply should mention it is open (docs/findings.md)
-    expect(result.isError).toBe(false);
-    expect(result.text).toContain('Added Time Out Market to day 2026-05-04 in "Lisbon Getaway".');
-    expect(result.text).not.toContain("undefined");
+    expect(result).toEqual(
+      ok('Added Time Out Market to day 2026-05-04 in "Lisbon Getaway". Scheduled: ends 09:00.'),
+    );
     w.expectTrip(w.before, (t) =>
       blocksOf(t, S.day2).push(newPlaceBlock("Time Out Market", { endTime: "09:00" })),
     );
@@ -249,7 +248,7 @@ describe("addPlace through the server", () => {
     [
       "a time out of range",
       { end_time: "24:00" },
-      'Invalid end_time: "24:00". Hours must be between 00 and 23, and minutes between 00 and 59.',
+      'Invalid end_time: "24:00" is not a time of day. Use HH:mm from 00:00 to 23:59.',
     ],
   ])("refuses %s without writing", async (_what, args, message) => {
     const w = await toolWorld();
@@ -335,15 +334,17 @@ describe("addPlace through the server", () => {
     expect(w.fake.requestsTo("/api/placesAPI/autocomplete")).toEqual([]);
   });
 
-  // BUG: a heading two lists share is reported as if there were no such section
-  it.fails("does not call a heading two lists share missing", async () => {
+  it("does not call a heading two lists share missing", async () => {
     const trip = lisbonTrip();
     must(trip.itinerary.sections[S.sights]).heading = "Food";
     const w = await toolWorld(trip);
 
     const result = await market(w, { section: "Food" });
 
-    expect(result.isError).toBe(true);
-    expect(result.text).not.toContain("not found");
+    expect(result).toEqual({
+      isError: true,
+      text: 'Section "Food" is ambiguous: 2 sections have that heading. Nothing was added.\n\nNo tool can tell them apart. Ask the user to rename one in Wanderlog and retry, or add to another list, or to a day with "day".',
+    });
+    w.expectTrip(w.before);
   });
 });

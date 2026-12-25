@@ -778,9 +778,8 @@ export const TOOL_CASES: Record<string, ToolCase> = {
   },
 
   wanderlog_reorder_sections: {
-    // The "Notes" section counts as the first custom list.
-    args: { trip_key, section: "Sights", position: 2 },
-    reply: 'Placed custom section "Sights" at position 2 in "Lisbon Getaway".',
+    args: { trip_key, section: "Sights", position: 1 },
+    reply: 'Placed custom section "Sights" at position 1 in "Lisbon Getaway".',
     change: (t) => {
       const list = t.itinerary.sections;
       list.splice(S.food, 0, ...list.splice(S.sights, 1));

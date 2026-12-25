@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { WanderlogError, WanderlogNetworkError, WanderlogValidationError } from "../errors.js";
+import { requireDate } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export const createTripInputSchema = {
@@ -61,6 +62,8 @@ interface Args {
 
 export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
+    requireDate("start_date", args.start_date);
+    requireDate("end_date", args.end_date);
     if (args.end_date < args.start_date) {
       throw new WanderlogValidationError(
         `end_date (${args.end_date}) is before start_date (${args.start_date})`,
@@ -85,14 +88,23 @@ export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResul
       privacy: args.privacy ?? "private",
     });
 
-    const locationLabel = top.stateName
-      ? `${top.name}, ${top.stateName}, ${String(top.countryName)}`
-      : `${top.name}, ${top.countryName ?? ""}`.trim().replace(/,\s*$/, "");
-    const days = result.key
-      ? Math.round(
-          (new Date(args.end_date).getTime() - new Date(args.start_date).getTime()) / 86_400_000,
-        ) + 1
-      : 0;
+    if (!result.key) {
+      throw new WanderlogNetworkError(
+        "Wanderlog returned no key for the new trip, so it is not known whether the trip was created",
+        {
+          hint: "Check wanderlog_list_trips before creating it again, so that it is not made twice.",
+        },
+      );
+    }
+
+    const locationLabel = [top.name, top.stateName, top.countryName]
+      .map((part) => part?.trim())
+      .filter(Boolean)
+      .join(", ");
+    const days =
+      Math.round(
+        (new Date(args.end_date).getTime() - new Date(args.start_date).getTime()) / 86_400_000,
+      ) + 1;
     const text = [
       `Created "${result.title}" for ${locationLabel}. Dates: ${args.start_date} → ${args.end_date} (${String(days)} days). Key: ${result.key}`,
       ``,
