@@ -635,7 +635,7 @@ describe("a write of several steps", () => {
 
     expect(result).toEqual({
       isError: true,
-      text: 'Only part of the change was saved: added to day 2026-05-03, but not to section "Food". That list or day was removed.\n\nCheck the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.',
+      text: 'Only part of the change was saved: Time Out Market was added to day 2026-05-03, but section "Food" was removed at the same moment, so Time Out Market was not added.\n\nCheck the trip with wanderlog_get_trip before adding it again.',
     });
     expect(blocksOf(w.fake.trip(KEY), S.day1).at(-1)?.type).toBe("place");
   });
