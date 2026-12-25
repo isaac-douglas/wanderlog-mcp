@@ -120,9 +120,9 @@ export const TOOL_CASES: Record<string, ToolCase> = {
   },
 
   wanderlog_get_trip_url: {
-    args: { trip_key, mode: "view" },
+    args: { trip_key, mode: "edit" },
     reply: expect.stringMatching(
-      /^http:\/\/127\.0\.0\.1:\d+\/plan\/viewkey123\n\(Read-only link — safe to share\.\)$/,
+      /^http:\/\/127\.0\.0\.1:\d+\/plan\/editkey123\n\(Edit link: anyone who has it can change the trip\.\)$/,
     ) as object,
     fails: missingTrip,
   },
