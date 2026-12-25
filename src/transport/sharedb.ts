@@ -80,8 +80,8 @@ export function askForLogsAgain(): void {
   fetchUnanswered = false;
 }
 
-/** "dropped" is our own doing, and like a throttle says nothing about whether fetches work. */
-type FetchOutcome = "answered" | "unanswered" | "dropped" | "throttled";
+/** A fetch given up for our own reasons has none, and says nothing about whether fetches work. */
+type FetchOutcome = "answered" | "unanswered" | "throttled";
 
 export interface ShareDBClientEvents {
   /** A remote op (not one we submitted) was received. */
@@ -127,7 +127,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     | {
         from: number;
         log: Map<number, LogEntry>;
-        finish: (outcome: FetchOutcome) => void;
+        finish: (outcome?: FetchOutcome) => void;
       }
     | undefined;
   private readonly pendingOps = new Map<
@@ -308,7 +308,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     const old = this.ws;
     if (!old) return;
     this.ws = undefined;
-    this.pendingFetch?.finish("dropped");
+    this.pendingFetch?.finish();
     old.removeAllListeners();
     // ws emits "error" when terminating a socket that is still connecting;
     // without a listener that becomes an uncaught exception.
@@ -635,7 +635,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     if (fetchUnanswered || !this.subscribed) return undefined;
     return new Promise((resolve) => {
       const log = new Map<number, LogEntry>();
-      const finish = (outcome: FetchOutcome) => {
+      const finish = (outcome?: FetchOutcome) => {
         clearTimeout(timer);
         this.pendingFetch = undefined;
         if (outcome === "unanswered") fetchUnanswered = true;
@@ -651,7 +651,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       try {
         this.send({ a: "f", c: "TripPlans", d: this.tripKey, v: from });
       } catch {
-        finish("unanswered");
+        finish();
       }
     });
   }
@@ -659,7 +659,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   close(): void {
     this.closedByUser = true;
     this.subscribed = false;
-    this.pendingFetch?.finish("dropped");
+    this.pendingFetch?.finish();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;

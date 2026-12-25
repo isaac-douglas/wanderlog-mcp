@@ -141,7 +141,7 @@ describe("ShareDBClient.fetchLog", () => {
   it("gives nothing when the request cannot be sent", async () => {
     const client = await subscribed();
     const internals = client as unknown as { send: () => void };
-    vi.spyOn(internals, "send").mockImplementation(() => {
+    vi.spyOn(internals, "send").mockImplementationOnce(() => {
       throw new Error("closed");
     });
 
@@ -149,6 +149,8 @@ describe("ShareDBClient.fetchLog", () => {
     const first = Promise.race([client.fetchLog(1), fake.flush().then(() => "still waiting")]);
 
     await expect(first).resolves.toBeUndefined();
+    // Nothing was asked, so nothing went unanswered
+    await expect(client.fetchLog(1)).resolves.toEqual([]);
   });
 
   it("ignores an answer that comes after we gave up on it", async () => {
