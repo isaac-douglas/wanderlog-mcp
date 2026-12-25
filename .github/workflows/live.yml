@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: "41 9 * * *"
   workflow_dispatch:
+    inputs:
+      probe:
+        description: Also probe how wanderlog.com behaves (tests/integration/probe.test.ts)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,6 +40,7 @@ jobs:
           WANDERLOG_COOKIE: ${{ secrets.WANDERLOG_COOKIE }}
           # The tests write nothing unless the cookie belongs to this account
           WANDERLOG_TEST_USERNAME: ${{ vars.WANDERLOG_TEST_USERNAME || 'mcptest20261222' }}
+          WANDERLOG_PROBE: ${{ inputs.probe && '1' || '' }}
         run: |
           if [ -z "$WANDERLOG_COOKIE" ]; then
             echo "::error::The WANDERLOG_COOKIE repository secret is not set. Add the test account's connect.sid cookie under Settings, Secrets and variables, Actions."
