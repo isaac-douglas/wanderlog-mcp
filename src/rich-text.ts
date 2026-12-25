@@ -23,7 +23,8 @@ const ESCAPABLE = "\\*_~<[]-.";
 // The URL may hold parentheses in pairs, as Wikipedia's do
 const MARKDOWN_LINK =
   /^\[((?:\\.|[^\]\\])+)\]\(((?:https?:\/\/|mailto:)(?:\([^\s()]*\)|[^\s)])+)\)/;
-const BARE_URL = /^https?:\/\/[^\s<>]+/;
+// No backslash: after a URL it escapes the next character
+const BARE_URL = /^https?:\/\/[^\s<>\\]+/;
 const URL_TRAILING_PUNCTUATION = /[.,;:!?'"]/;
 const LIST_LINE = /^((?: {2})*)(?:[-*] |(\d+)\. )/;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
@@ -146,17 +147,17 @@ function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
 
   if (src.startsWith("**", i) && !attrs["bold"]) {
     let close = findClosing(src, i + 2, (j) => src.startsWith("**", j));
-    // `***x***`: the bold closes on the last two stars, the italic on the first.
-    if (close !== -1 && src[i + 2] === "*" && src[close + 2] === "*") close++;
+    // `***a** b*`: the italic opens first and holds the bold.
+    if (src[i + 2] === "*" && starRun(src, close) === 2) {
+      const outer = findClosing(src, i + 1, (j, escaped) => closesStarItalic(src, j, escaped));
+      if (outer > close) return { format: "italic", start: i + 1, end: outer, next: outer + 1 };
+    }
+    // `***x***` and `**a*b***`: the italic inside closes on the first of three stars.
+    if (src[close + 2] === "*" && opensItalicInside(src.slice(i + 2, close))) close++;
     return span("bold", 2, close, 2);
   }
   if (src[i] === "*" && !attrs["italic"] && next !== undefined && !/[\s*]/.test(next)) {
-    // A run of two stars is bold inside the italic; one or three closes it.
-    const close = findClosing(
-      src,
-      i + 1,
-      (j) => src[j] === "*" && !/[\s*]/.test(src.charAt(j - 1)) && starRun(src, j) !== 2,
-    );
+    const close = findClosing(src, i + 1, (j, escaped) => closesStarItalic(src, j, escaped));
     return span("italic", 1, close, 1);
   }
   if (src[i] === "_" && !attrs["italic"] && next !== undefined && !/\s/.test(next)) {
@@ -190,19 +191,46 @@ function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
   return null;
 }
 
+/** A run of two stars is bold inside the italic; one or three closes it. */
+function closesStarItalic(src: string, j: number, afterEscape: boolean): boolean {
+  if (src[j] !== "*" || starRun(src, j) === 2) return false;
+  // An escaped star is text, which a closing marker may follow
+  return afterEscape || !/[\s*]/.test(src.charAt(j - 1));
+}
+
+/** Whether a single star in a bold run's text is waiting for its partner. */
+function opensItalicInside(inner: string): boolean {
+  // Escaped stars are text, and so is a star with a space on both sides
+  const markers = inner.replace(/\\./g, "").replace(/(?<=\s)\*(?=\s)/g, "");
+  return markers.split("*").length % 2 === 0;
+}
+
 function starRun(src: string, from: number): number {
   let end = from;
   while (src[end] === "*") end++;
   return end - from;
 }
 
-function findClosing(src: string, from: number, closesAt: (j: number) => boolean): number {
+/** `closesAt` is also told whether the character before `j` was escaped. */
+function findClosing(
+  src: string,
+  from: number,
+  closesAt: (j: number, afterEscape: boolean) => boolean,
+): number {
+  let escaped: number | undefined;
   for (let j = from; j < src.length; j++) {
     if (src[j] === "\\") {
       j++;
+      escaped = j;
       continue;
     }
-    if (closesAt(j)) return j;
+    // A link's address is not prose: markers in it close nothing
+    const link = MARKDOWN_LINK.exec(src.slice(j));
+    if (link) {
+      j += link[0].length - 1;
+      continue;
+    }
+    if (closesAt(j, escaped === j - 1)) return j;
   }
   return -1;
 }
@@ -271,6 +299,8 @@ export function deltaPlainText(delta: RichText | DeltaOp[] | undefined): string 
 interface Segment {
   text: string;
   attributes: Attributes;
+  /** A link written as its URL alone. */
+  bare?: boolean;
 }
 interface Line {
   segments: Segment[];
@@ -299,7 +329,12 @@ export function deltaToMarkdown(delta: RichText | undefined): string {
   const counters: number[] = [];
   return lines
     .map((line) => {
-      let text = renderInline(line.segments, 0);
+      // Next to `~~`, even a lone tilde would merge into the markers
+      const struck = line.segments.some((s) => s.attributes["strike"] === true);
+      for (const [index, segment] of line.segments.entries()) {
+        segment.bare = readsAsBareLink(line.segments, index);
+      }
+      let text = renderInline(line.segments, 0, struck);
       const list = line.format?.["list"];
       if (list === "bullet" || list === "ordered") {
         const indent = typeof line.format?.["indent"] === "number" ? line.format["indent"] : 0;
@@ -315,9 +350,38 @@ export function deltaToMarkdown(delta: RichText | undefined): string {
     .join("");
 }
 
-function renderInline(segments: Segment[], level: number): string {
+/** Whether a link reads back from its URL alone, among the text around it. */
+function readsAsBareLink(segments: Segment[], index: number): boolean {
+  const segment = defined(segments[index]);
+  const { text, attributes } = segment;
+  if (attributes["link"] !== text || BARE_URL.exec(text)?.[0] !== text) return false;
+  if (trimUrl(text) !== text) return false;
+
+  // A URL is only looked for after a space or a bracket, and runs to the next
+  // space. Markers and link syntax written between count as part of the text
+  const before = segments[index - 1];
+  const opens =
+    !before ||
+    (!before.attributes["link"] &&
+      (/\s$/.test(before.text) || (before.text.endsWith("(") && addsNone(before, segment))));
+  const after = segments[index + 1];
+  const rest = segments.slice(index + 1).map((s) => s.text);
+  const ends =
+    !after ||
+    (!after.attributes["link"] &&
+      (/^\s/.test(after.text) ||
+        (addsNone(after, segment) && /^[.,;:!?'")\]]*(?:\s|$)/.test(rest.join("")))));
+  return opens && ends;
+}
+
+/** Whether `a` has no inline format that `b` lacks, so no marker of its own parts them. */
+function addsNone(a: Segment, b: Segment): boolean {
+  return INLINE_FORMATS.every(([key]) => a.attributes[key] !== true || b.attributes[key] === true);
+}
+
+function renderInline(segments: Segment[], level: number, struck: boolean): string {
   const format = INLINE_FORMATS[level];
-  if (!format) return segments.map(renderText).join("");
+  if (!format) return segments.map((s) => renderText(s, struck)).join("");
 
   const [key, open, close] = format;
   const groups: { on: boolean; segments: Segment[] }[] = [];
@@ -328,7 +392,7 @@ function renderInline(segments: Segment[], level: number): string {
     if (last?.on === on) last.segments.push(segment);
     else groups.push({ on, segments: [segment] });
   }
-  const inners = groups.map((group) => renderInline(group.segments, level + 1));
+  const inners = groups.map((group) => renderInline(group.segments, level + 1, struck));
   return groups
     .map((group, index) => {
       const inner = defined(inners[index]);
@@ -337,23 +401,25 @@ function renderInline(segments: Segment[], level: number): string {
       const touchesWord =
         WORD_CHAR.test(inners[index - 1]?.at(-1) ?? "") ||
         WORD_CHAR.test(inners[index + 1]?.[0] ?? "");
-      return key === "italic" && touchesWord ? wrap(inner, "*", "*") : wrap(inner, open, close);
+      // Nor past a URL: the `_` in Alfama_(Lisbon) would close it
+      const star = touchesWord || /https?:\/\/[^\s\]]*_/.test(inner);
+      return key === "italic" && star ? wrap(inner, "*", "*") : wrap(inner, open, close);
     })
     .join("");
 }
 
-function renderText(segment: Segment): string {
+function renderText(segment: Segment, struck: boolean): string {
   const link =
     typeof segment.attributes["link"] === "string" ? segment.attributes["link"] : undefined;
-  if (!link) return escapeMarkdown(segment.text);
-  if (segment.text === link && BARE_URL.test(link)) return link;
-  return `[${escapeMarkdown(segment.text)}](${link})`;
+  if (!link) return escapeMarkdown(segment.text, struck);
+  if (segment.bare === true) return link;
+  return `[${escapeMarkdown(segment.text, struck)}](${link})`;
 }
 
-function escapeMarkdown(text: string): string {
+function escapeMarkdown(text: string, struck: boolean): string {
   return text
     .replace(/[\\*[\]]/g, "\\$&")
-    .replace(/~(?=~)|(?<=~)~/g, "\\~")
+    .replace(struck ? /~/g : /~(?=~)|(?<=~)~/g, "\\~")
     .replace(/<(?=\/?u>)/g, "\\<")
     .replace(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\_");
 }
@@ -375,10 +441,9 @@ function wrap(text: string, open: string, close: string): string {
   );
 }
 
+/** The length of an insert: an embed counts as one. */
 function opLength(op: DeltaOp): number {
-  if (typeof op.insert === "string") return op.insert.length;
-  if (op.insert !== undefined) return 1;
-  return op.retain ?? op.delete ?? 0;
+  return typeof op.insert === "string" ? op.insert.length : 1;
 }
 
 /** Walks a document's insert ops, handing out pieces of at most `max` units. */
@@ -430,7 +495,10 @@ function applyAttributes(piece: DeltaOp, change: Attributes | undefined): DeltaO
  */
 export function composeDelta(document: DeltaOp[], change: DeltaOp[]): DeltaOp[] {
   const result: DeltaOp[] = [];
-  const iterator = new InsertIterator(document.filter((op) => opLength(op) > 0));
+  // A document is all inserts; a retain or delete left in a stored one holds no text
+  const iterator = new InsertIterator(
+    document.filter((op) => op.insert !== undefined && op.insert !== ""),
+  );
 
   for (const op of change) {
     if (op.insert !== undefined) {

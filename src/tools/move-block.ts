@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import { describeBlock } from "../resolvers/booking.js";
+import { retryAdvice } from "../resolvers/retry.js";
 import { resolvePlaceRef, type PlaceRefMatch } from "../resolvers/place-ref.js";
 import type { Block, Section, TripPlan } from "../types.js";
 import { isPlaceBlock, isTransitBlock } from "../types.js";
@@ -158,7 +160,7 @@ function buildMove(
   const originalBlock = structuredClone(source.block);
   const outcome: MoveOutcome = {
     moved: destinationIndex !== sourceIndex,
-    blockName: blockName(source.block),
+    blockName: describeBlock(source.block),
     sectionLabel: formatSection(source.section),
     tripTitle: trip.title,
     fromPosition: sourceIndex + 1,
@@ -202,15 +204,18 @@ function resolveUniqueBlock(trip: TripPlan, ref: string, label: string): PlaceRe
     );
   }
   if (result.kind === "ambiguous") {
+    const { notes, advice } = retryAdvice(trip, result.candidates, ref, (tried) =>
+      resolvePlaceRef(trip, tried),
+    );
     const candidates = result.candidates
       .map(
         (candidate, index) =>
-          `  ${String(index + 1)}. ${blockName(candidate.block)} — ${formatSection(candidate.section)}`,
+          `  ${String(index + 1)}. ${describeBlock(candidate.block)} — ${formatSection(candidate.section)}${String(notes[index])}`,
       )
       .join("\n");
     throw new WanderlogValidationError(
       `The ${label} reference "${ref}" is ambiguous:\n${candidates}`,
-      `Retry with an ordinal prefix such as "1st ${ref}" or add a day filter.`,
+      advice ?? `Retry with an ordinal prefix such as "1st ${ref}" or add a day filter.`,
     );
   }
   return result.match;
@@ -227,8 +232,8 @@ export function blockName(block: Block): string {
   if (isTransitBlock(block)) {
     return block.carrier ? `${block.carrier} ${block.type}` : block.type;
   }
-  if (block.type === "rentalCar") return "rental car";
-  return `${block.type} block`;
+  // A reference finds only places and bookings, so what is left is a rental car
+  return "rental car";
 }
 
 function formatSection(section: Section): string {

@@ -3,11 +3,8 @@ import type { CacheEntry } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import { formatTrip } from "../../src/formatters/trip-summary.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
-import {
-  describeFlight,
-  parseFlightCode,
-  resolveFlightRef,
-} from "../../src/resolvers/flight-ref.ts";
+import { resolveFlightRef } from "../../src/resolvers/flight-ref.ts";
+import { describeFlight, parseFlightCode } from "../../src/resolvers/booking.ts";
 import { addFlight } from "../../src/tools/add-flight.ts";
 import { editFlight } from "../../src/tools/edit-flight.ts";
 import type { FlightBlock, TripPlan } from "../../src/types.ts";
@@ -475,17 +472,55 @@ describe("resolveFlightRef – matching", () => {
       leg(id, { depart: { date: "2027-01-28", ...(time && { time }) } });
     const sameDay = tripWithFlights(at(1, "00:01"), at(3, "00:00"), at(2));
     expect(ids(sameDay, "flight")).toEqual([3, 2, 1]);
+    expect(ids(sameDay, "last flight")).toEqual([3, 2, 1]);
+    expect(ids(tripWithFlights(at(1, "00:01"), at(3, "00:00")), "last flight")).toEqual([1]);
   });
 
-  it.fails("sorts flights without a departure date after dated ones", () => {
-    // BUG: localeCompare puts the "~" sentinel before digits, so undated flights come first.
+  it("leaves flights ambiguous when 'on May 4' can mean two years", () => {
+    const long = tripWithFlights(
+      flight(1, "UA", 1, "2026-05-04"),
+      flight(2, "UA", 1, "2027-05-04"),
+    );
+    long.itinerary.sections.push(
+      ...["2026-05-04", "2027-05-04"].map((date, i) => ({
+        id: 90 + i,
+        type: "normal",
+        mode: "dayPlan" as const,
+        heading: "",
+        date,
+        blocks: [],
+      })),
+    );
+    expect(resolveFlightRef(long, "UA1 on May 4")).toMatchObject({ kind: "ambiguous" });
+  });
+
+  it("sorts flights without a departure date after dated ones", () => {
     const mixed = tripWithFlights(leg(1, {}), flight(2, "UA", 1, "2027-01-28"));
-    expect(ids(mixed, "1st flight")).toEqual([2]);
+    expect(ids(mixed, "flight")).toEqual([2, 1]);
+    // The undated one could be before or after, so no ordinal can be trusted
+    for (const ref of ["1st flight", "the second flight", "last flight"]) {
+      expect(resolveFlightRef(mixed, ref).kind).toBe("ambiguous");
+    }
+    expect(ids(mixed, "3rd flight")).toEqual([]);
+    expect(ids(tripWithFlights(leg(1, {})), "last flight")).toEqual([1]);
   });
 
-  it.fails("matches a flight number stored with leading zeros", () => {
-    // BUG: zeros are stripped from the reference but not from the stored number.
-    const padded = tripWithFlights(leg(1, { flightInfo: { number: "0042" } }));
-    expect(ids(padded, "0042")).toEqual([1]);
+  it("keeps undated flights in document order, after every dated one", () => {
+    const mixed = tripWithFlights(
+      leg(1, {}),
+      flight(2, "UA", 1, "2027-01-28"),
+      leg(3, { depart: {} }),
+      flight(4, "UA", 1, "2026-12-31"),
+    );
+    expect(ids(mixed, "flight")).toEqual([4, 2, 1, 3]);
+    expect(ids(mixed, "last flight")).toEqual([4, 2, 1, 3]);
   });
+
+  it.each(["0042", "42", "042"])(
+    "matches a flight number stored as 0042 when asked for %s",
+    (ref) => {
+      const padded = tripWithFlights(leg(1, { flightInfo: { number: "0042" } }));
+      expect(ids(padded, ref)).toEqual([1]);
+    },
+  );
 });

@@ -18,6 +18,12 @@ import { defined, nonEmpty } from "../guards.js";
 
 export type ResponseFormat = "concise" | "detailed";
 
+/** What a concise view has left out, so that it can say so. */
+class Omitted {
+  notes = 0;
+  items = 0;
+}
+
 export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat): string {
   if (trips.length === 0) return "No trips found in this account.";
 
@@ -25,7 +31,7 @@ export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat)
     return trips
       .map((t) => {
         const dates = t.startDate && t.endDate ? ` · ${t.startDate} → ${t.endDate}` : "";
-        const places = t.placeCount != null ? ` · ${String(t.placeCount)} places` : "";
+        const places = t.placeCount != null ? ` · ${counted(t.placeCount, "place")}` : "";
         return `• ${t.title}${dates}${places} [key: ${t.key}]`;
       })
       .join("\n");
@@ -49,27 +55,39 @@ export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat)
 }
 
 export function formatTrip(trip: TripPlan, format: ResponseFormat, dayFilter?: Section): string {
-  if (dayFilter) return formatDay(trip, dayFilter, format);
+  const omitted = new Omitted();
+  if (dayFilter) return formatDay(trip, dayFilter, format, omitted) + omittedNotice(omitted);
 
   const parts: string[] = [formatTripHeader(trip, format)];
 
   for (const section of trip.itinerary.sections) {
-    const rendered = renderSection(section, format);
+    const rendered = renderSection(section, format, omitted);
     if (rendered) parts.push("", rendered);
   }
 
-  return parts.join("\n");
+  return parts.join("\n") + omittedNotice(omitted);
 }
 
-function renderSection(section: Section, format: ResponseFormat): string | null {
+function omittedNotice({ notes, items }: Omitted): string {
+  const left = [
+    notes > 0 ? `the end of ${counted(notes, "note")} (marked …)` : "",
+    items > 0 ? counted(items, "checklist item") : "",
+  ].filter(Boolean);
+  if (left.length === 0) return "";
+  return `\n\n(This concise view left out ${left.join(" and ")}. Set response_format to "detailed" to see everything.)`;
+}
+
+function counted(n: number, noun: string): string {
+  return `${String(n)} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+function renderSection(section: Section, format: ResponseFormat, omitted: Omitted): string | null {
   if (section.mode === "dayPlan" && section.date) {
-    return renderDaySection(section, format);
+    return renderDaySection(section, format, omitted);
   }
 
   const sectionText = section.text ? trimNote(deltaToMarkdown(section.text)) : "";
-  const blockLines = blocksOf(section)
-    .map((b) => formatBlockLine(b, format))
-    .filter(Boolean) as string[];
+  const blockLines = formatBlockLines(blocksOf(section), format, omitted);
 
   if (!sectionText && blockLines.length === 0) return null;
 
@@ -83,13 +101,24 @@ function renderSection(section: Section, format: ResponseFormat): string | null 
   return parts.join("\n");
 }
 
-function renderDaySection(section: Section, format: ResponseFormat): string {
+function renderDaySection(section: Section, format: ResponseFormat, omitted: Omitted): string {
   const label = formatDayLabel(section);
-  if (section.blocks.length === 0) {
+  // Blank notes leave no line, so emptiness is judged on the lines
+  const lines = dayLines(section, format, omitted);
+  if (lines.length === 0) {
     return `📅 ${label}\n  (no plans)`;
   }
-  const lines = section.blocks.map((b) => formatBlockLine(b, format)).filter(Boolean) as string[];
   return `📅 ${label}\n${lines.map((l) => `  • ${l}`).join("\n")}`;
+}
+
+/** A day's own text, then its blocks. */
+function dayLines(section: Section, format: ResponseFormat, omitted: Omitted): string[] {
+  const own = section.text ? formatNoteBlock(section, format, omitted) : null;
+  return [...(own ? [own] : []), ...formatBlockLines(section.blocks, format, omitted)];
+}
+
+function formatBlockLines(blocks: Block[], format: ResponseFormat, omitted: Omitted): string[] {
+  return blocks.map((b) => formatBlockLine(b, format, omitted)).filter(Boolean) as string[];
 }
 
 // The parameter types below claim less than types.ts does: real trips are not
@@ -136,7 +165,7 @@ function sectionDefaultHeading(section: Section): string {
 
 function formatTripHeader(trip: TripPlan, format: ResponseFormat): string {
   const dates = `${trip.startDate} → ${trip.endDate}`;
-  const base = `${trip.title} · ${dates} · ${String(trip.days)} days · ${String(trip.placeCount)} places`;
+  const base = `${trip.title} · ${dates} · ${counted(trip.days, "day")} · ${counted(trip.placeCount, "place")}`;
   if (format === "concise") return base;
 
   const extras: string[] = [
@@ -151,13 +180,18 @@ function formatTripHeader(trip: TripPlan, format: ResponseFormat): string {
   return extras.join("\n");
 }
 
-function formatDay(trip: TripPlan, section: Section, format: ResponseFormat): string {
+function formatDay(
+  trip: TripPlan,
+  section: Section,
+  format: ResponseFormat,
+  omitted: Omitted,
+): string {
   const label = formatDayLabel(section);
   const header = `${trip.title} — ${label}`;
-  if (section.blocks.length === 0) {
+  const lines = dayLines(section, format, omitted);
+  if (lines.length === 0) {
     return `${header}\n(no plans for this day yet)`;
   }
-  const lines = section.blocks.map((b) => formatBlockLine(b, format)).filter(Boolean) as string[];
   return `${header}\n${lines.map((l) => `• ${l}`).join("\n")}`;
 }
 
@@ -165,23 +199,27 @@ function formatDay(trip: TripPlan, section: Section, format: ResponseFormat): st
  * Renders any block as a single line. Never throws on unknown shapes —
  * falls back to a best-effort description.
  */
-export function formatBlockLine(block: Block, format: ResponseFormat): string | null {
+export function formatBlockLine(
+  block: Block,
+  format: ResponseFormat,
+  omitted = new Omitted(),
+): string | null {
   try {
     switch (block.type) {
       case "place":
-        return formatPlaceBlock(block as PlaceBlock, format);
+        return formatPlaceBlock(block as PlaceBlock, format, omitted);
       case "note":
-        return formatNoteBlock(block as NoteBlock, format);
+        return formatNoteBlock(block as NoteBlock, format, omitted);
       case "checklist":
-        return formatChecklistBlock(block as ChecklistBlock, format);
+        return formatChecklistBlock(block as ChecklistBlock, format, omitted);
       case "flight":
-        return formatFlightBlock(block as FlightBlock, format);
+        return formatFlightBlock(block as FlightBlock, format, omitted);
       case "train":
       case "ferry":
       case "bus":
-        return formatTransitBlock(block as TransitBlock, format);
+        return formatTransitBlock(block as TransitBlock, format, omitted);
       case "rentalCar":
-        return formatRentalCarBlock(block as RentalCarBlock, format);
+        return formatRentalCarBlock(block as RentalCarBlock, format, omitted);
       default:
         return formatUnknownBlock(block);
     }
@@ -193,36 +231,35 @@ export function formatBlockLine(block: Block, format: ResponseFormat): string | 
 function formatPlaceBlock(
   block: Omit<PlaceBlock, "place"> & { place?: PlaceData },
   format: ResponseFormat,
+  omitted: Omitted,
 ): string | null {
-  const p = block.place;
-  if (!p?.name) return null;
+  const noteMarkdown = trimNote(deltaToMarkdown(block.text));
+  const inlineNote = noteMarkdown.replace(/\s+/g, " ").trim();
+  const hasNote = inlineNote.length > 0;
+  // A place with no name is listed only for the note on it
+  const p: Partial<PlaceData> = block.place ?? {};
+  const name = nonEmpty(p.name) ?? (hasNote ? "(unnamed place)" : "");
+  if (!name) return null;
 
   const time = block.startTime
     ? `${formatTime(block.startTime)}${block.endTime ? `–${formatTime(block.endTime)}` : ""} `
     : "";
 
-  const noteMarkdown = trimNote(deltaToMarkdown(block.text));
-  const inlineNote = noteMarkdown.replace(/\s+/g, " ").trim();
-  const hasNote = inlineNote.length > 0;
-
   if (format === "concise") {
     const rating = p.rating ? ` ★${String(p.rating)}` : "";
-    const hotel = block.hotel?.checkIn
-      ? ` (check-in ${block.hotel.checkIn}, out ${String(block.hotel.checkOut)})`
-      : "";
-    const note = hasNote
-      ? `\n    📝 ${inlineNote.length > 120 ? `${inlineNote.slice(0, 117)}…` : inlineNote}`
-      : "";
-    return `${time}${p.name}${rating}${hotel}${note}`;
+    const stay = stayDates(block, "out").join(", ");
+    const hotel = stay ? ` (${stay})` : "";
+    const note = hasNote ? `\n    📝 ${shorten(inlineNote, 120, omitted)}` : "";
+    return `${time}${name}${rating}${hotel}${note}`;
   }
 
-  const parts = [`${time}${p.name}`];
+  const parts = [`${time}${name}`];
   if (p.rating) parts.push(`★${String(p.rating)} (${String(p.user_ratings_total ?? 0)} reviews)`);
   if (p.types?.length) parts.push(`[${p.types.slice(0, 3).join(", ")}]`);
   if (p.formatted_address) parts.push(p.formatted_address);
   if (p.international_phone_number) parts.push(p.international_phone_number);
-  if (block.hotel?.checkIn)
-    parts.push(`check-in ${block.hotel.checkIn} → check-out ${String(block.hotel.checkOut)}`);
+  const stay = stayDates(block, "check-out").join(" → ");
+  if (stay) parts.push(stay);
   if (block.hotel?.confirmationNumber) parts.push(`conf. ${block.hotel.confirmationNumber}`);
   if (hasNote) {
     parts.push(`📝 ${indentLines(noteMarkdown)}`);
@@ -230,13 +267,32 @@ function formatPlaceBlock(
   return parts.join(" · ");
 }
 
-function formatNoteBlock(block: NoteBlock, format: ResponseFormat): string | null {
+/** A hotel's dates, either of which Wanderlog may leave unset. */
+function stayDates({ hotel }: { hotel?: PlaceBlock["hotel"] }, out: string): string[] {
+  return [
+    hotel?.checkIn ? `check-in ${hotel.checkIn}` : "",
+    hotel?.checkOut ? `${out} ${hotel.checkOut}` : "",
+  ].filter(Boolean);
+}
+
+/** Cuts at a grapheme boundary, so that no emoji is split, and counts the cut. */
+function shorten(text: string, limit: number, omitted: Omitted): string {
+  if (text.length <= limit) return text;
+  omitted.notes++;
+  const at = limit - 3;
+  const boundary = defined(new Intl.Segmenter().segment(text).containing(at)).index;
+  return `${text.slice(0, boundary)}…`;
+}
+
+function formatNoteBlock(
+  block: { text?: NoteBlock["text"] },
+  format: ResponseFormat,
+  omitted: Omitted,
+): string | null {
   const text = trimNote(deltaToMarkdown(block.text));
   if (!text) return null;
   if (format === "concise") {
-    const oneLine = text.replace(/\s+/g, " ");
-    const truncated = oneLine.length > 200 ? `${oneLine.slice(0, 197)}…` : oneLine;
-    return `📝 ${truncated}`;
+    return `📝 ${shorten(text.replace(/\s+/g, " "), 200, omitted)}`;
   }
   return `📝 ${indentLines(text)}`;
 }
@@ -257,6 +313,7 @@ function indentLines(text: string): string {
 function formatChecklistBlock(
   block: Omit<ChecklistBlock, "items"> & { items?: ChecklistItem[] },
   format: ResponseFormat,
+  omitted: Omitted,
 ): string | null {
   const items = block.items ?? [];
   if (items.length === 0 && !block.title) return null;
@@ -265,6 +322,7 @@ function formatChecklistBlock(
 
   if (format === "concise") {
     const checked = items.filter((i) => i.checked).length;
+    omitted.items += Math.max(items.length - 5, 0);
     const itemPreviews = items.slice(0, 5).map((i) => {
       const mark = i.checked ? "[x]" : "[ ]";
       const text = deltaToMarkdown(i.text).replace(/\s+/g, " ").trim();
@@ -285,7 +343,7 @@ function formatChecklistBlock(
   return `☑ ${titlePrefix}${progress}\n${lines.join("\n")}`;
 }
 
-function formatFlightBlock(block: FlightBlock, format: ResponseFormat): string {
+function formatFlightBlock(block: FlightBlock, format: ResponseFormat, omitted: Omitted): string {
   const airline = block.flightInfo?.airline?.iata ?? block.flightInfo?.airline?.name ?? "";
   const number = block.flightInfo?.number != null ? String(block.flightInfo.number) : "";
   const flightLabel = [airline, number].filter(Boolean).join(" ").trim() || "Flight";
@@ -297,7 +355,7 @@ function formatFlightBlock(block: FlightBlock, format: ResponseFormat): string {
   const note = deltaToMarkdown(block.text).replace(/\s+/g, " ").trim();
 
   if (format === "concise") {
-    const noteLine = note ? `\n    📝 ${note.length > 120 ? `${note.slice(0, 117)}…` : note}` : "";
+    const noteLine = note ? `\n    📝 ${shorten(note, 120, omitted)}` : "";
     return `✈ ${flightLabel} · ${from} → ${to}${departDate ? ` · ${departDate}${departTime}` : ""}${noteLine}`;
   }
   const parts = [
@@ -313,7 +371,7 @@ function formatFlightBlock(block: FlightBlock, format: ResponseFormat): string {
 
 const TRANSIT_ICON: Record<TransitBlock["type"], string> = { train: "🚆", ferry: "⛴", bus: "🚌" };
 
-function formatTransitBlock(block: TransitBlock, format: ResponseFormat): string {
+function formatTransitBlock(block: TransitBlock, format: ResponseFormat, omitted: Omitted): string {
   const icon = TRANSIT_ICON[block.type];
   const carrier = block.carrier ?? block.type;
   const from = block.depart?.place?.name ?? "?";
@@ -323,7 +381,7 @@ function formatTransitBlock(block: TransitBlock, format: ResponseFormat): string
   const note = deltaToMarkdown(block.text).replace(/\s+/g, " ").trim();
 
   if (format === "concise") {
-    const noteLine = note ? `\n    📝 ${note.length > 120 ? `${note.slice(0, 117)}…` : note}` : "";
+    const noteLine = note ? `\n    📝 ${shorten(note, 120, omitted)}` : "";
     return `${icon} ${carrier} · ${from} → ${to}${departDate ? ` · ${departDate}${departTime}` : ""}${noteLine}`;
   }
   const parts = [
@@ -337,7 +395,12 @@ function formatTransitBlock(block: TransitBlock, format: ResponseFormat): string
   return parts.join(" · ");
 }
 
-function formatRentalCarBlock(block: RentalCarBlock, format: ResponseFormat): string {
+function formatRentalCarBlock(
+  block: RentalCarBlock,
+  format: ResponseFormat,
+  omitted: Omitted,
+): string {
+  const note = deltaToMarkdown(block.text).replace(/\s+/g, " ").trim();
   const pickPlace = block.pickUp?.place?.name ?? "?";
   const dropPlace = block.dropOff?.place?.name ?? "?";
   const pick =
@@ -346,7 +409,8 @@ function formatRentalCarBlock(block: RentalCarBlock, format: ResponseFormat): st
     `${block.dropOff?.date ?? ""}${block.dropOff?.time ? ` ${block.dropOff.time}` : ""}`.trim();
 
   if (format === "concise") {
-    return `🚗 ${pickPlace} → ${dropPlace}${pick ? ` · ${pick} → ${drop}` : ""}`;
+    const noteLine = note ? `\n    📝 ${shorten(note, 120, omitted)}` : "";
+    return `🚗 ${pickPlace} → ${dropPlace}${pick ? ` · ${pick} → ${drop}` : ""}${noteLine}`;
   }
   const parts = [
     `🚗 pick-up ${pickPlace}${pick ? ` ${pick}` : ""}`,
@@ -354,6 +418,7 @@ function formatRentalCarBlock(block: RentalCarBlock, format: ResponseFormat): st
   ];
   if (block.confirmationNumber) parts.push(`conf. ${block.confirmationNumber}`);
   if (block.travelerNames?.length) parts.push(`pax: ${block.travelerNames.join(", ")}`);
+  if (note) parts.push(`📝 ${note}`);
   return parts.join(" · ");
 }
 

@@ -288,8 +288,7 @@ describe("place lines", () => {
     ],
   ]);
 
-  it.fails("omits a missing check-out date rather than printing null", () => {
-    // BUG: checkOut is nullable but is interpolated unchecked.
+  it("omits a missing check-out date rather than printing null", () => {
     const block = asBlock(place({}, { hotel: { checkIn: "2026-05-03", checkOut: null } }));
     expect(formatBlockLine(block, "concise")).not.toContain("null");
   });
@@ -488,13 +487,12 @@ describe("a flight with a blank airline name", () => {
 });
 
 describe("truncated notes", () => {
-  it.fails.each([
+  it.each([
     ["place", 116, { type: "place", place: { name: "Pier" } }],
     ["note", 196, { type: "note" }],
     ["flight", 116, { type: "flight" }],
     ["train", 116, { type: "train" }],
   ])("keeps an emoji whole on a %s line", (_name, before, block) => {
-    // BUG: slice() cuts between the emoji's two UTF-16 halves.
     const text = rich(`${x(before)}😀${x(10)}`);
     expect(formatBlockLine(asBlock({ ...block, text }), "concise")).not.toMatch(/\p{Surrogate}/u);
   });
@@ -705,17 +703,116 @@ describe("formatTrip – whole output", () => {
     expect(formatTrip(tripOf([]), "concise", filtered as Section)).toBe(expected);
   });
 
-  it.fails("says so in the whole-trip view too", () => {
-    // BUG: as below, the day is left as a bare header.
+  it("says so in the whole-trip view too", () => {
     const trip = tripOf([day("2026-05-03", { blocks: [blankNote] })]);
     expect(formatTrip(trip, "concise")).toBe(`${header}\n\n📅 Sun May 3\n  (no plans)`);
   });
 
-  it.fails("says a day holding only blank notes has no plans", () => {
-    // BUG: emptiness is judged before blank blocks are dropped, leaving a bare header.
+  it("says a day holding only blank notes has no plans", () => {
     const only = day("2026-05-03", { blocks: [blankNote] }) as Section;
     expect(formatTrip(tripOf([]), "concise", only)).toBe(
       "T — Sun May 3\n(no plans for this day yet)",
     );
+  });
+});
+
+describe("what a concise view leaves out", () => {
+  const trip = (blocks: object[], over: object = {}) =>
+    ({
+      title: "T",
+      startDate: "2026-05-03",
+      endDate: "2026-05-03",
+      days: 1,
+      placeCount: 1,
+      itinerary: { sections: [{ mode: "placeList", type: "normal", heading: "L", blocks }] },
+      ...over,
+    }) as unknown as TripPlan;
+  const items = (n: number) => ({
+    type: "checklist",
+    items: Array.from({ length: n }, () => ({ text: rich("a") })),
+  });
+  const note = (text: string) => ({ type: "note", text: rich(text) });
+  const advice = ' Set response_format to "detailed" to see everything.)';
+
+  it("shows a rental car's note, a day's own text and the note on a place with no name", () => {
+    const day = {
+      mode: "dayPlan",
+      type: "normal",
+      heading: "",
+      date: "2026-05-03",
+      text: rich("day text"),
+      blocks: [
+        { type: "rentalCar", text: rich("car note") },
+        { type: "place", place: {}, text: rich("unnamed note") },
+        { type: "place", place: {} },
+        { type: "place" },
+      ],
+    };
+    const all = trip([], { itinerary: { sections: [day] } });
+    for (const format of ["concise", "detailed"] as const) {
+      for (const text of [formatTrip(all, format), formatTrip(all, format, day as never)]) {
+        expect(text).toContain("📝 day text");
+        expect(text).toContain("car note");
+        expect(text).toContain("(unnamed place)");
+        expect(text).toContain("unnamed note");
+        expect(text.match(/unnamed place/g)).toHaveLength(1);
+      }
+    }
+  });
+
+  it("puts a rental car's note on one line in the concise view", () => {
+    const blocks = [{ type: "rentalCar", text: rich("a  b\nc") }];
+    expect(formatTrip(trip(blocks), "concise")).toContain("📝 a b c");
+  });
+
+  it("says when it cut a rental car's note or a day's own text", () => {
+    const day = {
+      mode: "dayPlan",
+      type: "normal",
+      heading: "",
+      date: "2026-05-03",
+      text: rich(x(201)),
+      blocks: [{ type: "rentalCar", text: rich(x(121)) }],
+    };
+    const all = trip([], { itinerary: { sections: [day] } });
+    expect(formatTrip(all, "concise")).toContain("the end of 2 notes");
+    expect(formatTrip(all, "detailed")).toContain(x(201));
+    expect(formatTrip(all, "detailed")).toContain(x(121));
+  });
+
+  it.each<[string, object[], string]>([
+    ["one note", [note(x(201))], "the end of 1 note (marked …)"],
+    ["one checklist item", [items(6)], "1 checklist item"],
+    [
+      "both",
+      [note(x(201)), note(x(201)), items(8)],
+      "the end of 2 notes (marked …) and 3 checklist items",
+    ],
+  ])("is said for %s", (_name, blocks, left) => {
+    const notice = `\n\n(This concise view left out ${left}.${advice}`;
+    expect(formatTrip(trip(blocks), "concise").endsWith(notice)).toBe(true);
+    expect(formatTrip(trip(blocks), "detailed")).not.toContain("left out");
+  });
+
+  it("is not said when everything fits", () => {
+    expect(formatTrip(trip([note(x(200)), items(5)]), "concise")).not.toContain("left out");
+  });
+
+  it("counts one day and one place in the singular", () => {
+    expect(formatTrip(trip([]), "concise")).toBe("T · 2026-05-03 → 2026-05-03 · 1 day · 1 place");
+  });
+
+  it.each<[string, object, string, string]>([
+    ["only a check-in", { checkIn: "2026-05-03" }, "(check-in 2026-05-03)", "check-in 2026-05-03"],
+    ["only a check-out", { checkOut: "2026-05-04" }, "(out 2026-05-04)", "check-out 2026-05-04"],
+  ])("shows a hotel with %s", (_name, hotel, concise, detailed) => {
+    const block = { type: "place", place: { name: "Inn" }, hotel } as unknown as Block;
+    expect(formatBlockLine(block, "concise")).toBe(`Inn ${concise}`);
+    expect(formatBlockLine(block, "detailed")).toBe(`Inn · ${detailed}`);
+  });
+
+  it("keeps a flag whole where the cut would fall inside it", () => {
+    const line = formatBlockLine({ ...note(`${x(195)}🇵🇹${x(10)}`) } as unknown as Block, "concise");
+    expect(line).toBe(`📝 ${x(195)}…`);
   });
 });

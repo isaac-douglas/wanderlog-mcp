@@ -6,7 +6,7 @@ import { isPlaceBlock, type TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
 import { must } from "../support/must.ts";
 import { failure, reply, success, toolContext } from "../support/tool-context.ts";
-import { blocksOf, lisbonTrip, noteBlock, S } from "../support/trips.ts";
+import { blocksOf, lisbonTrip, S } from "../support/trips.ts";
 
 function makeTrip(): TripPlan {
   const trip = structuredClone(checklistTrip);
@@ -300,12 +300,6 @@ describe("move_place replies and ops", () => {
     expect(submitted).toEqual([]);
   });
 
-  const hotelNote = () => {
-    const trip = lisbonTrip();
-    must(trip.itinerary.sections[S.hotels]).blocks = [noteBlock(900, "n\n")];
-    return trip;
-  };
-
   it.each<[string, Parameters<typeof move>[0], TripPlan, string]>([
     [
       "an unknown place",
@@ -321,9 +315,9 @@ describe("move_place replies and ops", () => {
     ],
     [
       "a block that is not a place",
-      { place_ref: "the hotel", target_day: "day 1" },
-      hotelNote(),
-      '"the hotel" identifies a note block, not a place.',
+      { place_ref: "the flight", target_day: "day 1" },
+      lisbonTrip(),
+      '"the flight" identifies a flight block, not a place.',
     ],
     [
       "a position past a full list",

@@ -302,8 +302,7 @@ describe("markdownToDelta – exact parses", () => {
     expect(markdownToDelta(markdown)).toEqual(ops);
   });
 
-  it.fails("reads bold opening an italic run", () => {
-    // BUG: "***a** b*" comes out as bold "*a" followed by a literal " b*".
+  it("reads bold opening an italic run", () => {
     expect(markdownToDelta("***a** b*")).toEqual([t("a", "italic", "bold"), t(" b", "italic")]);
   });
 
@@ -366,8 +365,7 @@ describe("deltaPlainText", () => {
 });
 
 describe("composeDelta – degenerate ops", () => {
-  it.fails("emits no empty op for a retain left in a stored document", () => {
-    // BUG: the retain comes out as { insert: undefined }.
+  it("emits no empty op for a retain left in a stored document", () => {
     const result = composeDelta([{ insert: "a" }, { retain: 2 }], []);
     expect(result.every((op) => op.insert !== undefined || op.retain !== undefined)).toBe(true);
   });
@@ -378,25 +376,23 @@ describe("composeDelta – degenerate ops", () => {
       { insert: { image: "x" } },
     ]);
     expect(composeDelta([], [{ insert: "" }])).toStrictEqual([]);
+    expect(composeDelta([{ insert: "" }], [])).toStrictEqual([]);
     expect(composeDelta([{ insert: "a" }], [{}])).toStrictEqual([{ insert: "a" }]);
   });
 });
 
-describe("round trips that lose text or formatting", () => {
-  it.fails("keeps a struck tilde struck", () => {
-    // BUG: the tilde merges with the ~~ markers, so "~~~~~" reads back as literal text.
+describe("round trips that once lost text or formatting", () => {
+  it("keeps a struck tilde struck", () => {
     const ops = [{ insert: "~", attributes: { strike: true } }];
     expect(markdownToDelta(deltaToMarkdown({ ops }))).toEqual(ops);
   });
 
-  it.fails("reads back italic that ends a bold run in mid-word", () => {
-    // BUG: "**a*b***" is not parsed as bold containing italic.
+  it("reads back italic that ends a bold run in mid-word", () => {
     const ops = [t("a", "bold"), t("b", "bold", "italic")];
     expect(markdownToDelta(deltaToMarkdown({ ops }))).toEqual(ops);
   });
 
-  it.fails("reads back italic ending in an asterisk next to a word", () => {
-    // BUG: the closing * after an escaped \* is rejected, so both markers become text.
+  it("reads back italic ending in an asterisk next to a word", () => {
     const ops = [t("*", "italic"), t("a")];
     expect(markdownToDelta(deltaToMarkdown({ ops }))).toEqual(ops);
   });
@@ -475,5 +471,149 @@ describe("the Markdown hint given to agents", () => {
     expect(markdownToDelta(must(example)[0])).toEqual([
       { insert: format, attributes: { [format]: true } },
     ]);
+  });
+});
+
+describe("stars, tildes and links inside formatting", () => {
+  const wiki = "https://en.wikipedia.org/wiki/Alfama_(Lisbon)";
+
+  it.each([
+    ["bold", "**"],
+    ["strike", "~~"],
+    ["underline", "<u>", "</u>"],
+  ])("leaves %s markers as text where the text is %s already", (format, marker, close = marker) => {
+    const url = "http://a.io";
+    expect(markdownToDelta(`${marker}[${marker}x${close}](${url})${close}`)).toStrictEqual([
+      { insert: `${marker}x${close}`, attributes: { [format]: true, link: url } },
+    ]);
+  });
+
+  it.each<[string, object[]]>([
+    ["***a** b*", [t("a", "italic", "bold"), t(" b", "italic")]],
+    ["**a*b***", [t("a", "bold"), t("b", "bold", "italic")]],
+    ["***a***", [t("a", "bold", "italic")]],
+    ["**a * b***", [t("a * b", "bold"), t("*")]],
+    ["**a***", [t("a", "bold"), t("*")]],
+    [`_[Alfama](${wiki})_`, [{ insert: "Alfama", attributes: { italic: true, link: wiki } }]],
+    ["*a\\\\*", [t("a\\", "italic")]],
+    ["**a \\* b***", [t("a * b", "bold"), t("*")]],
+    ["**a *b c***", [t("a ", "bold"), t("b c", "bold", "italic")]],
+    ["***a*** b*", [t("a", "bold", "italic"), t(" b*")]],
+    ["***a* b**", [t("a", "bold", "italic"), t(" b", "bold")]],
+  ])("reads %j", (markdown, ops) => {
+    expect(markdownToDelta(markdown)).toEqual(ops);
+  });
+
+  it("writes italic around an underscored URL with stars, which its underscore cannot close", () => {
+    const ops = [{ insert: wiki, attributes: { italic: true, link: wiki } }];
+    const markdown = deltaToMarkdown({ ops });
+    expect(markdown).toBe(`*${wiki}*`);
+    expect(markdownToDelta(markdown)).toEqual(ops);
+  });
+
+  it("does the same for a plain http URL", () => {
+    const url = "http://a.io/x_(y)";
+    const ops = [{ insert: url, attributes: { italic: true, link: url } }];
+    expect(deltaToMarkdown({ ops })).toBe(`*${url}*`);
+  });
+
+  const url = "https://a.io/_x_";
+  const label = "https://a.io/\\_x\\_";
+  const linked = (text: string) => ({ insert: text, attributes: { link: text } });
+
+  it.each([
+    ["", "", url],
+    ["(", ")", `(${url})`],
+    ["see ", ".", `see ${url}.`],
+    ["Map:", "", `Map:[${label}](${url})`],
+    ["", "x", `[${label}](${url})x`],
+    ["", ".x", `[${label}](${url}).x`],
+    ["a(", ")", `a(${url})`],
+    ["", ".)", `${url}.)`],
+  ])("writes a URL after %j and before %j so that it reads back", (before, after, markdown) => {
+    const ops = [{ insert: before }, linked(url), { insert: after }].filter((op) => op.insert);
+    expect(deltaToMarkdown({ ops })).toBe(markdown);
+    expect(markdownToDelta(markdown)).toStrictEqual(ops);
+  });
+
+  it.each(["https://a.io/x.", "https://a.io/a b", "https://a.io/a\\b", "mailto:a@b.io"])(
+    "brackets %j, which would not read back bare",
+    (link) => {
+      expect(deltaToMarkdown({ ops: [linked(link)] })).toMatch(/^\[.*\]\(/);
+    },
+  );
+
+  const other = "https://b.io";
+  const link = (text: string, to = other) => ({ insert: text, attributes: { link: to } });
+
+  it.each<[string, object[], string]>([
+    ["a link labelled with another URL", [link(url)], `[${label}](${other})`],
+    ["a URL after a link", [link("a "), linked(url)], `[a ](${other})[${label}](${url})`],
+    ["a URL before a link", [linked(url), link(" a")], `[${label}](${url})[ a](${other})`],
+    [
+      "a bold URL before a bold full stop",
+      [
+        { insert: url, attributes: { link: url, bold: true } },
+        { insert: ".", attributes: { bold: true } },
+      ],
+      `**${url}.**`,
+    ],
+    [
+      "a URL, a full stop and more in bold",
+      [linked(url), { insert: "." }, { insert: " b", attributes: { bold: true } }],
+      `${url}. **b**`,
+    ],
+  ])("writes %s", (_name, ops, markdown) => {
+    expect(deltaToMarkdown({ ops })).toBe(markdown);
+  });
+
+  it("ends a bare URL before the escape of what follows it", () => {
+    const markdown = deltaToMarkdown({
+      ops: [{ insert: "[see " }, linked("https://a.io/x"), { insert: "]" }],
+    });
+    expect(markdownToDelta(markdown)).toStrictEqual([
+      { insert: "[see " },
+      linked("https://a.io/x"),
+      { insert: "]" },
+    ]);
+  });
+
+  // Seeded, so that a failure repeats. Formatted text is trimmed: markers cannot wrap whitespace
+  it("reads back every line of formatted text as it was written", () => {
+    let seed = 20261223;
+    const random = (below: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % below;
+    };
+    const alphabet = "ab1 *_~[]()<>u/\\-.";
+    const formats = ["bold", "italic", "strike", "underline"];
+    const chars = (ops: { insert?: unknown; attributes?: object | undefined }[]) =>
+      ops.flatMap((op) =>
+        Array.from(String(op.insert), (ch) => [ch, Object.keys(op.attributes ?? {}).sort()]),
+      );
+    for (let run = 0; run < 3000; run++) {
+      const ops: { insert: string; attributes?: Record<string, unknown> }[] = [];
+      for (let segment = 1 + random(3); segment > 0; segment--) {
+        let text = Array.from(
+          { length: 1 + random(4) },
+          () => alphabet[random(alphabet.length)],
+        ).join("");
+        const attributes: Record<string, unknown> = {};
+        for (const format of formats) if (random(4) === 0) attributes[format] = true;
+        if (random(6) === 0) attributes["link"] = wiki;
+        // A URL as its own label, which may be written bare
+        if (random(8) === 0) {
+          text = url;
+          attributes["link"] = url;
+        }
+        if (Object.keys(attributes).length > 0) text = text.trim();
+        if (text) ops.push({ insert: text, attributes });
+      }
+      if (random(2) === 0) {
+        ops.push({ insert: "\n", attributes: { list: random(2) === 0 ? "bullet" : "ordered" } });
+      }
+      const markdown = deltaToMarkdown({ ops });
+      expect(chars(markdownToDelta(markdown)), markdown).toEqual(chars(ops));
+    }
   });
 });
