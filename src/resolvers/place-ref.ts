@@ -192,11 +192,9 @@ function matchPlaceWords(trip: TripPlan, ref: string): PlaceRefMatch[] {
   return matchNames(trip, (name) => holdsWords(name, ref));
 }
 
+// A place with no name is never hit, since no reference is empty
 function matchNames(trip: TripPlan, hit: (name: string) => boolean): PlaceRefMatch[] {
-  return matchBlocks(trip, (block) => {
-    const name = isPlaceBlock(block) ? placeName(block) : "";
-    return name !== "" && hit(name);
-  });
+  return matchBlocks(trip, (block) => isPlaceBlock(block) && hit(placeName(block)));
 }
 
 // Real trips are not guaranteed to name every place
