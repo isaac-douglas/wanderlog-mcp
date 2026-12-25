@@ -51,25 +51,24 @@ export function holdsWords(text: string, ref: string): boolean {
  */
 export function isBookedAs(block: Block, ref: string): boolean {
   if (isFlightBlock(block)) {
-    const city = (name: string | undefined) => ({ place: { name: name ?? "", place_id: "" } });
     const { depart, arrive } = block;
     return (
-      isFlownAs(block, ref) ||
-      isRoute(ref, city(depart?.airport?.cityName), city(arrive?.airport?.cityName))
+      isFlownAs(block, ref) || isRoute(ref, depart?.airport?.cityName, arrive?.airport?.cityName)
     );
   }
   if (isTransitBlock(block)) {
-    const named = block.carrier && holdsWords(normalize(`${block.carrier} ${block.type}`), ref);
-    return Boolean(named) || isRoute(ref, block.depart, block.arrive);
+    const { carrier, type, depart, arrive } = block;
+    const named = carrier && holdsWords(normalize(`${carrier} ${type}`), ref);
+    return Boolean(named) || isRoute(ref, depart?.place?.name, arrive?.place?.name);
   }
   if (block.type !== "rentalCar") return false;
   const { pickUp, dropOff } = block as RentalCarBlock;
-  return isRoute(ref, pickUp, dropOff);
+  return isRoute(ref, pickUp?.place?.name, dropOff?.place?.name);
 }
 
-function isRoute(ref: string, from: TransitBlock["depart"], to: TransitBlock["arrive"]): boolean {
-  const start = normalize(from?.place?.name ?? "");
-  const end = normalize(to?.place?.name ?? "");
+function isRoute(ref: string, from: string | undefined, to: string | undefined): boolean {
+  const start = normalize(from ?? "");
+  const end = normalize(to ?? "");
   // Every "to" may be the one between the two names
   return [...ref.matchAll(/→|>| to /g)].some(({ 0: mark, index }) => {
     const left = ref.slice(0, index).trim();

@@ -73,6 +73,11 @@ describe("a flight's cities, label and twins", () => {
     );
   });
 
+  it("finds no route for a rental car with no place to drop it off", () => {
+    const car = { id: 1, type: "rentalCar", pickUp: { place: { name: "Faro" } }, dropOff: {} };
+    expect(isBookedAs(car as unknown as Block, "faro to lagos")).toBe(false);
+  });
+
   it("leaves 'flight' alone inside an airline's name", () => {
     const block = flight({ flightInfo: { airline: { name: "Red flight " }, number: 5 } });
     expect(describeBlock(block)).toBe("flight Red flight  5 ? → ?");
