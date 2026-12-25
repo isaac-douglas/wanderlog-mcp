@@ -6,7 +6,7 @@ import type { Block, TripPlan } from "../../../src/types.ts";
 import { startWorld, type World } from "../../support/harness.ts";
 import type { Component } from "../../support/json0-document.ts";
 import { must } from "../../support/must.ts";
-import { KEY, lisbonTrip, noteBlock, S } from "../../support/trips.ts";
+import { KEY, lisbonTrip, noteBlock, placeBlock, S } from "../../support/trips.ts";
 
 const FIRST = Number(process.env["RANDOM_SEED"] ?? 1);
 const RUNS = Number(process.env["RANDOM_RUNS"] ?? 40);
@@ -39,6 +39,11 @@ function seeded(below: (n: number) => number): TripPlan {
   for (let id = 1000; id < 1008; id++) {
     const { section } = must(PLACES[below(PLACES.length)]);
     must(trip.itinerary.sections[section]).blocks.push(note(id));
+  }
+  // The same name in several lists and days: an ordinal must count in the destination alone
+  for (let id = 500; id < 508; id++) {
+    const { section } = must(PLACES[1 + below(PLACES.length - 1)]);
+    must(trip.itinerary.sections[section]).blocks.push(placeBlock(id, "Starbucks"));
   }
   return trip;
 }
@@ -81,14 +86,27 @@ async function run(w: World, seed: number): Promise<number> {
       return [{ p: [...path, below(list.length + 1)], li }];
     };
 
-    w.fake.beforeNextOp(() => {
-      w.fake.editAsOtherClient(KEY, others());
-    });
+    // Sometimes beside the n-th Starbucks of the destination, with nobody else editing
+    const there = must(doc().itinerary.sections[to.section]).blocks;
+    const cafes = there.filter((block) => block.id >= 500 && block.id < 508);
+    const nth = below(cafes.length + 1);
+    const anchor = cafes[nth];
+    const side = below(2) === 0 ? "before" : "after";
+    const alone = anchor !== undefined && below(2) === 0;
+    if (!alone) {
+      w.fake.beforeNextOp(() => {
+        w.fake.editAsOtherClient(KEY, others());
+      });
+    }
     const result = await w.call("wanderlog_move_block", {
       trip_key: KEY,
       block: `q${String(moved)}q`,
       ...to.to,
-      ...(below(2) === 0 ? {} : { position: 1 + below(3) }),
+      ...(alone
+        ? { [side]: `${String(nth + 1)}th Starbucks` }
+        : below(2) === 0
+          ? {}
+          : { position: 1 + below(3) }),
     });
     await w.fake.flush();
     // A position past the end, or one where it already is, sends nothing
@@ -96,13 +114,15 @@ async function run(w: World, seed: number): Promise<number> {
 
     // Across lists the block is either there or the call failed for a reason given beforehand
     if (result.isError) expect(result.text).toContain("is outside");
+    if (alone) expect(result.isError, result.text).toBe(false);
     if (!result.isError) {
       moves++;
-      const list = must(doc().itinerary.sections[to.section]).blocks;
-      expect(
-        list.map((block) => block.id),
-        result.text,
-      ).toContain(moved);
+      const order = must(doc().itinerary.sections[to.section]).blocks.map((block) => block.id);
+      expect(order, result.text).toContain(moved);
+      if (alone) {
+        const gap = order.indexOf(anchor.id) - order.indexOf(moved);
+        expect(gap, result.text).toBe(side === "before" ? 1 : -1);
+      }
     }
     expect(byId(blocks(doc())), result.text).toEqual(byId([...expected.values()]));
   }

@@ -191,7 +191,11 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
         ) as ChecklistBlock;
         const blockId = block.id;
         await submit([{ p: [...path, target.itemIndex], ld: block.items[target.itemIndex] }]);
-        const left = checklistText(defined(findBlockById(entry.snapshot, blockId)).block);
+        const after = defined(findBlockById(entry.snapshot, blockId)).block as ChecklistBlock;
+        const left =
+          after.items.length === 0 && !after.title
+            ? "(no items). The checklist has no items or title left, so wanderlog_get_trip shows nothing for it and no tool can name it; it can be deleted on wanderlog.com."
+            : checklistText(after);
         return {
           response: textResult(
             `Removed "${flat(target.itemText)}" from the checklist in ${target.location} of "${trip.title}". It now reads: ${left}`,

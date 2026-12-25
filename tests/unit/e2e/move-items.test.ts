@@ -128,7 +128,6 @@ describe("what a booking or an unknown block is called", () => {
     ["the flight", { type: "flight" }, "flight"],
     ["the flight", { type: "flight", flightInfo: { number: 7 } }, "7 flight"],
     ["the rental car", { type: "rentalCar" }, "rental car"],
-    ["the hotel", { type: "checklist", items: [] }, "checklist block"],
     ["the hotel", { type: "mystery" }, "mystery block"],
   ])("%s as %j", async (ref, block, name) => {
     const trip = lisbonTrip();

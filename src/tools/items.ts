@@ -103,6 +103,18 @@ function candidatesFor(trip: TripPlan, ref: string): PlaceRefMatch[] {
 }
 
 /**
+ * Everything `ref` names, in the whole trip or in one section of it. The others are
+ * emptied rather than dropped, so that ordinals count only there and days resolve.
+ */
+export function matchesFor(trip: TripPlan, ref: string, sectionId?: number): PlaceRefMatch[] {
+  if (sectionId === undefined) return candidatesFor(trip, ref);
+  const sections = trip.itinerary.sections.map((s) =>
+    s.id === sectionId ? s : { ...s, blocks: [] },
+  );
+  return candidatesFor({ ...trip, itinerary: { ...trip.itinerary, sections } }, ref);
+}
+
+/**
  * The one item `ref` names, among those of `sectionId` if given. Several matches
  * are listed and none chosen.
  */
@@ -112,11 +124,13 @@ export function findItem(
   label: string,
   sectionId?: number,
 ): PlaceRefMatch {
-  const all = candidatesFor(trip, ref);
-  const here = sectionId === undefined ? all : all.filter((m) => m.section.id === sectionId);
+  const here = matchesFor(trip, ref, sectionId);
   const [first, ...others] = here;
   if (!first) {
-    const elsewhere = all[0];
+    const elsewhere =
+      sectionId === undefined
+        ? undefined
+        : matchesFor(trip, ref).find((m) => m.section.id !== sectionId);
     if (elsewhere) {
       throw new WanderlogValidationError(
         `"${ref}" is not in the destination; it is in ${placeLabel(elsewhere.section)}. Nothing was changed.`,

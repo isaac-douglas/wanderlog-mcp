@@ -10,6 +10,7 @@ import {
   resolveOrganizationTarget,
   validatePosition,
 } from "./organization-shared.js";
+import { checkMayLeave } from "./move-block.js";
 import { describeSection, findBlockById, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
@@ -105,6 +106,8 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
           unchanged: true,
         };
       }
+
+      if (!sameSection) checkMayLeave(source.section, sourceBlock, target.section);
 
       const ops: Json0Op[] = sameSection
         ? [

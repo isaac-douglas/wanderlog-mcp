@@ -10,7 +10,7 @@ import { blocksOf, lisbonTrip, noteBlock, S } from "../support/trips.ts";
 
 function makeTrip(): TripPlan {
   const trip = structuredClone(checklistTrip);
-  must(trip.itinerary.sections[0]).heading = "Food";
+  Object.assign(must(trip.itinerary.sections[0]), { heading: "Food", type: "normal" });
   const source = must(trip.itinerary.sections[1]?.blocks[0]);
   if (isPlaceBlock(source)) {
     source.text = { ops: [{ insert: "Keep this note\n" }] };

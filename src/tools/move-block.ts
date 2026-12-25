@@ -1,12 +1,13 @@
+import type { PlaceRefMatch } from "../resolvers/place-ref.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { Block, Section, TripPlan } from "../types.js";
-import { blockName, findItem, placeLabel } from "./items.js";
+import { blockName, findItem, matchesFor, placeLabel } from "./items.js";
 import { resolveOrganizationTarget } from "./organization-shared.js";
-import { isSystemSection, submitOp } from "./shared.js";
+import { isSystemSection, submitOp, type SectionMatch } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 export { blockName } from "./items.js";
@@ -116,6 +117,21 @@ export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult
   });
 }
 
+/**
+ * Where a before/after target is looked for: the destination. Without one named, the
+ * item's own section, unless nothing there matches and the refusal should say where it is.
+ */
+function scopeOf(
+  trip: TripPlan,
+  ref: string,
+  source: PlaceRefMatch,
+  named: SectionMatch | undefined,
+): number | undefined {
+  if (named) return named.section.id;
+  const here = matchesFor(trip, ref, source.section.id);
+  return here.some((m) => m.block.id !== source.block.id) ? source.section.id : undefined;
+}
+
 function buildMove(
   trip: TripPlan,
   args: Args,
@@ -134,7 +150,7 @@ function buildMove(
   const target =
     targetRef === undefined
       ? undefined
-      : findItem(trip, targetRef, `${relation} target`, named?.section.id);
+      : findItem(trip, targetRef, `${relation} target`, scopeOf(trip, targetRef, source, named));
 
   if (!named && target && target.section.id !== source.section.id) {
     throw new WanderlogValidationError(
@@ -224,14 +240,15 @@ function buildMove(
   };
 }
 
-/** Bookings stay in the lists made for them, and nothing else goes into one. */
-function checkMayLeave(from: Section, block: Block, to: Section): void {
-  if (isSystemSection(from)) {
+/** Bookings stay in the lists made for them; notes and checklists among them may leave. */
+export function checkMayLeave(from: Section, block: Block, to: Section): void {
+  const written = block.type === "note" || block.type === "checklist";
+  if (isSystemSection(from) && !written) {
     throw new WanderlogValidationError(
       `${blockName(block)} is a booking kept in ${placeLabel(from)}: it can be reordered there but not moved out. Nothing was changed.`,
     );
   }
-  if (to.type === "textOnly" && block.type !== "note" && block.type !== "checklist") {
+  if (to.type === "textOnly" && !written) {
     throw new WanderlogValidationError(
       `${placeLabel(to)} holds only notes and checklists. Nothing was changed.`,
     );

@@ -44,7 +44,8 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 ## Moving items
 
 - json0 has no move between lists, so it is `ld` plus `li` of the block as read. If someone edits that very item at the same moment their change is lost, and if two clients move it at once it ends up in both places. Edits to everything else are safe (`tests/unit/e2e/random-moves.test.ts`).
-- Assumed, confirm live: a booking cannot leave the Flights, Transit, Rental cars or Hotels list, and only notes and checklists go into Notes. `move_block` refuses both; `move_place` still takes a hotel out of Hotels, as before.
+- Assumed, confirm live: a booking cannot leave the Flights, Transit, Rental cars or Hotels list, and only notes and checklists go into Notes. `move_block` and `move_place` refuse both (a note or checklist among bookings may leave).
+- When merged with fix/write-verify: the check for a second copy elsewhere must run even when `othersChanged` is set, or an item moved by two clients at once is reported as moved while it stands twice.
 
 ## ShareDB versions (sharedb 9.0.0 client, `lib/client/doc.js`)
 

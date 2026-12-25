@@ -1,9 +1,9 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogNotFoundError } from "../errors.js";
+import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
-import type { NoteBlock, RichText, TripPlan } from "../types.js";
+import type { NoteBlock, RichText, Section, TripPlan } from "../types.js";
 import { isChecklistBlock, isPlaceBlock } from "../types.js";
 import {
   deltaOps,
@@ -13,7 +13,7 @@ import {
   richTextEdit,
   toDelta,
 } from "../rich-text.js";
-import { findDaySectionByDate, submitOp } from "./shared.js";
+import { findDaySectionByDate, headingLabel, submitOp } from "./shared.js";
 import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
@@ -235,6 +235,25 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
   return targets;
 }
 
+/** The list or day whose own note holds `query`: not a block, so not edited here. */
+function sectionWithNote(trip: TripPlan, query: string, day?: string): Section | undefined {
+  const only = day ? resolveDay(trip, day).id : undefined;
+  return trip.itinerary.sections.find(
+    (section) =>
+      (only === undefined || section.id === only) && matchInDelta(section.text, query) !== null,
+  );
+}
+
+function ownNoteElsewhere(query: string, section: Section): WanderlogValidationError {
+  const isDay = section.mode === "dayPlan";
+  const where = isDay ? `day ${String(section.date)}` : `"${headingLabel(section)}"`;
+  const tool = isDay ? "wanderlog_rename_day" : "wanderlog_update_section";
+  return new WanderlogValidationError(
+    `"${query}" is in the own note of ${where}, which wanderlog_edit_note does not change. Nothing was changed.`,
+    `Rewrite that note with ${tool} and its "note" parameter.`,
+  );
+}
+
 /** The ops that make the edit; none when the note already reads that way. */
 function editOps(target: EditTarget, newText: string): Json0Op[] {
   if (target.kind === "rich-text") {
@@ -275,6 +294,8 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
       const trip = entry.snapshot;
       const targets = findEditTargets(trip, args.old_text, args.day);
       if (targets.length === 0) {
+        const own = sectionWithNote(trip, args.old_text, args.day);
+        if (own) throw ownNoteElsewhere(args.old_text, own);
         throw new WanderlogNotFoundError("Note", args.old_text);
       }
       if (targets.length > 1) {
