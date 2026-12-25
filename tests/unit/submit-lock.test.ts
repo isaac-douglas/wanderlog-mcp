@@ -204,6 +204,7 @@ describe("submitOp per-trip mutation transaction", () => {
     expect(applyFailure.counts().invalidateCount).toBe(1);
   });
 
+  // This stand-in cannot read a trip again, so nothing can be sent over a new connection
   it("invalidates when the subscription closes before submit", async () => {
     const fake = makeFakeContext();
     await expect(
@@ -211,7 +212,7 @@ describe("submitOp per-trip mutation transaction", () => {
         (entry.client as unknown as FakeClient).isSubscribed = false;
         return submit([{ p: ["counter"], na: 1 }]);
       }),
-    ).rejects.toMatchObject({ code: "not_subscribed", message: "Trip tripA is not subscribed" });
+    ).rejects.toMatchObject({ code: "not_saved", message: "Wanderlog did not save this change." });
     expect(fake.counts()).toMatchObject({ invalidateCount: 1, applyLocalOpCount: 0 });
   });
 

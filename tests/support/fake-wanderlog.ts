@@ -123,6 +123,10 @@ export class FakeWanderlog {
   subscribeCount = 0;
   fetchCount = 0;
   fetchMode: FetchMode = "answer";
+  /** A key the log's entries are sent without, should Wanderlog's not carry it. */
+  fetchOmits?: "src" | "seq";
+  private staleFetches: number[] = [];
+  private fetchHolds: Promise<void>[] = [];
   /**
    * Refuse to commit a resent op twice, as ShareDB does by its `src` and `seq`. Not observed of
    * Wanderlog, so tests of what a client does without it turn this off.
@@ -330,6 +334,18 @@ export class FakeWanderlog {
     this.behindSubscribe.push(ops);
   }
 
+  /** The next fetches are answered from a log `behind` commits short, as a lagging one would be. */
+  staleNextFetches(count = 1, behind = 1): void {
+    for (let i = 0; i < count; i++) this.staleFetches.push(behind);
+  }
+
+  /** Holds the answer to the next fetch until the returned function is called. */
+  holdNextFetch(): () => void {
+    let release!: () => void;
+    this.fetchHolds.push(new Promise<void>((resolve) => (release = resolve)));
+    return release;
+  }
+
   staleNextRestReads(count = 1, behind = 1): void {
     for (let i = 0; i < count; i++) this.staleRestReads.push(behind);
   }
@@ -491,16 +507,26 @@ export class FakeWanderlog {
       case "snapshot":
         send({ ...reply, data: { v: trip.version, data: trip.doc } });
         return;
-      case "answer":
+      case "answer": {
         if (frame.v === undefined) {
           send({ ...reply, data: { v: trip.version, data: trip.doc } });
           return;
         }
-        for (let v = frame.v; v < trip.version; v++) {
-          const { src, seq, ops: op } = must(trip.history.get(v));
-          send({ a: "op", c: "TripPlans", d: frame.d, v, src, seq, op });
-        }
-        send(reply);
+        const { v: from } = frame;
+        const answer = () => {
+          const end = trip.version - (this.staleFetches.shift() ?? 0);
+          for (let v = from; v < end; v++) {
+            const { src, seq, ops: op } = must(trip.history.get(v));
+            const entry = { a: "op", c: "TripPlans", d: frame.d, v, src, seq, op };
+            send(this.fetchOmits ? { ...entry, [this.fetchOmits]: undefined } : entry);
+          }
+          send(reply);
+        };
+        // Not awaited: a late answer does not hold up what the client sends next
+        const hold = this.fetchHolds.shift();
+        if (hold) void hold.then(answer);
+        else answer();
+      }
     }
   }
 

@@ -279,7 +279,7 @@ describe("a write the server answers wrongly", () => {
 
     expect(await addNote(w)).toEqual({
       isError: true,
-      text: "Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)",
+      text: "Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)\n\nCheck the trip with wanderlog_get_trip before trying again, in case the change was made all the same.",
     });
 
     expect(w.fake.ops).toHaveLength(2);
@@ -312,8 +312,39 @@ describe("a server that does not answer the fetch", () => {
     for (let i = 0; i < 4; i++) expect(await addNote(w)).toEqual(added);
 
     expect(w.fake.ops).toHaveLength(4);
-    expect(w.fake.fetchCount).toBe(3);
+    expect(w.fake.fetchCount).toBe(1);
     expect(blocksOf(w.fake.trip(KEY), S.day2)).toHaveLength(4);
+  });
+
+  it.each(modes)("never makes a write of several steps fail (%s)", async (mode) => {
+    holdTimeouts();
+    const w = await world();
+    w.fake.fetchMode = mode;
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      day: "day 2",
+      note: "x",
+      start_time: "10:00",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(w.fake.ops).toHaveLength(3);
+    expect(must(blocksOf(w.fake.trip(KEY), S.day2)[0])).toMatchObject({ startTime: "10:00" });
+  });
+
+  it("is not asked again after an answer that came too late", async () => {
+    holdTimeouts();
+    const w = await world();
+    const release = w.fake.holdNextFetch();
+
+    expect(await addNote(w)).toEqual(added);
+    release();
+    await w.fake.flush();
+    for (let i = 0; i < 2; i++) expect(await addNote(w)).toEqual(added);
+
+    expect(w.fake.fetchCount).toBe(1);
   });
 
   it("still reads the trip after trouble, and reports what is there", async () => {
@@ -356,6 +387,171 @@ describe("a server that does not answer the fetch", () => {
 });
 
 // Each of these tools checks its own result, which another editor's change must not upset
+describe("a write of several steps", () => {
+  const addPlace = (w: W) =>
+    w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      day: "day 2",
+      note: "x",
+      start_time: "10:00",
+    });
+  const wholePlace = newPlaceBlock("Time Out Market", {
+    text: { ops: [{ insert: "x\n" }] },
+    startTime: "10:00",
+  });
+  const partly = {
+    isError: true,
+    text: "Only part of the change was saved: Wanderlog did not save this change.\n\nCheck the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.",
+  };
+
+  /** Cuts the connection once the first step is acked and before the second is sent. */
+  const dropAfterFirstStep = (w: W, then: () => void = () => undefined) => {
+    const apply = w.ctx.tripCache.applyLocalOp.bind(w.ctx.tripCache);
+    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementationOnce((...args) => {
+      apply(...args);
+      const client = w.ctx.pool.get(KEY);
+      vi.spyOn(client, "fetchLog").mockImplementationOnce(async () => {
+        w.fake.dropConnections();
+        await until(() => !client.isSubscribed);
+        then();
+        return undefined;
+      });
+    });
+  };
+
+  it("carries on over a new connection when the old one went between two steps", async () => {
+    const w = await world();
+    dropAfterFirstStep(w);
+
+    const result = await addPlace(w);
+
+    expect(result.isError, result.text).toBe(false);
+    w.expectTrip(untouched, (t) => void blocksOf(t, S.day2).push(wholePlace));
+    expect(w.fake.ops).toHaveLength(3);
+    await w.expectInSync(KEY);
+  });
+
+  it("writes the next step where another editor moved the thing meanwhile", async () => {
+    const w = await world();
+    dropAfterFirstStep(w, () => {
+      w.fake.editAsOtherClient(KEY, theirNote(S.day2), 0);
+    });
+
+    const result = await addPlace(w);
+
+    expect(result.isError, result.text).toBe(false);
+    w.expectTrip(untouched, (t) => {
+      withTheirs(S.day2)(t);
+      blocksOf(t, S.day2).push(wholePlace);
+    });
+  });
+
+  it("leaves the next step unsent when what it would change is gone", async () => {
+    const w = await world();
+    dropAfterFirstStep(w, () => {
+      const at = blocksOf(w.fake.trip(KEY), S.day2).length - 1;
+      w.fake.editAsOtherClient(
+        KEY,
+        [
+          {
+            p: ["itinerary", "sections", S.day2, "blocks", at],
+            ld: blocksOf(w.fake.trip(KEY), S.day2)[at],
+          },
+        ],
+        0,
+      );
+    });
+
+    expect(await addPlace(w)).toEqual(partly);
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  it("leaves the next step unsent when the trip cannot be read again", async () => {
+    const w = await world();
+    dropAfterFirstStep(w, () => {
+      vi.spyOn(w.ctx.tripCache, "refresh").mockRejectedValue(new Error("offline"));
+    });
+
+    expect(await addPlace(w)).toEqual(partly);
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  // The first step meets another editor's addition to the same note, the second nobody
+  it("does not take a later clean step to mean that nobody else was writing", async () => {
+    const w = await world();
+    w.fake.editAsOtherClient(
+      KEY,
+      [
+        {
+          p: ["itinerary", "sections", S.day1, "blocks", 0, "text"],
+          t: "rich-text",
+          o: [{ insert: "Sam: " }],
+        },
+      ],
+      0,
+    );
+
+    const result = await w.call("wanderlog_annotate_place", {
+      trip_key,
+      place: "Belem Tower",
+      note: "Closed Mondays",
+      start_time: "16:00",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+  });
+});
+
+describe("a log that cannot be relied on", () => {
+  it("does not take a refusal for the last word when trip and log both lag", async () => {
+    const w = await world();
+    w.fake.conflictNextOp({ applied: true });
+    w.fake.staleNextSnapshots(2);
+    w.fake.staleNextFetches(2);
+
+    const result = await addNote(w);
+
+    expect(result).toEqual({
+      isError: true,
+      text: "Wanderlog rejected the edit (ERR_UNKNOWN_ERROR)\n\nCheck the trip with wanderlog_get_trip before trying again, in case the change was made all the same.",
+    });
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  // The log ends before another editor's removal of what we added, which the trip has
+  it("does not add again what was removed where the log has not reached", async () => {
+    const w = await world();
+    const timers = holdTimeouts();
+    w.fake.ignoreNextOp({ applied: true });
+    w.fake.staleNextFetches(2);
+
+    const pending = addNote(w);
+    await until(() => w.fake.ops.length === 1);
+    const list = blocksOf(w.fake.trip(KEY), S.day2);
+    w.fake.editAsOtherClient(
+      KEY,
+      [{ p: ["itinerary", "sections", S.day2, "blocks", 0], ld: list[0] }],
+      0,
+    );
+    timers.expire();
+
+    expect(await pending).toEqual(unconfirmed);
+    expect(w.fake.ops).toHaveLength(1);
+    w.expectTrip(untouched);
+  });
+
+  it.each(["src", "seq"] as const)("goes by the trip alone when entries lack %s", async (key) => {
+    const w = await world();
+    w.fake.fetchOmits = key;
+    unheard(w);
+    w.fake.loseNextOp();
+
+    expect(await addNote(w)).toEqual(unconfirmed);
+    expect(w.fake.ops).toHaveLength(1);
+  });
+});
+
 describe("moving and reordering while someone else edits the same list", () => {
   it.each<[string, Record<string, unknown>, number]>([
     ["wanderlog_move_block", { block: "Jeronimos", before: "Belem Tower" }, S.day1],

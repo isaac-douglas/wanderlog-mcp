@@ -385,7 +385,12 @@ describe("concurrent writes", () => {
 
 describe("rejected writes", () => {
   // The server's own words are not repeated, only its error code
-  const rejected = { isError: true, text: "Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)" };
+  const look =
+    "\n\nCheck the trip with wanderlog_get_trip before trying again, in case the change was made all the same.";
+  const rejected = {
+    isError: true,
+    text: `Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)${look}`,
+  };
 
   it("leaves no phantom state after the server rejects an op", async () => {
     const w = await world();
@@ -411,7 +416,10 @@ describe("rejected writes", () => {
     await expectReadable(w);
   });
 
-  const conflict = { isError: true, text: "Wanderlog rejected the edit (ERR_UNKNOWN_ERROR)" };
+  const conflict = {
+    isError: true,
+    text: `Wanderlog rejected the edit (ERR_UNKNOWN_ERROR)${look}`,
+  };
 
   it("reports a simultaneous-commit conflict that did not apply", async () => {
     const w = await world();

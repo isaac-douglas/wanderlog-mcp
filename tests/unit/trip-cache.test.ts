@@ -199,7 +199,8 @@ describe("TripCache subscription lifecycle", () => {
         (entry.client as unknown as FakeShareDBClient).disconnect(1000);
         return submit(ops);
       }),
-    ).rejects.toMatchObject({ code: "not_subscribed" });
+      // The title it would replace reads differently on the new connection, so it is not sent
+    ).rejects.toMatchObject({ code: "not_saved" });
 
     await submitOp(ctx, "tripA", (entry, submit) =>
       submit([

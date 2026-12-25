@@ -67,6 +67,8 @@ export async function submitOp<T>(
 ): Promise<T> {
   return withSubmitLock(tripKey, async () => {
     const entry = await ctx.tripCache.getEntry(tripKey);
+    // Once for the call: a tool checks its result after all its steps
+    entry.othersChanged = false;
     const link = { client: ctx.pool.get(tripKey) };
     const sent: { landed?: boolean } = {};
     const submit = async (ops: Json0Op[]): Promise<void> => {

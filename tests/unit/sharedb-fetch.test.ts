@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../../src/config.ts";
-import { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
+import { askForLogsAgain, type ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
 import { until } from "../support/harness.ts";
 import { FakeWanderlog, SESSION_SECRET, type FetchMode } from "../support/fake-wanderlog.ts";
 import { must } from "../support/must.ts";
@@ -10,6 +10,7 @@ let fake: FakeWanderlog;
 let pool: ShareDBPool;
 
 beforeEach(async () => {
+  askForLogsAgain();
   fake = await FakeWanderlog.start();
   fake.addTrip(lisbonTrip());
   pool = new ShareDBPool({
@@ -26,6 +27,8 @@ afterEach(async () => {
   await fake.close();
   expect(fake.problems).toEqual([]);
 });
+
+const config = () => (pool as unknown as { config: Config }).config;
 
 async function subscribed(): Promise<ShareDBClient> {
   const client = pool.get(KEY);
@@ -81,27 +84,53 @@ describe("ShareDBClient.fetchLog", () => {
     expect(fake.trip(KEY).title).toBe("Still fine");
   });
 
-  it("stops asking after three fetches in a row go unanswered, for every trip of the pool", async () => {
+  it("is not asked again after one refusal, by any pool", async () => {
     const client = await subscribed();
     fake.fetchMode = "error";
-    for (let i = 0; i < 4; i++) await expect(client.fetchLog(1)).resolves.toBeUndefined();
-    expect(fake.fetchCount).toBe(3);
+    await expect(client.fetchLog(1)).resolves.toBeUndefined();
 
-    pool.evict(KEY);
     fake.fetchMode = "answer";
-    await expect((await subscribed()).fetchLog(1)).resolves.toBeUndefined();
-    expect(fake.fetchCount).toBe(3);
+    await expect(client.fetchLog(1)).resolves.toBeUndefined();
+    const other = new ShareDBPool(config());
+    const elsewhere = other.get(KEY);
+    await elsewhere.subscribe();
+    await expect(elsewhere.fetchLog(1)).resolves.toBeUndefined();
+    other.closeAll();
+
+    expect(fake.fetchCount).toBe(1);
   });
 
-  it("forgets earlier failures once a fetch is answered", async () => {
+  it.each<[string, (client: ShareDBClient) => void]>([
+    [
+      "we close the connection",
+      (client) => {
+        client.close();
+      },
+    ],
+    [
+      "we replace the socket",
+      (client) => {
+        (client as unknown as { retireSocket: () => void }).retireSocket();
+      },
+    ],
+    [
+      "the server throttles us",
+      (client) => {
+        const internals = client as unknown as { ws: { emit: (e: string, d: Buffer) => void } };
+        internals.ws.emit("message", Buffer.from('{"code":4001,"message":"Too many requests"}'));
+      },
+    ],
+  ])("is asked again when %s before the answer", async (_why, interrupt) => {
     const client = await subscribed();
-    for (const mode of ["error", "error", "answer", "error", "error"] as const) {
-      fake.fetchMode = mode;
-      await client.fetchLog(1);
-    }
-    fake.fetchMode = "answer";
+    const release = fake.holdNextFetch();
+    const first = client.fetchLog(1);
 
-    await expect(client.fetchLog(1)).resolves.toEqual([]);
+    interrupt(client);
+    await expect(first).resolves.toBeUndefined();
+    release();
+
+    pool.evict(KEY);
+    await expect((await subscribed()).fetchLog(1)).resolves.toEqual([]);
   });
 
   it("does not ask before subscribing", async () => {
@@ -140,18 +169,6 @@ describe("ShareDBClient.fetchLog", () => {
 
     await client.submit(rename("Still fine"));
     expect(fake.trip(KEY).title).toBe("Still fine");
-  });
-
-  it("stops asking after three, for a client on its own as well", async () => {
-    const config = (pool as unknown as { config: Config }).config;
-    const client = new ShareDBClient(config, KEY);
-    await client.subscribe();
-    fake.fetchMode = "error";
-
-    for (let i = 0; i < 4; i++) await client.fetchLog(1);
-    client.close();
-
-    expect(fake.fetchCount).toBe(3);
   });
 
   it("says that an op went unanswered", async () => {

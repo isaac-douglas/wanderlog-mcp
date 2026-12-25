@@ -65,10 +65,15 @@ export async function checkedSubmit(
   link: Link,
   batch: Json0Op[],
 ): Promise<void> {
-  entry.othersChanged = false;
   let ops = batch;
   let resend: SentOp | undefined;
   for (let attempt = 1; ; attempt++) {
+    // The connection can go between the steps of one call. Nothing of this one has been sent
+    // yet, so it is written again for the trip as it now is
+    if (attempt === 1 && !link.client.isSubscribed) {
+      ops = await onNewClient(ctx, tripKey, entry, ops);
+      link.client = entry.client;
+    }
     const before = entry.snapshot;
     let failure: { error: unknown; rejected: boolean } | undefined;
     try {
@@ -127,7 +132,15 @@ export async function checkedSubmit(
       const log = await readLog(link.client, sent);
       const verdict = verifyOps(before, ops, entry.snapshot);
       // The fetched log shows the client versions the copy may not have reached
-      return { log, verdict, behind: entry.version < Math.max(known, link.client.latestVersion) };
+      const behind = entry.version < Math.max(known, link.client.latestVersion);
+      // A log with versions missing cannot say what did not happen, such as a later removal
+      const whole = log && covers(log, sent.v, entry.version) ? log : undefined;
+      return {
+        log: whole,
+        ours: log?.filter((logged) => isOurs(logged, sent)) ?? [],
+        verdict,
+        behind,
+      };
     };
     let seen = await look();
     // Wanderlog's reads can lag behind its writes. A copy older than we know the trip to be is
@@ -137,8 +150,7 @@ export async function checkedSubmit(
       seen = await look();
     }
 
-    const { log, verdict } = seen;
-    const mine = log?.filter((logged) => isOurs(logged, sent)) ?? [];
+    const { log, verdict, ours: mine } = seen;
     if (mine.length > 1 || verdict === "duplicated") throw storedTwice();
     // A copy too old says nothing, either way: what a removal took may not be in it yet
     if (seen.behind) throw unconfirmed();
@@ -153,9 +165,7 @@ export async function checkedSubmit(
     const [first] = mine;
     if (first && log?.some((logged) => logged.v > first.v)) throw unconfirmed();
     // A plain rejection, with nobody else writing, is an answer rather than an accident
-    if (failure?.rejected && !log?.length) {
-      throw log ? failure.error : rejectedSoLook(failure.error);
-    }
+    if (failure?.rejected && !log?.length) throw rejectedSoLook(failure.error);
     // Without the log, a copy behind its own writes would look just like this
     if (!log) throw unconfirmed();
 
@@ -177,10 +187,37 @@ export async function checkedSubmit(
 const isOurs = (logged: LogEntry, sent: SentOp) =>
   logged.src === sent.src && logged.seq === sent.seq;
 
+/** Brings `entry` over to a new connection, and `ops` to what it shows. */
+async function onNewClient(
+  ctx: AppContext,
+  tripKey: string,
+  entry: CacheEntry,
+  ops: Json0Op[],
+): Promise<Json0Op[]> {
+  const before = entry.snapshot;
+  const refresh = () => ctx.tripCache.refresh(tripKey, entry);
+  try {
+    await refresh().catch(refresh);
+  } catch {
+    ctx.tripCache.invalidate(tripKey);
+    // The cause may carry transport details
+    throw notSaved();
+  }
+  entry.othersChanged = true;
+  const moved = reanchorOps(before, ops, entry.snapshot);
+  if (!moved) throw notSaved();
+  return moved;
+}
+
+/** Whether `log` has every version from `from` up to, not including, `to`. */
+const covers = (log: LogEntry[], from: number, to: number) =>
+  log.filter((logged) => logged.v >= from && logged.v < to).length === to - from;
+
 /** The log since `sent` was written, if the server gives one that says who wrote what. */
 async function readLog(client: ShareDBClient, sent: SentOp): Promise<LogEntry[] | undefined> {
   const log = await client.fetchLog(sent.v);
-  return log?.every((logged) => logged.src !== undefined) ? log : undefined;
+  const signed = (logged: LogEntry) => logged.src !== undefined && logged.seq !== undefined;
+  return log?.every(signed) ? log : undefined;
 }
 
 /** Errors after which the op may or may not be in the document. */

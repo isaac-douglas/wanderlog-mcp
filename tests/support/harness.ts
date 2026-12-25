@@ -4,6 +4,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, afterEach, expect, vi } from "vitest";
 import { createContext, type AppContext } from "../../src/context.ts";
 import { buildServer } from "../../src/server.ts";
+import { askForLogsAgain } from "../../src/transport/sharedb.ts";
 import type { Geo, TripPlan } from "../../src/types.ts";
 import { FakeWanderlog, SESSION_SECRET } from "./fake-wanderlog.js";
 import type { Component } from "./json0-document.js";
@@ -111,6 +112,7 @@ function withEnv<T>(env: Record<string, string>, run: () => T): T {
 export async function startWorld(
   ...trips: (TripPlan | { trip: TripPlan; geos?: Geo[]; friend?: boolean })[]
 ): Promise<World> {
+  askForLogsAgain();
   const fake = await FakeWanderlog.start();
   for (const entry of trips) {
     if ("trip" in entry) fake.addTrip(entry.trip, entry);

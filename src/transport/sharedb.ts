@@ -67,12 +67,17 @@ export interface SentOp {
  * Wanderlog has not been seen to answer a fetch. After this many in a row go unanswered or are
  * refused, we stop asking rather than make every write wait.
  */
-const MAX_UNANSWERED_FETCHES = 3;
 const FETCH_TIMEOUT_MS = 3_000;
 
-/** Shared by the clients of a pool, since it is a fact about the server, not about one trip. */
-export interface FetchRecord {
-  unanswered: number;
+/**
+ * Set once a fetch goes unanswered: asking again would slow every write, or cost its socket. A
+ * fact about the server, not about a trip or a pool, so one for the whole process.
+ */
+let fetchUnanswered = false;
+
+/** For tests, each of which has a server of its own. */
+export function askForLogsAgain(): void {
+  fetchUnanswered = false;
 }
 
 export interface ShareDBClientEvents {
@@ -116,7 +121,12 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       }
     | undefined;
   private pendingFetch:
-    { from: number; log: Map<number, LogEntry>; finish: (answered: boolean) => void } | undefined;
+    | {
+        from: number;
+        log: Map<number, LogEntry>;
+        finish: (answered: boolean, telling?: boolean) => void;
+      }
+    | undefined;
   private readonly pendingOps = new Map<
     number,
     {
@@ -135,7 +145,6 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   constructor(
     private readonly config: Config,
     private readonly tripKey: string,
-    private readonly fetches: FetchRecord = { unanswered: 0 },
   ) {
     super();
   }
@@ -296,6 +305,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     const old = this.ws;
     if (!old) return;
     this.ws = undefined;
+    this.pendingFetch?.finish(false, false);
     old.removeAllListeners();
     // ws emits "error" when terminating a socket that is still connecting;
     // without a listener that becomes an uncaught exception.
@@ -328,6 +338,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         `Wanderlog rejected the request (${String(bare.code)})${limited ? ": too many requests" : ""}`,
         limited ? "rate_limited" : "ws_rejected",
       );
+      // Throttling says nothing about whether fetches are answered
+      if (limited) this.pendingFetch?.finish(false, false);
       if (this.handshakeComplete) this.failAllPending(err);
       else connectReject(err);
       return;
@@ -616,13 +628,14 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
    * says nothing about what the log holds.
    */
   async fetchLog(from: number): Promise<LogEntry[] | undefined> {
-    if (this.fetches.unanswered >= MAX_UNANSWERED_FETCHES || !this.subscribed) return undefined;
+    if (fetchUnanswered || !this.subscribed) return undefined;
     return new Promise((resolve) => {
       const log = new Map<number, LogEntry>();
-      const finish = (answered: boolean) => {
+      // `telling` is false where the silence says nothing about the server
+      const finish = (answered: boolean, telling = true) => {
         clearTimeout(timer);
         this.pendingFetch = undefined;
-        this.fetches.unanswered = answered ? 0 : this.fetches.unanswered + 1;
+        if (!answered && telling) fetchUnanswered = true;
         // A broadcast can arrive ahead of the answer, so the versions are not in order
         resolve(answered ? [...log.values()].sort((a, b) => a.v - b.v) : undefined);
       };
@@ -641,6 +654,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   close(): void {
     this.closedByUser = true;
     this.subscribed = false;
+    this.pendingFetch?.finish(false, false);
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
@@ -657,14 +671,13 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
  */
 export class ShareDBPool {
   private readonly clients = new Map<string, ShareDBClient>();
-  private readonly fetches: FetchRecord = { unanswered: 0 };
 
   constructor(private readonly config: Config) {}
 
   get(tripKey: string): ShareDBClient {
     let client = this.clients.get(tripKey);
     if (!client) {
-      client = new ShareDBClient(this.config, tripKey, this.fetches);
+      client = new ShareDBClient(this.config, tripKey);
       this.clients.set(tripKey, client);
     }
     return client;
