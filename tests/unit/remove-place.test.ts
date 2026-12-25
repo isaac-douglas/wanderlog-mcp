@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Section, TripPlan } from "../../src/types.ts";
+import type { PlaceBlock, Section, TripPlan } from "../../src/types.ts";
 import { must } from "../support/must.ts";
 import { KEY, lisbonTrip, placeBlock, S } from "../support/trips.ts";
 import {
@@ -109,15 +109,72 @@ describe("removePlace", () => {
     expect(sentOps(w)).toEqual([]);
   });
 
-  it("offers no ordinal when the hotels cannot be ordered", async () => {
+  it("offers each hotel by name when they cannot be ordered", async () => {
     const w = await toolWorld(twoHotels(false));
 
     const result = await remove(w, "the hotel");
 
     expect(result.text).toBe(
-      '"the hotel" matches 2 places:\n  1. Late — "Hotels and lodging"\n  2. Early — "Hotels and lodging"\n\nNothing was removed. Call this tool again with the full name of the one you mean, a day filter such as "... on day 2".',
+      '"the hotel" matches 2 places:\n  1. Late — "Hotels and lodging" [use "Late"]\n  2. Early — "Hotels and lodging" [use "Early"]\n\nCall this tool again with the reference shown by the one you mean.',
     );
     expect(sentOps(w)).toEqual([]);
+  });
+
+  /** A trip with the same hotel filed twice, ids apart, and whatever else is given. */
+  const addedTwice = (...others: Partial<PlaceBlock>[]) => {
+    const trip = lisbonTrip();
+    const inn = { ...placeBlock(900, "Inn") };
+    section(trip, S.hotels).blocks = [
+      inn,
+      { ...inn, id: 901 },
+      ...others.map((other, i) => ({ ...inn, id: 902 + i, ...other })),
+    ];
+    return trip;
+  };
+
+  it("removes one of two identical hotels by ordinal, and says either would do", async () => {
+    const w = await toolWorld(addedTwice());
+
+    expect((await remove(w, "the hotel")).text).toContain('1. Inn — "Hotels and lodging" (1st)');
+    const result = await remove(w, "2nd Inn");
+
+    expect(result.text).toBe(
+      'Removed Inn from "Hotels and lodging" in "Lisbon Getaway". It was one of 2 identical entries, so which one made no difference.',
+    );
+    expect(sentOps(w).map((ops) => ops.map((op) => op.p))).toEqual([[blockPath(S.hotels, 1)]]);
+  });
+
+  // They differ only in what no reference reaches
+  const conf = (confirmationNumber: string) => ({
+    hotel: { checkIn: null, checkOut: null, travelerNames: [], confirmationNumber },
+  });
+
+  it("says plainly when nothing can tell two apart, and offers no doubled ordinal", async () => {
+    const trip = addedTwice(conf("B"));
+    section(trip, S.hotels).blocks.splice(1, 1);
+    const w = await toolWorld(trip);
+
+    for (const ref of ["the hotel", "1st Inn", "last hotel"]) {
+      const { text } = await remove(w, ref);
+      expect(text).toContain('1. Inn — "Hotels and lodging" [cannot be told apart here]');
+      expect(text).toContain("must be changed on wanderlog.com");
+      expect(text).not.toMatch(/(st|nd) (1st|last) /);
+    }
+    expect(sentOps(w)).toEqual([]);
+  });
+
+  it("offers what it can, and sends the rest to the website", async () => {
+    const trip = addedTwice(conf("B"), {
+      place: { name: "Inn Annex", place_id: "annex" },
+    });
+    section(trip, S.hotels).blocks.splice(1, 1);
+    const w = await toolWorld(trip);
+
+    const { text } = await remove(w, "the hotel");
+
+    expect(text).toContain('Inn Annex — "Hotels and lodging" [use "Inn Annex"]');
+    expect(text).toContain("[cannot be told apart here]");
+    expect(text).toContain("One that cannot be told apart here must be changed on wanderlog.com.");
   });
 
   it("numbers every candidate with the ordinal that picks it", async () => {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { WanderlogValidationError } from "../errors.js";
 import { requireDate, requireTime } from "./shared.js";
-import { parseFlightCode } from "../resolvers/flight-ref.js";
+import { parseFlightCode } from "../resolvers/booking.js";
 import type { AirportEndpoint, TripPlan } from "../types.js";
 import { isFlightBlock } from "../types.js";
 

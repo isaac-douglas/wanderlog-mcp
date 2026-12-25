@@ -18,6 +18,11 @@ describe("describeBlock", () => {
     [{ type: "train", carrier: "JR", depart: from, arrive: to }, "JR train A → B 2026-05-03 08:00"],
     [{ type: "ferry" }, "ferry ? → ?"],
     [{ type: "rentalCar", pickUp: from, dropOff: to }, "rental car A → B 2026-05-03 08:00"],
+    [{ type: "bus", depart: { date: "2026-05-03" }, arrive: {} }, "bus ? → ? 2026-05-03"],
+    [
+      { type: "rentalCar", pickUp: { date: "2026-05-03" }, dropOff: { date: "2026-05-04" } },
+      "rental car ? → ? 2026-05-03",
+    ],
     [{ type: "note" }, "note block"],
   ])("tells %j apart", (block, expected) => {
     expect(describeBlock(block as Block)).toBe(expected);

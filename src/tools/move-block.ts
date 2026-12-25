@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { describeBlock } from "../resolvers/booking.js";
+import { describeBlock, twinNote } from "../resolvers/booking.js";
+import { retryAdvice } from "../resolvers/retry.js";
 import { resolvePlaceRef, type PlaceRefMatch } from "../resolvers/place-ref.js";
 import type { Block, Section, TripPlan } from "../types.js";
 import { isPlaceBlock, isTransitBlock } from "../types.js";
@@ -78,6 +79,7 @@ interface MoveOutcome {
   tripTitle: string;
   fromPosition: number;
   toPosition: number;
+  twins: string;
 }
 
 export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult> {
@@ -106,7 +108,7 @@ export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult
     });
 
     const text = outcome.moved
-      ? `Moved ${outcome.blockName} from position ${String(outcome.fromPosition)} to position ${String(outcome.toPosition)} in ${outcome.sectionLabel} of "${outcome.tripTitle}".`
+      ? `Moved ${outcome.blockName} from position ${String(outcome.fromPosition)} to position ${String(outcome.toPosition)} in ${outcome.sectionLabel} of "${outcome.tripTitle}".${outcome.twins}`
       : `${outcome.blockName} is already at position ${String(outcome.toPosition)} in ${outcome.sectionLabel} of "${outcome.tripTitle}". No changes made.`;
     return textResult(text);
   });
@@ -164,6 +166,7 @@ function buildMove(
     tripTitle: trip.title,
     fromPosition: sourceIndex + 1,
     toPosition: destinationIndex + 1,
+    twins: twinNote(trip, source.block),
   };
   const ops: Json0Op[] =
     destinationIndex === sourceIndex
@@ -203,15 +206,18 @@ function resolveUniqueBlock(trip: TripPlan, ref: string, label: string): PlaceRe
     );
   }
   if (result.kind === "ambiguous") {
+    const { notes, advice } = retryAdvice(result.candidates, ref, (tried) =>
+      resolvePlaceRef(trip, tried),
+    );
     const candidates = result.candidates
       .map(
         (candidate, index) =>
-          `  ${String(index + 1)}. ${describeBlock(candidate.block)} — ${formatSection(candidate.section)}`,
+          `  ${String(index + 1)}. ${describeBlock(candidate.block)} — ${formatSection(candidate.section)}${String(notes[index])}`,
       )
       .join("\n");
     throw new WanderlogValidationError(
       `The ${label} reference "${ref}" is ambiguous:\n${candidates}`,
-      `Retry with an ordinal prefix such as "1st ${ref}" or add a day filter.`,
+      advice ?? `Retry with an ordinal prefix such as "1st ${ref}" or add a day filter.`,
     );
   }
   return result.match;

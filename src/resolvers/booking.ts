@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 /**
  * What the resolvers and the tools need to know about a block as a booking:
  * when it is, how bookings are counted, and how to tell two apart.
@@ -14,7 +15,7 @@ import { isFlightBlock, isPlaceBlock, isTransitBlock } from "../types.js";
 import { defined } from "../guards.js";
 import { daysNamed, OUT_OF_RANGE } from "./day.js";
 
-interface Filed {
+export interface Filed {
   section: Section;
   block: Block;
 }
@@ -28,8 +29,100 @@ interface Span {
 export type Pick<T> =
   { kind: "unique"; match: T } | { kind: "ambiguous"; candidates: T[] } | { kind: "none" };
 
+/** The lower-case form in which names and references are compared. */
+export function normalize(s: string): string {
+  // Collapse runs of whitespace and punctuation dashes (hyphens, en/em-dashes)
+  // so "Roppongi Hills - Tokyo City View" matches "Roppongi Hills Tokyo City View".
+  return s
+    .replace(/[\s\-–—]+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** Whether normalized `text` holds `ref` as whole words: "Columbus" holds no "bus". */
+export function holdsWords(text: string, ref: string): boolean {
+  const literal = ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${literal}(?![\\p{L}\\p{M}\\p{N}])`, "u").test(text);
+}
+
+/**
+ * Whether `ref` names a booking by what it is: a flight by code or airport
+ * route, a leg by carrier or "from to to", a rental car by its route.
+ */
+export function isBookedAs(block: Block, ref: string): boolean {
+  if (isFlightBlock(block)) return isFlownAs(block, ref);
+  if (isTransitBlock(block)) {
+    const named = block.carrier && holdsWords(normalize(`${block.carrier} ${block.type}`), ref);
+    return Boolean(named) || isRoute(ref, block.depart, block.arrive);
+  }
+  if (block.type !== "rentalCar") return false;
+  const { pickUp, dropOff } = block as RentalCarBlock;
+  return isRoute(ref, pickUp, dropOff);
+}
+
+function isRoute(ref: string, from: TransitBlock["depart"], to: TransitBlock["arrive"]): boolean {
+  const start = normalize(from?.place?.name ?? "");
+  const end = normalize(to?.place?.name ?? "");
+  // Every "to" may be the one between the two names
+  return [...ref.matchAll(/→|>| to /g)].some(({ 0: mark, index }) => {
+    const left = ref.slice(0, index).trim();
+    const right = ref.slice(index + mark.length).trim();
+    return left !== "" && right !== "" && holdsWords(start, left) && holdsWords(end, right);
+  });
+}
+
+/** Whether lower-case `ref` is the flight's code, number or airport route. */
+export function isFlownAs(block: FlightBlock, ref: string): boolean {
+  const route = /^([a-z]{3})(?:\s*(?:-|–|—|→|->|>|to)\s*| )([a-z]{3})$/.exec(ref);
+  if (route) {
+    const [, from, to] = route;
+    return (
+      block.depart?.airport?.iata?.toLowerCase() === from &&
+      block.arrive?.airport?.iata?.toLowerCase() === to
+    );
+  }
+
+  const code = parseFlightCode(ref.replace(/^flight\s+/, ""));
+  const number = block.flightInfo?.number;
+  if (!code || number == null) return false;
+  if (withoutLeadingZeros(String(number).toLowerCase()) !== code.number) return false;
+  return !code.airline || block.flightInfo?.airline?.iata?.toLowerCase() === code.airline;
+}
+
+/**
+ * Splits "ua3553" into airline "ua" + number "3553". The prefix must contain a
+ * letter so a bare "3553" is not misread as airline "35" + number "53".
+ */
+export function parseFlightCode(input: string): { airline?: string; number: string } | null {
+  const compact = input.replace(/[\s-]/g, "").toLowerCase();
+  if (/^\d{1,4}[a-z]?$/.test(compact)) return { number: withoutLeadingZeros(compact) };
+  const match = /^([a-z0-9]{2})(\d{1,4}[a-z]?)$/.exec(compact);
+  if (!match) return null;
+  const airline = defined(match[1]);
+  if (!/[a-z]/.test(airline)) return null;
+  return { airline, number: withoutLeadingZeros(defined(match[2])) };
+}
+
+function withoutLeadingZeros(number: string): string {
+  return number.replace(/^0+(?=\d)/, "");
+}
+
+/** Two entries that differ in nothing but their id: acting on either does the same. */
+function isTwin(a: Block, b: Block): boolean {
+  return isDeepStrictEqual({ ...a, id: 0 }, { ...b, id: 0 });
+}
+
+/** Says so when `block` was picked from several identical entries of its section. */
+export function twinNote(trip: TripPlan, block: Block): string {
+  const section = defined(trip.itinerary.sections.find((s) => s.blocks.includes(block)));
+  const count = section.blocks.filter((other) => isTwin(other, block)).length;
+  return count > 1
+    ? ` It was one of ${String(count)} identical entries, so which one made no difference.`
+    : "";
+}
+
 /** When a booking starts and ends, or null for a place that is not one. */
-function spanOf({ section, block }: Filed): Span | null {
+export function spanOf({ section, block }: Filed): Span | null {
   if (isPlaceBlock(block)) {
     if (section.type !== "hotels") return null;
     return {
@@ -95,7 +188,8 @@ export function inBookingOrder<T extends Filed>(candidates: T[]): T[] {
 /**
  * The n-th or last of `candidates`, which must be in booking order. Bookings
  * whose order is unknown make it ambiguous: an undated one could be anywhere,
- * and two on one date need times to tell which is first.
+ * and two on one date need times to tell which is first. Identical entries are
+ * counted as filed, since either one serves.
  */
 export function nthOf<T extends Filed>(candidates: T[], position: number | "last"): Pick<T> {
   const match = candidates[position === "last" ? candidates.length - 1 : position - 1];
@@ -103,7 +197,7 @@ export function nthOf<T extends Filed>(candidates: T[], position: number | "last
   const span = spanOf(match);
   if (!span || candidates.some((c) => !spanOf(c))) return { kind: "unique", match };
   const unsure = candidates.some((other) => {
-    if (other === match) return false;
+    if (isTwin(other.block, match.block)) return false;
     const { start, time } = defined(spanOf(other));
     if (start === undefined || span.start === undefined) return true;
     if (start !== span.start) return false;

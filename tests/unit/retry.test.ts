@@ -1,0 +1,179 @@
+/** Every tool that lists candidates offers only references that reach them. */
+import { describe, expect, it } from "vitest";
+import { retryAdvice } from "../../src/resolvers/retry.ts";
+import { resolvePlaceRef } from "../../src/resolvers/place-ref.ts";
+import type { Block, TripPlan } from "../../src/types.ts";
+import { must } from "../support/must.ts";
+import { KEY, lisbonTrip, placeBlock, S } from "../support/trips.ts";
+import { toolWorld } from "../support/tool-world.ts";
+
+function tripWith(index: number, blocks: object[]): TripPlan {
+  const trip = lisbonTrip();
+  must(trip.itinerary.sections[index]).blocks = blocks as Block[];
+  return trip;
+}
+
+const station = (name: string) => ({ place: { name, place_id: name } });
+const train = (id: number, from: string, to: string, extra: object = {}) => ({
+  id,
+  type: "train",
+  depart: { ...station(from), date: "2026-05-03" },
+  arrive: station(to),
+  ...extra,
+});
+
+/** What the advice offers for each candidate of `ref`. */
+function offered(trip: TripPlan, ref: string) {
+  const result = resolvePlaceRef(trip, ref);
+  if (result.kind !== "ambiguous") throw new Error(result.kind);
+  return retryAdvice(result.candidates, ref, (tried) => resolvePlaceRef(trip, tried));
+}
+
+describe("retryAdvice", () => {
+  it("offers a route or a carrier for legs whose order is unknown", () => {
+    const trip = tripWith(S.places, []);
+    trip.itinerary.sections.push({
+      id: 77,
+      type: "transit",
+      mode: "placeList",
+      heading: "Transit",
+      date: null,
+      blocks: [
+        train(1, "Lisbon", "Porto", { carrier: "CP" }),
+        train(2, "Porto", "Braga"),
+      ] as Block[],
+    });
+
+    expect(offered(trip, "the train").notes).toEqual([' [use "CP"]', ' [use "Porto to Braga"]']);
+  });
+
+  it("adds the date when the name alone is not enough", () => {
+    const trip = tripWith(S.places, []);
+    const undated = { depart: station("Faro"), arrive: station("Tavira") };
+    trip.itinerary.sections.push({
+      id: 77,
+      type: "transit",
+      mode: "placeList",
+      heading: "Transit",
+      date: null,
+      blocks: [
+        train(1, "Faro", "Tavira", { carrier: "CP" }),
+        train(2, "Faro", "Tavira", { carrier: "CP", ...undated }),
+      ] as Block[],
+    });
+
+    expect(offered(trip, "the train").notes).toEqual([
+      ' [use "CP on 2026-05-03"]',
+      " [cannot be told apart here]",
+    ]);
+  });
+
+  it("offers a rental car's route, and a flight's number or airports", () => {
+    const car = (id: number, to: string) => ({
+      id,
+      type: "rentalCar",
+      pickUp: station("Faro"),
+      dropOff: station(to),
+    });
+    const cars = tripWith(S.places, []);
+    cars.itinerary.sections.push({
+      id: 78,
+      type: "rentalCars",
+      mode: "placeList",
+      heading: "",
+      date: null,
+      blocks: [car(1, "Lagos"), car(2, "Sagres")] as Block[],
+    });
+    expect(offered(cars, "car").notes).toEqual([
+      ' [use "Faro to Lagos"]',
+      ' [use "Faro to Sagres"]',
+    ]);
+
+    const flights = tripWith(S.flights, [
+      { id: 3, type: "flight", flightInfo: { number: 7 } },
+      {
+        id: 4,
+        type: "flight",
+        depart: { airport: { iata: "LIS" } },
+        arrive: { airport: { iata: "OPO" } },
+      },
+    ]);
+    expect(offered(flights, "flight").notes).toEqual([' [use "7"]', ' [use "LIS to OPO"]']);
+  });
+
+  it("says nothing when the ordinals work as they stand", () => {
+    const trip = tripWith(S.day1, [placeBlock(1, "Kiosk"), placeBlock(2, "Kiosk")]);
+
+    expect(offered(trip, "Kiosk")).toEqual({ notes: ["", ""], advice: null });
+  });
+});
+
+describe("tools asked for one of two they cannot tell apart", () => {
+  const inn = (id: number, confirmationNumber: string) => ({
+    ...placeBlock(id, "Inn"),
+    hotel: { checkIn: null, checkOut: null, travelerNames: [], confirmationNumber },
+  });
+  const hotels = () => tripWith(S.hotels, [inn(1, "a"), inn(2, "b")]);
+
+  it.each<[string, Record<string, unknown>]>([
+    ["wanderlog_annotate_place", { place: "the hotel", note: "x" }],
+    ["wanderlog_move_block", { block: "the hotel", position: 2 }],
+    [
+      "wanderlog_add_expense",
+      { place: "the hotel", amount: 1, currency: "USD", category: "food", description: "d" },
+    ],
+  ])("%s says so", async (tool, args) => {
+    const w = await toolWorld(hotels());
+
+    const reply = await w.call(tool, { trip_key: KEY, ...args });
+    const text = JSON.stringify(reply);
+
+    expect(text).toContain("[cannot be told apart here]");
+    expect(text).toContain("must be changed on wanderlog.com");
+    expect(text).not.toContain('e.g. \\"1st');
+  });
+});
+
+describe("tools acting on one of two identical entries", () => {
+  const inn = (id: number) => ({
+    ...placeBlock(id, "Inn"),
+    hotel: { checkIn: null, checkOut: null, travelerNames: [], confirmationNumber: null },
+  });
+  const either = "It was one of 2 identical entries, so which one made no difference.";
+
+  it.each<[string, Record<string, unknown>]>([
+    ["wanderlog_annotate_place", { place: "1st hotel", note: "x" }],
+    ["wanderlog_move_block", { block: "1st hotel", position: 2 }],
+  ])("%s says either would do", async (tool, args) => {
+    const w = await toolWorld(tripWith(S.hotels, [inn(1), inn(2)]));
+
+    const reply = await w.call(tool, { trip_key: KEY, ...args });
+
+    expect(reply.text).toContain(either);
+  });
+
+  const flight = (id: number, confirmationNumber: string) => ({
+    id,
+    type: "flight",
+    flightInfo: { airline: { iata: "TP" }, number: 1 },
+    depart: { date: "2026-05-03" },
+    arrive: {},
+    confirmationNumber,
+  });
+  const edit = async (blocks: object[], ref: string) => {
+    const w = await toolWorld(tripWith(S.flights, blocks));
+    return w.call("wanderlog_edit_flight", { trip_key: KEY, flight: ref, notes: "x" });
+  };
+
+  it("edit_flight says either would do", async () => {
+    const reply = await edit([flight(1, "a"), flight(2, "a")], "1st TP1");
+    expect(reply.text).toContain(either);
+  });
+
+  it("edit_flight says when it cannot tell two apart", async () => {
+    const reply = await edit([flight(1, "a"), flight(2, "b")], "last flight");
+    expect(reply.text).toContain("[cannot be told apart here]");
+    expect(reply.text).toContain("must be changed on wanderlog.com");
+    expect(reply.text).not.toContain("1st last");
+  });
+});

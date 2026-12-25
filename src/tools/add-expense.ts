@@ -3,6 +3,7 @@ import type { AppContext } from "../context.js";
 import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { describeBlock } from "../resolvers/booking.js";
+import { retryAdvice } from "../resolvers/retry.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { appendOp, generateBlockId, requireUserId, submitOp, requireDate } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
@@ -83,14 +84,17 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
       if (args.place) {
         const resolved = resolvePlaceRef(trip, args.place);
         if (resolved.kind === "ambiguous") {
+          const { notes, advice } = retryAdvice(resolved.candidates, args.place, (ref) =>
+            resolvePlaceRef(trip, ref),
+          );
           const lines = resolved.candidates.map((c, i) => {
             const name = describeBlock(c.block);
             const loc = c.section.date ? `day ${c.section.date}` : c.section.heading || "untitled";
-            return `  ${String(i + 1)}. ${name} (${loc})`;
+            return `  ${String(i + 1)}. ${name} (${loc})${String(notes[i])}`;
           });
           return {
             response: errorResult(
-              `Multiple places match "${args.place}":\n${lines.join("\n")}\n\nRetry with a more specific reference.`,
+              `Multiple places match "${args.place}":\n${lines.join("\n")}\n\n${advice ?? "Retry with a more specific reference."}`,
             ),
           };
         }

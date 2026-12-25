@@ -19,7 +19,7 @@ Fixed on baseline: #6 (add/edit flight; shows "? (KBV)"), #7, #16, #19, #20. Not
 Still open:
 
 - #2 a trip whose default list was renamed has no "Places to visit": adds go to its untitled list, and the reply says "the (untitled) list". Two lists sharing a heading cannot be told apart by any tool
-- #3 notes and checklists can't move: "No itinerary block matching" (resolvers/place-ref.ts:202)
+- #3 notes and checklists can't move: "No itinerary block matching" (`resolvePlaceRef` in resolvers/place-ref.ts)
 - #4 no position parameter on add_note/add_place
 - search_hotels: a vendor deal whose amount is null counts as the cheapest (`pickPrimaryDeal`), and its null is what the offer shows
 - edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
@@ -93,6 +93,10 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 ## Bugs found while covering core logic (marked `it.fails`)
 
 - rich-text.ts `markdownToDelta`: a typed `_…_` around a bare URL containing `_(` closes inside the URL (our own output uses `*` there)
+
+## Bookings no reference can reach
+
+- Two bookings that differ only in what a reference cannot say (confirmation number, travellers, notes, a time a `... on <date>` cannot carry), with the same name or route and no date or time to order them. The tools change nothing and say to use wanderlog.com. Identical entries are not affected: an ordinal picks one as filed.
 
 ## HTTP mode: decisions before it is hosted
 

@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { describeFlight } from "../resolvers/booking.js";
+import { describeFlight, twinNote } from "../resolvers/booking.js";
+import { retryAdvice } from "../resolvers/retry.js";
 import { resolveFlightRef } from "../resolvers/flight-ref.js";
 import type { AirportEndpoint, FlightBlock, TripPlan } from "../types.js";
 import { isFlightBlock } from "../types.js";
@@ -125,6 +126,8 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
         );
       }
 
+      // Read before the edit, which makes it differ from its twins
+      const twins = twinNote(trip, block);
       const blockPath = ["itinerary", "sections", match.sectionIndex, "blocks", match.blockIndex];
       const ops: Json0Op[] = [
         ...endpointOps(blockPath, block, "depart", nextDepart),
@@ -148,11 +151,12 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
         tripTitle: entry.snapshot.title,
         label: `${label}${arrive ? ` → ${arrive}` : ""}${conf}`,
         changed: true,
+        twins,
       };
     });
 
     const text = result.changed
-      ? `Updated flight in "${result.tripTitle}" · ${result.label}.`
+      ? `Updated flight in "${result.tripTitle}" · ${result.label}.${result.twins ?? ""}`
       : `Flight ${result.label} in "${result.tripTitle}" already has those values; nothing changed.`;
     return textResult(text);
   });
@@ -173,12 +177,19 @@ function resolveUniqueFlight(trip: TripPlan, ref: string, tripKey: string) {
     );
   }
   if (resolved.kind === "ambiguous") {
+    const { notes, advice } = retryAdvice(resolved.candidates, ref, (tried) =>
+      resolveFlightRef(trip, tried),
+    );
     const candidates = resolved.candidates
-      .map((candidate, index) => `  ${String(index + 1)}. ${describeFlight(candidate.block)}`)
+      .map(
+        (candidate, index) =>
+          `  ${String(index + 1)}. ${describeFlight(candidate.block)}${String(notes[index])}`,
+      )
       .join("\n");
     throw new WanderlogValidationError(
       `The flight reference "${ref}" is ambiguous:\n${candidates}`,
-      `Retry with a flight code, an ordinal prefix such as "1st ${ref}", or "${ref} on YYYY-MM-DD".`,
+      advice ??
+        `Retry with a flight code, an ordinal prefix such as "1st ${ref}", or "${ref} on YYYY-MM-DD".`,
     );
   }
   return resolved.match;

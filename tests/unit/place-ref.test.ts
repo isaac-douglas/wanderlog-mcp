@@ -490,6 +490,136 @@ describe("resolvePlaceRef – matching", () => {
     expect(ids(ref)).toEqual([]);
   });
 
+  const named = (...names: string[]) =>
+    tripOf(
+      section(
+        "normal",
+        names.map((name, i) => place(i, name)),
+      ),
+    );
+
+  it.each<[string, string[], number[]]>([
+    ["the last bus", ["Columbus Monument"], []],
+    ["bus", ["Columbus Monument", "Bus Museum"], [1]],
+    ["the last car", ["Carmo Convent"], []],
+    ["my car", ["Carmo Convent", "Car Museum"], []],
+    ["car", ["Car Museum"], [0]],
+    ["train", ["Trainspotting Bar"], []],
+    ["ferry", ["Ferryman"], []],
+    ["hotel", ["Hotelito"], []],
+    ["flight", ["Flightless Bird Farm"], []],
+    ["the car on day 1", ["Car Museum"], []],
+  ])("matches the kind word %j among %j only as a word", (ref, names, expected) => {
+    expect(ids(ref, named(...names))).toEqual(expected);
+  });
+
+  it("takes 'car' for the rental car, not a name that contains it", () => {
+    const rentals = tripOf(
+      section("rentalCars", [
+        { id: 1, type: "rentalCar" },
+        { id: 2, type: "rentalCar", confirmationNumber: "b" },
+      ]),
+      section("normal", [place(3, "Carmo Convent")]),
+    );
+    for (const ref of ["car", "the last car", "last car", "my car"]) {
+      expect(ids(ref, rentals)).toEqual([1, 2]);
+    }
+  });
+
+  const stop = (name: string) => ({ place: { name, place_id: name } });
+  const way = (id: number, type: string, from: string, to: string, extra: object = {}) => ({
+    id,
+    type,
+    depart: { ...stop(from), date: "2026-05-01" },
+    arrive: stop(to),
+    ...extra,
+  });
+  const ways = tripOf(
+    section("transit", [
+      way(1, "train", "Paris Gare de Lyon", "Lyon Part-Dieu", { carrier: "SNCF" }),
+      way(2, "train", "Lyon Part-Dieu", "Nice Ville", { carrier: "SNCF" }),
+      way(3, "bus", "Road to Hana", "Kahului", { carrier: "Maui Bus" }),
+      { id: 4, type: "ferry" },
+    ]),
+    section("rentalCars", [
+      { id: 5, type: "rentalCar", pickUp: stop("Nice Airport"), dropOff: stop("Monaco") },
+    ]),
+    section("flights", [
+      {
+        id: 6,
+        type: "flight",
+        flightInfo: { airline: { iata: "AF" }, number: 12 },
+        depart: { airport: { iata: "CDG" } },
+        arrive: { airport: { iata: "NCE" } },
+      },
+    ]),
+    section("normal", [place(7, "SNCF Museum"), { id: 8, type: "note" }]),
+  );
+
+  it.each<[string, number[]]>([
+    ["Paris to Lyon", [1]],
+    ["paris → lyon", [1]],
+    ["Paris -> Lyon", [1]],
+    ["Lyon to Nice", [2]],
+    ["road to hana to kahului", [3]],
+    ["Nice to Monaco", [5]],
+    ["sncf train", [1, 2]],
+    ["sncf", [1, 2, 7]],
+    ["maui bus", [3]],
+    ["2nd sncf train", [1, 2]],
+    ["sncf train on 2026-05-01", [1, 2]],
+    ["AF12", [6]],
+    ["af 012", [6]],
+    ["flight af12", [6]],
+    ["CDG-NCE", [6]],
+    ["cdg to nce", [6]],
+    ["CDG → NCE", [6]],
+    ["Lyon to Paris", []],
+    ["to Lyon", []],
+    ["Paris to", []],
+    ["cdgnce", []],
+    ["AF13", []],
+    ["BA12", []],
+  ])("finds a booking by what it is: %j finds %j", (ref, expected) => {
+    expect(ids(ref, ways)).toEqual(expected);
+  });
+
+  it.each<[string, string, string[], number[]]>([
+    ["no start anchor", "party on nye 2026-12-31", ["Party on NYE 2026-12-31 Dinner"], [0]],
+    ["no end anchor", "party on 2026-12-31 din", ["Party on 2026-12-31 Dinner"], [0]],
+    ["a day the trip lacks", "inn on day 9", ["Inn on Day 9 Street"], []],
+    ["brackets", "first cafe (rouge)", ["Cafe (Rouge)", "The First Cafe (Rouge) Bar"], [0, 1]],
+  ])("reads %s: %j among %j", (_what, ref, names, expected) => {
+    const short = named(...names);
+    short.itinerary.sections.push(section("normal", [], "2026-05-03") as never);
+    expect(ids(ref, short)).toEqual(expected);
+  });
+
+  it("lists an undated stay after the dated ones, and reads a date with a space after it", () => {
+    const stays = tripOf(
+      section("hotels", [stay(1), stay(2, "2026-05-01")]),
+      section("flights", [{ id: 3, type: "flight", depart: { date: "2026-05-02" } }]),
+    );
+    expect(ids("hotel", stays)).toEqual([2, 1]);
+    expect(ids("flight on 2026-05-02 ", stays)).toEqual([3]);
+  });
+
+  it("cannot order flights on one day unless both have different times", () => {
+    const at = (id: number, time?: string) => ({
+      id,
+      type: "flight",
+      depart: { date: "2026-05-01", ...(time && { time }) },
+    });
+    const of = (...blocks: object[]) => tripOf(section("flights", blocks));
+    expect(ids("last flight", of(at(1, "09:00"), at(2)))).toHaveLength(2);
+    expect(ids("1st flight", of(at(1, "09:00"), at(2)))).toHaveLength(2);
+    expect(
+      ids("last flight", of(at(1, "09:00"), { ...at(2, "09:00"), confirmationNumber: "x" })),
+    ).toEqual([1, 2]);
+    expect(ids("last flight", of(at(1, "09:00"), at(2, "09:00")))).toEqual([2]);
+    expect(ids("last flight", of(at(1, "09:00"), at(2, "17:00")))).toEqual([2]);
+  });
+
   it("does not take a note for the booking", () => {
     const notes = tripOf(section("hotels", [{ id: 9, type: "note" }]));
     expect(ids("the hotel", notes)).toEqual([]);

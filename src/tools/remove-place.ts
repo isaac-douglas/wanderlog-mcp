@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { describeBlock } from "../resolvers/booking.js";
+import { describeBlock, twinNote } from "../resolvers/booking.js";
+import { ordinalLabel, retryAdvice } from "../resolvers/retry.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { isPlaceBlock, type TripPlan } from "../types.js";
 import { submitOp, headingLabel } from "./shared.js";
@@ -26,6 +27,7 @@ natural-language reference.
 Supported reference forms:
   - Exact or partial name: "Queenstown Gardens", "Gardens"
   - Role keywords: "the hotel", "the flight", "the train"
+  - A booking by carrier ("SNCF"), route ("Paris to Lyon") or flight code ("UA 3553")
   - Day filter: "Queenstown Gardens on May 4" or "... on day 3"
   - Ordinal prefix (for duplicates): "1st Queenstown Gardens", "second X", "last X"
     (bookings are counted in date order)
@@ -51,23 +53,22 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
         throw new WanderlogNotFoundError("Place", args.place_ref);
       }
       if (resolved.kind === "ambiguous") {
-        // An ordinal is offered only where it would pick that very candidate
-        const picks = resolved.candidates.map((candidate, index) => {
-          const nth = resolvePlaceRef(trip, `${ordinalLabel(index + 1)} ${args.place_ref}`);
-          return nth.kind === "unique" && nth.match.block === candidate.block;
-        });
+        const { notes, advice } = retryAdvice(resolved.candidates, args.place_ref, (ref) =>
+          resolvePlaceRef(trip, ref),
+        );
         const lines = resolved.candidates
           .map((candidate, index) => {
-            const label = picks[index] ? ` (${ordinalLabel(index + 1)})` : "";
-            return `  ${String(index + 1)}. ${describeBlock(candidate.block)} — ${formatLocation(candidate.section)}${label}`;
+            const label = advice === null ? ` (${ordinalLabel(index + 1)})` : notes[index];
+            return `  ${String(index + 1)}. ${describeBlock(candidate.block)} — ${formatLocation(candidate.section)}${String(label)}`;
           })
           .join("\n");
         const name = describeBlock(defined(resolved.candidates[0]).block);
         const alike = resolved.candidates.every((c) => describeBlock(c.block) === name);
         const retryHint =
-          alike && picks.every(Boolean)
+          advice ??
+          (alike
             ? `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${name}" or "last ${name}". You can also combine with a day filter, e.g. "2nd ${name} on day 2".`
-            : `Nothing was removed. Call this tool again with the full name of the one you mean, a day filter such as "... on day 2"${picks.some(Boolean) ? `, or the ordinal shown before "${args.place_ref}"` : ""}.`;
+            : `Nothing was removed. Call this tool again with the full name of the one you mean, a day filter such as "... on day 2", or the ordinal shown before "${args.place_ref}".`);
         const count = countMatches(trip, args.place_ref, resolved.candidates.length);
         return {
           response: errorResult(
@@ -89,13 +90,14 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
       );
       if (remains) throw new WanderlogError("Removed block is still present", "stale_target");
       return {
+        twins: twinNote(trip, block),
         removedName: isPlaceBlock(block) ? block.place.name : `${block.type} block`,
         location: formatLocation(section),
         tripTitle: trip.title,
       };
     });
     if ("response" in result) return result.response;
-    const text = `Removed ${result.removedName} from ${result.location} in "${result.tripTitle}".`;
+    const text = `Removed ${result.removedName} from ${result.location} in "${result.tripTitle}".${result.twins}`;
     return textResult(text);
   });
 }
@@ -117,10 +119,4 @@ function countMatches(trip: TripPlan, ref: string, listed: number): number {
   let count = listed;
   while (resolvePlaceRef(trip, `${String(count + 1)}th ${ref}`).kind === "unique") count++;
   return count;
-}
-
-function ordinalLabel(n: number): string {
-  const suffix: [string, string, string, string] = ["th", "st", "nd", "rd"];
-  const v = n % 100;
-  return `${String(n)}${suffix[(v - 20) % 10] ?? suffix[v] ?? suffix[0]}`;
 }
