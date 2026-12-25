@@ -198,8 +198,9 @@ describe("addNote section targeting", () => {
 describe("addNote through the server", () => {
   it.each([
     ["x".repeat(60), "x".repeat(60)],
-    ["y".repeat(61), `${"y".repeat(57)}…`],
-  ])("writes %j in one op and previews it", async (value, preview) => {
+    ["y".repeat(500), "y".repeat(500)],
+    [`${"y".repeat(250)}middle${"z".repeat(250)}`, `${"y".repeat(250)}…${"z".repeat(250)}`],
+  ])("writes %j in one op and quotes it back", async (value, preview) => {
     const w = await toolWorld();
 
     const result = await w.call("wanderlog_add_note", {

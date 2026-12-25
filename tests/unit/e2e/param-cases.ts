@@ -4,6 +4,7 @@ import {
   isChecklistBlock,
   isFlightBlock,
   type LodgingOffer,
+  type PlaceBlock,
   type TripPlan,
 } from "../../../src/types.ts";
 import {
@@ -279,7 +280,7 @@ export const PARAM_CASES: ParamCase[] = [
   {
     tool: "wanderlog_add_checklist",
     args: { trip_key, items: ["Keys"], day: "day 2" },
-    reply: 'Added checklist (1 items) to day 2026-05-04 in "Lisbon Getaway".',
+    reply: 'Added checklist (1 item) to day 2026-05-04 in "Lisbon Getaway": [ ] Keys',
     change: (t) =>
       blocksOf(t, S.day2).push({
         id: anyId,
@@ -289,6 +290,90 @@ export const PARAM_CASES: ParamCase[] = [
         addedBy,
         attachments: [],
       }),
+  },
+  {
+    tool: "wanderlog_add_place",
+    name: "at a position",
+    args: { trip_key, place_id: "pid-time-out-market", position: "before Castle" },
+    reply: 'Added Time Out Market to places to visit, before Castle in "Lisbon Getaway".',
+    change: (t) => blocksOf(t, S.places).unshift(newPlaceBlock("Time Out Market")),
+  },
+  {
+    tool: "wanderlog_add_note",
+    name: "at a position",
+    args: { trip_key, text: "Bakery", day: "day 1", position: "first" },
+    reply: 'Added note "Bakery" to day 2026-05-03 in "Lisbon Getaway".',
+    change: (t) =>
+      blocksOf(t, S.day1).unshift({
+        id: anyId,
+        type: "note",
+        text: { ops: noteOps("Bakery") },
+        addedBy,
+        attachments: [],
+      }),
+  },
+  {
+    tool: "wanderlog_add_checklist",
+    name: "at a position",
+    args: { trip_key, items: ["Keys"], day: "day 1", position: "after Belem" },
+    reply:
+      'Added checklist (1 item) to day 2026-05-03, after Belem Tower in "Lisbon Getaway": [ ] Keys',
+    change: (t) =>
+      blocksOf(t, S.day1).splice(1, 0, {
+        id: anyId,
+        type: "checklist",
+        title: "",
+        items: [{ id: anyId, checked: false, text: text("Keys\n") }],
+        addedBy,
+        attachments: [],
+      }),
+  },
+  {
+    tool: "wanderlog_add_checklist",
+    name: "items to one that is there",
+    args: { trip_key, items: ["Keys"], existing: "Day one", position: "first" },
+    reply:
+      'Added 1 item to checklist "Day one" in day 2026-05-03 of "Lisbon Getaway". It now reads: [ ] Keys; [ ] Buy transit card; [x] Charge camera',
+    change: (t) =>
+      blockAt(t, S.day1, 3, isChecklistBlock).items.unshift({
+        id: anyId,
+        checked: false,
+        text: text("Keys\n"),
+      }),
+  },
+  {
+    tool: "wanderlog_set_checklist_item",
+    name: "removed",
+    args: { trip_key, item: "camera", remove: true },
+    reply:
+      'Removed "Charge camera" from the checklist in day 2026-05-03 of "Lisbon Getaway". It now reads: [ ] Buy transit card',
+    change: (t) => blockAt(t, S.day1, 3, isChecklistBlock).items.splice(1, 1),
+  },
+  {
+    tool: "wanderlog_update_section",
+    name: "note",
+    args: { trip_key, section: "Food", note: "Book ahead" },
+    reply: 'Updated section "Food" in "Lisbon Getaway". Its note now reads: "Book ahead"',
+    change: (t) => (must(t.itinerary.sections[S.food]).text = text("Book ahead\n")),
+  },
+  {
+    tool: "wanderlog_rename_day",
+    name: "note",
+    args: { trip_key, day: "day 2", note: "Slow day" },
+    reply: 'Updated day 2026-05-04 in "Lisbon Getaway". Its note now reads: "Slow day"',
+    change: (t) => (must(t.itinerary.sections[S.day2]).text = text("Slow day\n")),
+  },
+  {
+    tool: "wanderlog_add_place",
+    name: "under our own name",
+    args: { trip_key, place_id: "pid-time-out-market", display_name: " Our flat " },
+    reply:
+      'Added Our flat (Google\'s "Time Out Market", Time Out Market Street, Lisbon) to places to visit in "Lisbon Getaway".',
+    change: (t) => {
+      const block = newPlaceBlock("Time Out Market");
+      Object.assign(block, { place: { ...(block as PlaceBlock).place, name: "Our flat" } });
+      blocksOf(t, S.places).push(block);
+    },
   },
   {
     tool: "wanderlog_list_expenses",
@@ -317,6 +402,22 @@ export const PARAM_CASES: ParamCase[] = [
   },
   {
     tool: "wanderlog_move_block",
+    name: "a note to another day",
+    args: { trip_key, block: "note: tram 15", target_day: "day 2" },
+    reply:
+      'Moved note "Take tram 15" from day 2026-05-03 to day 2026-05-04 of "Lisbon Getaway", at position 1.',
+    change: (t) => blocksOf(t, S.day2).push(...blocksOf(t, S.day1).splice(1, 1)),
+  },
+  {
+    tool: "wanderlog_move_block",
+    name: "a checklist to a list",
+    args: { trip_key, block: "Day one", target_section: "Food" },
+    reply:
+      'Moved checklist "Day one" from day 2026-05-03 to "Food" of "Lisbon Getaway", at position 1.',
+    change: (t) => blocksOf(t, S.food).push(...blocksOf(t, S.day1).splice(3, 1)),
+  },
+  {
+    tool: "wanderlog_move_block",
     name: "position",
     args: { trip_key, block: "Jeronimos", position: 2 },
     reply:
@@ -327,14 +428,16 @@ export const PARAM_CASES: ParamCase[] = [
     tool: "wanderlog_move_block",
     name: "after",
     args: { trip_key, block: "Belem", after: "Jeronimos" },
-    reply: 'Moved Belem Tower from position 1 to position 3 in day 2026-05-03 of "Lisbon Getaway".',
+    reply:
+      'Moved Belem Tower from position 1 to position 3 in day 2026-05-03 of "Lisbon Getaway", after Jeronimos Monastery.',
     change: (t) => blocksOf(t, S.day1).splice(2, 0, ...blocksOf(t, S.day1).splice(0, 1)),
   },
   {
     tool: "wanderlog_edit_note",
     args: { trip_key, old_text: "Lunch", new_text: "Dinner", day: "day 2" },
     trip: lunchNotes,
-    reply: 'Updated note in "Lisbon Getaway". Changed "Lunch" → "Dinner".',
+    reply:
+      'Updated note in "Lisbon Getaway". Changed "Lunch" → "Dinner". It now reads: "Dinner late"',
     change: (t) => (blockAt(t, S.day2, 0, hasText).text = text("Dinner late\n")),
   },
   {
@@ -439,7 +542,7 @@ export const PARAM_CASES: ParamCase[] = [
       notes: "Full tank",
     },
     reply:
-      'Added rental car to "Lisbon Getaway" · pick-up Lisbon Airport Rentals 2026-05-03 09:00 → drop-off Lisbon Airport Rentals 2026-05-05 18:00.',
+      'Added rental car to "Lisbon Getaway" · pick-up Lisbon Airport Rentals 2026-05-03 09:00 → drop-off Lisbon Airport Rentals 2026-05-05 18:00. Notes: "Full tank"',
     change: (t) => {
       const at = found("Lisbon Airport Rentals");
       t.itinerary.sections.push({
@@ -474,7 +577,7 @@ export const PARAM_CASES: ParamCase[] = [
       notes: "Aisle",
     },
     reply:
-      'Added flight TP 5 to "Lisbon Getaway" · LIS → JFK · 2026-05-05 10:00 → 2026-05-05 13:00.',
+      'Added flight TP 5 to "Lisbon Getaway" · LIS → JFK · 2026-05-05 10:00 → 2026-05-05 13:00. Notes: "Aisle"',
     change: (t) =>
       blocksOf(t, S.flights).push({
         id: anyId,

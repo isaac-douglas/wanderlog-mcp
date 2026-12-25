@@ -32,7 +32,7 @@ describe("addFlight: what is sent and said", () => {
 
     expect(reply(result)).toEqual(
       success(
-        'Added flight TP 201 to "Lisbon Getaway" · LIS → EWR · 2026-05-05 10:00 → 2026-05-05 13:00.',
+        'Added flight TP 201 to "Lisbon Getaway" · LIS → EWR · 2026-05-05 10:00 → 2026-05-05 13:00. Notes: "Seat 1A"',
       ),
     );
     expect(world.submitted).toStrictEqual([

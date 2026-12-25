@@ -12,7 +12,7 @@ import {
   requireDate,
 } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { titleText } from "../guards.js";
+import { titleText, oneLine } from "../guards.js";
 
 export const addHotelInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the hotel to."),
@@ -123,7 +123,7 @@ export async function addHotel(ctx: AppContext, args: Args): Promise<ToolResult>
       return titleText(trip.title);
     });
 
-    const text = `Added ${detail.name} to "${tripTitle}" · check-in ${args.check_in} → check-out ${args.check_out}.`;
+    const text = `Added ${oneLine(detail.name)} to "${tripTitle}" · check-in ${args.check_in} → check-out ${args.check_out}.`;
     return textResult(text);
   });
 }

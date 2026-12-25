@@ -2,9 +2,10 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import { deltaOps, deltaPlainText, toDelta } from "../rich-text.js";
 import type { Section, TripPlan } from "../types.js";
 import { generateBlockId, submitOp, requireDate, validateDateRange } from "./shared.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { titleText } from "../guards.js";
 
 export const updateTripDatesInputSchema = {
@@ -30,8 +31,9 @@ Changes a Wanderlog trip's date range. Days are matched by date: a day that stay
 keeps what is on it, each new date gets an empty day, and days outside the range are deleted.
 So plans do not move with the dates, for example when a trip is put back a week.
 
-If a day to be deleted has places, notes, checklists or any other item on it, the tool changes
-nothing and lists those days. Ask the user before passing force: true, or move the items first.
+If a day to be deleted has places, notes, checklists or any other item on it, or a note of its
+own, the tool changes nothing and lists those days. Ask the user before passing force: true, or
+move the items first.
 
 Only day sections are added or deleted; hotels, flights, transit, rental cars and lists stay.
 `.trim();
@@ -157,11 +159,11 @@ export function buildUpdateDatesOps(
 
   // Safety: check for destructive removes
   if (!force) {
-    const nonEmpty = diff.toRemove.filter((r) => hasBlocks(r.section));
+    const nonEmpty = diff.toRemove.filter((r) => contents(r.section).length > 0);
     if (nonEmpty.length > 0) {
       const lines = nonEmpty
         .sort((a, b) => a.date.localeCompare(b.date))
-        .map((r) => `  ${r.date}: ${String(r.section.blocks.length)} block(s)`)
+        .map((r) => `  ${r.date}: ${contents(r.section).join(", ")}`)
         .join("\n");
       throw new WanderlogValidationError(
         `Shortening "${titleText(trip.title)}" (${trip.startDate} → ${trip.endDate}) to ${newStartDate} → ${newEndDate} would delete content from ${String(nonEmpty.length)} day(s):\n${lines}`,
@@ -229,9 +231,19 @@ export function buildUpdateDatesOps(
   return ops;
 }
 
-/** Takes less than a full Section: real day sections may arrive without blocks. */
-function hasBlocks(section: { blocks?: unknown[] }): boolean {
-  return (section.blocks?.length ?? 0) > 0;
+/**
+ * What deleting a day would lose, its own note included. Takes less than a full
+ * Section: real day sections may arrive without blocks.
+ */
+function contents(section: { blocks?: unknown[]; text?: unknown }): string[] {
+  const held: string[] = [];
+  const blocks = section.blocks?.length ?? 0;
+  if (blocks > 0) held.push(`${String(blocks)} block(s)`);
+  const words = deltaPlainText(toDelta(section.text)).trim();
+  // An image or other embed has no words but is still there
+  const embedded = deltaOps(toDelta(section.text)).some((op) => typeof op.insert === "object");
+  if (words || embedded) held.push(`its own note "${quoted(words)}"`);
+  return held;
 }
 
 export async function updateTripDates(ctx: AppContext, args: Args): Promise<ToolResult> {

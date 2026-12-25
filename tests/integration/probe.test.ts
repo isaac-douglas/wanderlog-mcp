@@ -552,7 +552,8 @@ function summarize(samples: Sample[]): string {
 }
 
 // It changes the test account's currency preference, and no request is known that reads the
-// old one. Put back is what a search showed first, which is right only if the answer is yes
+// old one. Put back is what a search showed first, which is right only if the answer is yes.
+// Nothing is changed unless that was exactly one currency
 describe.runIf(asked)("Whether a hotel search shows the account's currency (live)", () => {
   let account: LiveSession | undefined;
 
@@ -581,20 +582,24 @@ describe.runIf(asked)("Whether a hotel search shows the account's currency (live
     };
 
     const before = await shown();
+    // With no single currency to put back, the preference is left alone
+    if (!/^[A-Z]{3}$/.test(before)) {
+      report("g", `search without currency: ${before}; not one currency, so nothing was changed`);
+      return;
+    }
     const other = before === "EUR" ? "GBP" : "EUR";
     let during = "(not searched)";
-    await setTestCurrency(other);
     try {
+      await setTestCurrency(other);
       during = await shown();
     } finally {
-      const back = /^[A-Z]{3}$/.test(before) ? before : "USD";
-      await setTestCurrency(back);
+      await withBackoff(() => setTestCurrency(before));
       const restored = await shown();
       report(
         "g",
         `search without currency: ${before}; after setting ${other}: ${during}; ` +
-          `after setting ${back} again: ${restored}; follows the preference: ` +
-          String(during === other && restored === back),
+          `after setting ${before} again: ${restored}; follows the preference: ` +
+          String(during === other && restored === before),
       );
     }
   });

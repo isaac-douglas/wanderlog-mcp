@@ -402,6 +402,31 @@ describe("a server that does not answer the fetch", () => {
     expect(must(blocksOf(w.fake.trip(KEY), S.day2)[0])).toMatchObject({ startTime: "10:00" });
   });
 
+  // Two places to add to, each beside a named item: the second step looks for it again
+  it.each(modes)("never makes a write to two places at a position fail (%s)", async (mode) => {
+    if (mode === "silent") holdTimeouts();
+    const w = await world();
+    w.fake.fetchMode = mode;
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      day: "day 1",
+      section: "Places to visit",
+      position: "first",
+      display_name: "Ours",
+      note: "x",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(w.fake.ops).toHaveLength(4);
+    for (const section of [S.day1, S.places]) {
+      expect(must(blocksOf(w.fake.trip(KEY), section)[0])).toMatchObject({
+        place: { name: "Ours" },
+      });
+    }
+  });
+
   it("is not asked again for a while after an answer that came too late", async () => {
     holdTimeouts();
     const w = await world();
@@ -562,6 +587,59 @@ describe("a write of several steps", () => {
     await w.expectInSync(KEY);
   });
 
+  it("says only part was saved when the neighbour goes between two places", async () => {
+    const trip = lisbonTrip();
+    blocksOf(trip, S.places).push(noteBlock(901, "kiwi\n"));
+    blocksOf(trip, S.day1).push(noteBlock(902, "kiwi\n"));
+    const w = await startWorld(trip);
+    w.fake.places = CATALOG;
+    await w.call("wanderlog_get_trip", { trip_key });
+    const apply = w.ctx.tripCache.applyLocalOp.bind(w.ctx.tripCache);
+    // The first place goes into the day; the neighbour in the list goes before the second
+    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementationOnce((key, ops, version) => {
+      apply(key, ops, version);
+      const at = blocksOf(w.fake.trip(KEY), S.places).length - 1;
+      const note = must(blocksOf(w.fake.trip(KEY), S.places)[at]);
+      apply(key, [{ p: ["itinerary", "sections", S.places, "blocks", at], ld: note }], version + 1);
+    });
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      day: "day 1",
+      section: "Places to visit",
+      position: "before kiwi",
+    });
+
+    expect(result.text).toBe(
+      'Only part of the change was saved: added to day 2026-05-03, before note "kiwi", but not to section "Places to visit", before note "kiwi". note "kiwi" is no longer there.\n\nCheck the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.',
+    );
+    expect(blocksOf(w.fake.trip(KEY), S.day1).some((b) => b.type === "place")).toBe(true);
+  });
+
+  it("says the first place was saved when the list for the second is deleted", async () => {
+    const w = await world();
+    const apply = w.ctx.tripCache.applyLocalOp.bind(w.ctx.tripCache);
+    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementationOnce((key, ops, version) => {
+      apply(key, ops, version);
+      const list = must(w.fake.trip(KEY).itinerary.sections[S.food]);
+      apply(key, [{ p: ["itinerary", "sections", S.food], ld: list }], version + 1);
+    });
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      day: "day 1",
+      section: "Food",
+    });
+
+    expect(result).toEqual({
+      isError: true,
+      text: 'Only part of the change was saved: added to day 2026-05-03, but not to section "Food". That list or day was removed.\n\nCheck the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.',
+    });
+    expect(blocksOf(w.fake.trip(KEY), S.day1).at(-1)?.type).toBe("place");
+  });
+
   it("writes the next step where another editor moved the thing meanwhile", async () => {
     const w = await world();
     dropAfterFirstStep(w, () => {
@@ -693,6 +771,76 @@ describe("a log that cannot be relied on", () => {
 
     expect(await addNote(w)).toEqual(unconfirmed);
     expect(w.fake.ops).toHaveLength(1);
+  });
+});
+
+describe("a move made while someone else moves the same item", () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["wanderlog_move_block", { block: "Belem Tower", target_section: "Food" }],
+    ["wanderlog_move_place", { place_ref: "Belem Tower", target_section: "Food" }],
+  ])("%s never says it moved what now stands twice", async (tool, args) => {
+    const w = await world();
+    const block = must(blocksOf(w.fake.trip(KEY), S.day1)[0]);
+    w.fake.editAsOtherClient(
+      KEY,
+      [
+        { p: ["itinerary", "sections", S.day1, "blocks", 0], ld: block },
+        { p: ["itinerary", "sections", S.day2, "blocks", 0], li: block },
+      ],
+      0,
+    );
+
+    const result = await w.call(tool, { trip_key, ...args });
+
+    expect(result.isError, result.text).toBe(true);
+    expect(result.text).toContain("Belem Tower now stands 2 times");
+    expect(result.text).toContain("remove the extra copy");
+  });
+});
+
+describe("a move made while the website moves the same item", () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["wanderlog_move_block", { block: "Belem Tower", target_section: "Food" }],
+    ["wanderlog_move_place", { place_ref: "Belem Tower", target_section: "Food" }],
+  ])("%s finds the website's copy by its previous id", async (tool, args) => {
+    const w = await world();
+    const block = must(blocksOf(w.fake.trip(KEY), S.day1)[0]);
+    const copy = { ...block, id: 990, previousIds: [block.id] };
+    w.fake.editAsOtherClient(
+      KEY,
+      [
+        { p: ["itinerary", "sections", S.day1, "blocks", 0], ld: block },
+        { p: ["itinerary", "sections", S.day2, "blocks", 0], li: copy },
+      ],
+      0,
+    );
+
+    const result = await w.call(tool, { trip_key, ...args });
+
+    expect(result.isError, result.text).toBe(true);
+    expect(result.text).toContain('stands 2 times ("Food" and day 2026-05-04)');
+  });
+});
+
+describe("a checklist removed by someone else while it is changed", () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["wanderlog_add_checklist", { existing: "Day one", items: ["Keys"] }],
+    ["wanderlog_set_checklist_item", { item: "camera", remove: true }],
+  ])("%s says so", async (tool, args) => {
+    const w = await world();
+    const apply = w.ctx.tripCache.applyLocalOp.bind(w.ctx.tripCache);
+    // Gone by the time the reply reads it back
+    vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementationOnce((key, ops, version) => {
+      apply(key, ops, version);
+      const list = must(blocksOf(w.fake.trip(KEY), S.day1)[3]);
+      apply(key, [{ p: ["itinerary", "sections", S.day1, "blocks", 3], ld: list }], version + 1);
+    });
+
+    const result = await w.call(tool, { trip_key, ...args });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain("Someone else has removed the checklist since.");
+    expect(result.text).not.toContain("It now reads");
   });
 });
 
@@ -962,5 +1110,67 @@ describe("what a look at the trip costs after a lost ack", () => {
     await expect(
       submitOp(w.ctx, KEY, (_entry, submit) => submit(theirNote(S.day1))),
     ).rejects.toMatchObject({ code: "stored_twice" });
+  });
+});
+
+describe("what a move says when someone else was writing", () => {
+  const moved = async (arrange: (w: W) => void, args: Record<string, unknown>) => {
+    const w = await world();
+    arrange(w);
+    return w.call("wanderlog_move_block", { trip_key, ...args });
+  };
+  const gone = (w: W) => {
+    const block = must(blocksOf(w.fake.trip(KEY), S.day1)[2]);
+    w.fake.editAsOtherClient(
+      KEY,
+      [{ p: ["itinerary", "sections", S.day1, "blocks", 2], ld: block }],
+      0,
+    );
+  };
+
+  it("never claims what someone else removed", async () => {
+    const result = await moved(gone, { block: "Jeronimos", position: 1 });
+
+    expect(result).toEqual({
+      isError: true,
+      text: "The move could not be verified: Jeronimos Monastery is no longer in the trip, so someone else seems to have removed it.\n\nCheck the trip with wanderlog_get_trip before doing anything else.",
+    });
+  });
+
+  it("names both places of what stands twice", async () => {
+    const result = await moved(
+      (w) => {
+        const block = must(blocksOf(w.fake.trip(KEY), S.day1)[0]);
+        w.fake.editAsOtherClient(
+          KEY,
+          [
+            { p: ["itinerary", "sections", S.day1, "blocks", 0], ld: block },
+            { p: ["itinerary", "sections", S.day2, "blocks", 0], li: block },
+          ],
+          0,
+        );
+      },
+      { block: "Belem Tower", target_section: "Food" },
+    );
+
+    expect(result.text).toBe(
+      'The move was saved, but Belem Tower now stands 2 times ("Food" and day 2026-05-04), as happens when someone else moves it at the same moment.\n\nCheck the trip with wanderlog_get_trip and remove the extra copy.',
+    );
+  });
+});
+
+it("says where a moved item went when someone else added to the trip meanwhile", async () => {
+  const w = await world();
+  unheard(w, S.notes);
+
+  const result = await w.call("wanderlog_move_block", {
+    trip_key,
+    block: "Belem Tower",
+    target_section: "Sights",
+  });
+
+  expect(result).toEqual({
+    isError: false,
+    text: 'Moved Belem Tower from day 2026-05-03 to "Sights" of "Lisbon Getaway", at position 1.',
   });
 });

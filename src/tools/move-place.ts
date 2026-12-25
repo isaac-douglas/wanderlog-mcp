@@ -5,13 +5,15 @@ import { WanderlogError, WanderlogNotFoundError, WanderlogValidationError } from
 import type { Json0Op } from "../ot/apply.js";
 import { describeBlock } from "../resolvers/booking.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
+import { countMatches, retryAdvice } from "../resolvers/retry.js";
 import { isPlaceBlock } from "../types.js";
 import {
   placeInsertionIndex,
   resolveOrganizationTarget,
   validatePosition,
 } from "./organization-shared.js";
-import { describeSection, findBlockById, submitOp } from "./shared.js";
+import { checkMayLeave, checkStandsOnce } from "./move-block.js";
+import { describeSection, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { titleText } from "../guards.js";
 
@@ -46,13 +48,8 @@ export const movePlaceInputSchema = z.object({
 });
 
 export const movePlaceDescription = `
-Moves an existing place to a custom/undated list or a dated itinerary day without recreating
-it. The exact block is moved, preserving notes, start/end times, images, hotel data, and all
-other metadata. Provide exactly one of target_section and target_day.
-
-Place and destination references must resolve uniquely. Duplicate place names require an
-ordinal/day-qualified place_ref, and duplicate section headings are rejected without changes.
-The optional position is 1-based among places at the destination; omitted means last.
+Moves a place to another list or day, like wanderlog_move_block, which also moves notes,
+checklists and reservations. Here position counts places only (omitted: last).
 `.trim();
 
 type Args = z.infer<typeof movePlaceInputSchema>;
@@ -64,14 +61,20 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
       const resolved = resolvePlaceRef(trip, args.place_ref);
       if (resolved.kind === "none") throw new WanderlogNotFoundError("Place", args.place_ref);
       if (resolved.kind === "ambiguous") {
+        const { notes, advice } = retryAdvice(trip, resolved.candidates, args.place_ref, (ref) =>
+          resolvePlaceRef(trip, ref),
+        );
         const candidates = resolved.candidates
           .map((candidate, index) => {
             const name = describeBlock(candidate.block);
-            return `${String(index + 1)}. ${name} in ${describeSection(candidate.section)}`;
+            return `${String(index + 1)}. ${name} in ${describeSection(candidate.section)}${String(notes[index])}`;
           })
           .join("; ");
+        const shown = resolved.candidates.length;
+        const count = countMatches(args.place_ref, shown, (ref) => resolvePlaceRef(trip, ref));
+        const cut = count > shown ? ` (${String(shown)} of ${String(count)} shown)` : "";
         throw new WanderlogValidationError(
-          `Place reference "${args.place_ref}" is ambiguous: ${candidates}. Retry with an ordinal and/or day filter.`,
+          `Place reference "${args.place_ref}" is ambiguous${cut}: ${candidates}. ${advice ?? "Retry with an ordinal and/or day filter."}`,
         );
       }
       const sourceBlock = resolved.match.block;
@@ -111,6 +114,8 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
         };
       }
 
+      checkMayLeave(source.section, sourceBlock, target.section);
+
       const ops: Json0Op[] = sameSection
         ? [
             {
@@ -129,6 +134,9 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
             },
           ];
       await submit(ops);
+      if (entry.othersChanged) {
+        checkStandsOnce(entry.snapshot, sourceBlock.id, describeBlock(sourceBlock));
+      }
 
       const matches = entry.snapshot.itinerary.sections.flatMap((section, sectionIndex) =>
         section.blocks.flatMap((block, blockIndex) =>
@@ -146,8 +154,6 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
           "stale_target",
         );
       }
-      const current = findBlockById(entry.snapshot, sourceBlock.id);
-      if (!current) throw new WanderlogError("Moved place could not be found", "stale_target");
 
       return {
         placeName: describeBlock(sourceBlock),

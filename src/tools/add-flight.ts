@@ -10,8 +10,8 @@ import {
   validateFlightChronology,
 } from "./flight-shared.js";
 import { buildFlightBlock, requireUserId, sectionInsertOp, submitOp } from "./shared.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { titleText } from "../guards.js";
+import { runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
+import { oneLine, titleText } from "../guards.js";
 
 export const addFlightInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the flight to."),
@@ -94,11 +94,11 @@ export async function addFlight(ctx: AppContext, args: Args): Promise<ToolResult
         notes: args.notes,
       });
       await submit([sectionInsertOp(trip, "flights", block)]);
-      const label = [airline.iata ?? airline.name, number].join(" ");
+      const label = oneLine([airline.iata ?? airline.name, number].join(" "));
       return { tripTitle: titleText(trip.title), label };
     });
 
     const text = `Added flight ${result.label} to "${result.tripTitle}" · ${args.depart_airport.toUpperCase()} → ${args.arrive_airport.toUpperCase()} · ${args.depart_date} ${args.depart_time} → ${args.arrive_date} ${args.arrive_time}.`;
-    return textResult(text);
+    return textResult(args.notes ? `${text} Notes: "${quoted(args.notes)}"` : text);
   });
 }

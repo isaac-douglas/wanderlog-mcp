@@ -341,7 +341,8 @@ export const TOOL_CASES: Record<string, ToolCase> = {
 
   wanderlog_add_checklist: {
     args: { trip_key, items: ["Passport", "Adapter"], title: "Packing", section: "Food" },
-    reply: 'Added checklist "Packing" (2 items) to section "Food" in "Lisbon Getaway".',
+    reply:
+      'Added checklist "Packing" (2 items) to section "Food" in "Lisbon Getaway": [ ] Passport; [ ] Adapter',
     change: (t) => {
       blocksOf(t, S.food).push({
         id,
@@ -497,7 +498,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
   wanderlog_move_block: {
     args: { trip_key, block: "Jeronimos", before: "Belem Tower" },
     reply:
-      'Moved Jeronimos Monastery from position 3 to position 1 in day 2026-05-03 of "Lisbon Getaway".',
+      'Moved Jeronimos Monastery from position 3 to position 1 in day 2026-05-03 of "Lisbon Getaway", before Belem Tower.',
     change: (t) => {
       const list = blocksOf(t, S.day1);
       list.unshift(...list.splice(2, 1));
@@ -512,7 +513,8 @@ export const TOOL_CASES: Record<string, ToolCase> = {
 
   wanderlog_edit_note: {
     args: { trip_key, old_text: "tram 15", new_text: "bus 728" },
-    reply: 'Updated note in "Lisbon Getaway". Changed "tram 15" → "bus 728".',
+    reply:
+      'Updated note in "Lisbon Getaway". Changed "tram 15" → "bus 728". It now reads: "Take bus 728"',
     change: (t) => {
       blockAt(t, S.day1, 1, hasText).text = text("Take bus 728\n");
     },
@@ -596,7 +598,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
   wanderlog_add_journal: {
     args: { trip_key, place: "Belem", text: "Windy", time: "14:30" },
     reply:
-      'Added journal stop "Belem Tower" (2026-05-03) at Belem Tower in "Lisbon Getaway" (reused a place already in your trip).',
+      'Added journal stop "Belem Tower" (2026-05-03) at Belem Tower in "Lisbon Getaway" (reused a place already in your trip). Text: "Windy"',
     change: (t) => {
       must(must(t.itinerary.journal).stops).push({
         id,
@@ -630,7 +632,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
       new_summary: "A fine week",
     },
     reply:
-      'Updated stop Castle — 2026-05-03 10:00 — "Great views" in "Lisbon Getaway": title → "São Jorge", text, when → 2026-05-03 11:15, journal summary.',
+      'Updated stop Castle — 2026-05-03 10:00 — "Great views" in "Lisbon Getaway": title → "São Jorge", text → "Peacocks!", when → 2026-05-03 11:15, journal summary → "A fine week".',
     change: (t) => {
       Object.assign(must(must(must(t.itinerary.journal).stops)[0]), {
         title: "São Jorge",
@@ -784,7 +786,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
       notes: "Coach 4",
     },
     reply:
-      'Added train CP to "Lisbon Getaway" · Santa Apolonia Station → Porto Campanha · 2026-05-04 08:00.',
+      'Added train CP to "Lisbon Getaway" · Santa Apolonia Station → Porto Campanha · 2026-05-04 08:00. Notes: "Coach 4"',
     change: (t) => {
       t.itinerary.sections.push(
         newSection("transit", "Transit", "subway", "#17b978", [
@@ -927,7 +929,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
       notes: "Seat 3A",
     },
     reply:
-      'Updated flight in "Lisbon Getaway" · TP 202 EWR → LIS 2026-05-03 09:30 → 2026-05-03 20:00 · conf. XYZ789.',
+      'Updated flight in "Lisbon Getaway" · TP 202 EWR → LIS 2026-05-03 09:30 → 2026-05-03 20:00 · conf. XYZ789. Notes now: "Seat 3A"',
     change: (t) => {
       const flight = blockAt(t, S.flights, 0, isFlightBlock);
       must(flight.depart).time = "09:30";

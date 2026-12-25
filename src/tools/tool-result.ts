@@ -9,6 +9,12 @@ export function textResult(text: string): ToolResult {
   return { content: [{ type: "text", text }] };
 }
 
+/** A text as quoted back: on one line, and only its two ends when very long. */
+export function quoted(text: string): string {
+  const flat = text.replace(/\n/g, " ").trim();
+  return flat.length > 500 ? `${flat.slice(0, 250)}…${flat.slice(-250)}` : flat;
+}
+
 export function errorResult(text: string): ToolResult {
   return { content: [{ type: "text", text }], isError: true };
 }

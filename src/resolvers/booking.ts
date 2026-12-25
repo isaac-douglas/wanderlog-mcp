@@ -12,7 +12,7 @@ import type {
   TripPlan,
 } from "../types.js";
 import { isFlightBlock, isPlaceBlock, isTransitBlock } from "../types.js";
-import { defined } from "../guards.js";
+import { defined, oneLine } from "../guards.js";
 import { daysNamed, OUT_OF_RANGE } from "./day.js";
 
 export interface Filed {
@@ -224,6 +224,10 @@ export function nthOf<T extends Filed>(candidates: T[], position: number | "last
 
 /** A block as listed among candidates: its name, and what tells it from its like. */
 export function describeBlock(block: Block): string {
+  return oneLine(blockParts(block));
+}
+
+function blockParts(block: Block): string {
   if (isPlaceBlock(block)) {
     const { checkIn, checkOut } = block.hotel ?? {};
     const stay = [
@@ -263,5 +267,5 @@ export function describeFlight(block: FlightBlock): string {
   const from = block.depart?.airport?.iata ?? "?";
   const to = block.arrive?.airport?.iata ?? "?";
   const when = [block.depart?.date, block.depart?.time].filter(Boolean).join(" ");
-  return `${code} ${from} → ${to}${when ? ` ${when}` : ""}`;
+  return oneLine(`${code} ${from} → ${to}${when ? ` ${when}` : ""}`);
 }

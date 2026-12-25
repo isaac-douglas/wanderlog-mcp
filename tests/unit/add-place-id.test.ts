@@ -212,8 +212,9 @@ describe("addPlace through the server", () => {
 
   it.each([
     ["x".repeat(60), "x".repeat(60)],
-    ["y".repeat(61), `${"y".repeat(57)}…`],
-  ])("previews a note of %j", async (note, preview) => {
+    ["y".repeat(500), "y".repeat(500)],
+    [`${"y".repeat(250)}middle${"z".repeat(250)}`, `${"y".repeat(250)}…${"z".repeat(250)}`],
+  ])("quotes back a note of %j", async (note, preview) => {
     const w = await toolWorld();
     expect(await market(w, { note })).toEqual(
       ok(`Added Time Out Market to day 2026-05-04 in "Lisbon Getaway". Note: "${preview}"`),
@@ -309,7 +310,9 @@ describe("addPlace through the server", () => {
     });
 
     expect(await market(w, { section: "Food" })).toEqual(
-      failed("Target section moved or was removed"),
+      failed(
+        'Only part of the change was saved: added to day 2026-05-04, but not to section "Food". That list or day was removed.\n\nCheck the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.',
+      ),
     );
     expect(sentOps(w)).toHaveLength(1);
   });

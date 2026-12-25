@@ -11,7 +11,7 @@ import {
 } from "./organization-shared.js";
 import { submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { titleText } from "../guards.js";
+import { titleText, oneLine } from "../guards.js";
 
 export const reorderPlacesInputSchema = z.object({
   trip_key: z.string().min(1).describe("The trip containing the list or day to reorder."),
@@ -86,7 +86,7 @@ export async function reorderPlaces(ctx: AppContext, args: Args): Promise<ToolRe
         );
       }
       return {
-        name: match.block.place.name,
+        name: oneLine(match.block.place.name),
         targetLabel: target.label,
         tripTitle: titleText(entry.snapshot.title),
       };

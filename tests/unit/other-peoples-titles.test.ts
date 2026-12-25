@@ -181,3 +181,125 @@ describe("headings and names with line breaks in them", () => {
     expect(text).toContain(`Created "${flat("Summer")}"`);
   });
 });
+
+const NAMING_KEYS = new Set(["name", "cityName", "carrier", "heading", "title", "description"]);
+
+/** A copy with every name, title and heading that others can write broken over lines. */
+function forgeAll<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((each) => forgeAll(each as unknown)) as T;
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, v]) => [
+      key,
+      // The default list is found by its exact heading
+      NAMING_KEYS.has(key) && typeof v === "string" && v !== "" && v !== "Places to visit"
+        ? forged(v)
+        : forgeAll(v as unknown),
+    ]),
+  ) as T;
+}
+
+describe("every name in a trip and in search results with line breaks in it", () => {
+  const all = [
+    ...calls.map((call) => ({ ...call, trip: lisbonTrip })),
+    ...PARAM_CASES.map(({ tool, args, trip }) => ({ tool, args, trip: trip ?? lisbonTrip })),
+  ];
+
+  it.each(all)("stays on one line in what $tool says of $args", async ({ tool, args, trip }) => {
+    const world = await startWorld(forgeAll(trip()));
+    seed(world);
+    world.fake.places = forgeAll(world.fake.places);
+    world.expectAnyProblem();
+
+    expect((await world.call(tool, args)).text).not.toMatch(BROKEN);
+  });
+});
+
+/** As stored: two spaces and a line break, which every reply shows as one space each. */
+const SPACED = "Food  &\nWine";
+const SHOWN = "Food & Wine";
+
+function spacedTrip(): TripPlan {
+  const trip = lisbonTrip();
+  const { sections } = trip.itinerary;
+  must(sections[S.food]).heading = SPACED;
+  must(sections[S.sights]).blocks = [
+    { id: 951, type: "note", text: { ops: [{ insert: "Book  the\ntable\n" }] } },
+    {
+      id: 952,
+      type: "checklist",
+      title: SPACED,
+      items: [{ id: 953, checked: false, text: { ops: [{ insert: "Red  wine\n" }] } }],
+    },
+  ] as unknown as TripPlan["itinerary"]["sections"][number]["blocks"];
+  must(trip.itinerary.journal).stops = [
+    { ...must(must(trip.itinerary.journal).stops?.[0]), title: SPACED },
+  ];
+  must(trip.itinerary.budget).expenses = [
+    { ...must(must(trip.itinerary.budget).expenses?.[0]), description: SPACED },
+  ];
+  return trip;
+}
+
+describe("a name typed as it was shown", () => {
+  it.each([
+    ["wanderlog_add_note", { text: "x", section: SHOWN }],
+    ["wanderlog_update_section", { section: SHOWN, heading: "Meals" }],
+    ["wanderlog_delete_section", { section: SHOWN }],
+    ["wanderlog_edit_journal", { title: SHOWN, new_title: "Dinner" }],
+    ["wanderlog_list_journal", { title: SHOWN }],
+    ["wanderlog_remove_journal", { title: SHOWN }],
+    ["wanderlog_set_checklist_item", { item: "Red wine", checklist: SHOWN }],
+    ["wanderlog_remove_note", { text: "Book the table" }],
+    ["wanderlog_list_expenses", { description: SHOWN }],
+    ["wanderlog_remove_expense", { description: SHOWN }],
+    [
+      "wanderlog_move_block",
+      { block: `checklist: ${SHOWN}`, section: "Places to visit", position: 1 },
+    ],
+  ])("is found by %s with %j", async (tool, args) => {
+    const w = await toolWorld(spacedTrip());
+
+    const result = await w.call(tool, { trip_key: KEY, ...args });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).not.toMatch(/No (matching|journal|expenses)|not found/i);
+  });
+
+  it("finds the heading spelled exactly before one that only reads the same", async () => {
+    const trip = spacedTrip();
+    must(trip.itinerary.sections[S.sights]).heading = SHOWN;
+    const w = await toolWorld(trip);
+
+    const result = await w.call("wanderlog_delete_section", { trip_key: KEY, section: SHOWN });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(w.fake.trip(KEY).itinerary.sections.map((s) => s.heading)).toContain(SPACED);
+    expect(w.fake.trip(KEY).itinerary.sections.map((s) => s.heading)).not.toContain(SHOWN);
+  });
+
+  it("is refused as a new heading where one already reads that way", async () => {
+    const w = await toolWorld(spacedTrip());
+
+    for (const [tool, args] of [
+      ["wanderlog_add_section", { heading: SHOWN }],
+      ["wanderlog_update_section", { section: "Sights", heading: SHOWN }],
+    ] as const) {
+      expect((await w.call(tool, { trip_key: KEY, ...args })).isError).toBe(true);
+    }
+  });
+});
+
+describe("delete_trip's confirmation", () => {
+  it.each(["", "  ", "\n"])("is never %j, even for a trip with no title", async (confirm) => {
+    const w = await toolWorld({ ...lisbonTrip(), title: "" });
+
+    const result = await w.call("wanderlog_delete_trip", {
+      trip_key: KEY,
+      confirm_title: confirm,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(w.fake.trips.has(KEY)).toBe(true);
+  });
+});

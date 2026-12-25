@@ -9,8 +9,8 @@ import {
   submitOp,
   validateChronology,
 } from "./shared.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { titleText } from "../guards.js";
+import { runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
+import { oneLine, titleText } from "../guards.js";
 
 export const addTransitInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the transit leg to."),
@@ -106,7 +106,7 @@ export async function addTransit(ctx: AppContext, args: Args): Promise<ToolResul
       return titleText(lockedEntry.snapshot.title);
     });
 
-    const text = `Added ${args.type} ${args.carrier} to "${tripTitle}" · ${fromPlace.name} → ${toPlace.name} · ${args.depart_date} ${args.depart_time}.`;
-    return textResult(text);
+    const text = `Added ${args.type} ${args.carrier} to "${tripTitle}" · ${oneLine(fromPlace.name)} → ${oneLine(toPlace.name)} · ${args.depart_date} ${args.depart_time}.`;
+    return textResult(args.notes ? `${text} Notes: "${quoted(args.notes)}"` : text);
   });
 }

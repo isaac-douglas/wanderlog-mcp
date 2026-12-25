@@ -1,14 +1,21 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogNotFoundError } from "../errors.js";
+import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
-import type { NoteBlock, RichText, TripPlan } from "../types.js";
+import type { NoteBlock, RichText, Section, TripPlan } from "../types.js";
 import { isChecklistBlock, isPlaceBlock } from "../types.js";
-import { deltaOps, quillText, replaceInDelta, richTextEdit, toDelta } from "../rich-text.js";
-import { findDaySectionByDate, submitOp } from "./shared.js";
-import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined, titleText } from "../guards.js";
+import {
+  deltaOps,
+  deltaPlainText,
+  quillText,
+  replaceInDelta,
+  richTextEdit,
+  toDelta,
+} from "../rich-text.js";
+import { findDaySectionByDate, headingLabel, submitOp } from "./shared.js";
+import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined, titleText, oneLine } from "../guards.js";
 
 export const editNoteInputSchema = {
   trip_key: z.string().min(1).describe("The trip to edit."),
@@ -174,8 +181,8 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
           if (m) {
             targets.push({
               kind: "rich-text",
-              label: `"${block.place.name}" annotation`,
-              preview: `"${block.place.name}" annotation: "${previewText(delta, m.offset, m.matchedLen)}"`,
+              label: `"${oneLine(block.place.name)}" annotation`,
+              preview: `"${oneLine(block.place.name)}" annotation: "${previewText(delta, m.offset, m.matchedLen)}"`,
               sectionIndex: si,
               blockIndex: bi,
               fieldPath: [...blockBase, "text"],
@@ -228,6 +235,25 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
   return targets;
 }
 
+/** The list or day whose own note holds `query`: not a block, so not edited here. */
+function sectionWithNote(trip: TripPlan, query: string, day?: string): Section | undefined {
+  const only = day ? resolveDay(trip, day).id : undefined;
+  return trip.itinerary.sections.find(
+    (section) =>
+      (only === undefined || section.id === only) && matchInDelta(section.text, query) !== null,
+  );
+}
+
+function ownNoteElsewhere(query: string, section: Section): WanderlogValidationError {
+  const isDay = section.mode === "dayPlan";
+  const where = isDay ? `day ${String(section.date)}` : `"${headingLabel(section)}"`;
+  const tool = isDay ? "wanderlog_rename_day" : "wanderlog_update_section";
+  return new WanderlogValidationError(
+    `"${query}" is in the own note of ${where}, which wanderlog_edit_note does not change. Nothing was changed.`,
+    `Rewrite that note with ${tool} and its "note" parameter.`,
+  );
+}
+
 /** The ops that make the edit; none when the note already reads that way. */
 function editOps(target: EditTarget, newText: string): Json0Op[] {
   if (target.kind === "rich-text") {
@@ -255,10 +281,11 @@ function formattingAdvice(target: EditTarget): string {
   return `${kept}; to remove them, rewrite it with ${tool}.${retarget}`;
 }
 
-/** A text as quoted back: on one line, and only its two ends when very long. */
-function quoted(text: string): string {
-  const flat = flatten(text);
-  return flat.length > 500 ? `${flat.slice(0, 250)}…${flat.slice(-250)}` : flat;
+/** The edited field's words as they now stand. */
+function readField(trip: TripPlan, target: EditTarget): string {
+  let value: unknown = trip;
+  for (const key of target.fieldPath) value = (value as Record<string | number, unknown>)[key];
+  return target.kind === "plain" ? (value as string) : deltaPlainText(value as RichText);
 }
 
 export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult> {
@@ -267,6 +294,8 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
       const trip = entry.snapshot;
       const targets = findEditTargets(trip, args.old_text, args.day);
       if (targets.length === 0) {
+        const own = sectionWithNote(trip, args.old_text, args.day);
+        if (own) throw ownNoteElsewhere(args.old_text, own);
         throw new WanderlogNotFoundError("Note", args.old_text);
       }
       if (targets.length > 1) {
@@ -298,7 +327,11 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
         };
       }
       await submit(ops);
-      return { targetLabel: target.label, tripTitle: titleText(trip.title) };
+      return {
+        targetLabel: target.label,
+        tripTitle: titleText(trip.title),
+        reads: readField(entry.snapshot, target),
+      };
     });
     if ("response" in result) return result.response;
 
@@ -306,7 +339,7 @@ export async function editNote(ctx: AppContext, args: Args): Promise<ToolResult>
     const oldPreview = quoted(args.old_text);
     const newPreview = quoted(args.new_text || "(empty)");
     return textResult(
-      `Updated ${result.targetLabel} in "${result.tripTitle}". Changed "${oldPreview}" → "${newPreview}".`,
+      `Updated ${result.targetLabel} in "${result.tripTitle}". Changed "${oldPreview}" → "${newPreview}". It now reads: "${quoted(result.reads)}"`,
     );
   });
 }

@@ -147,6 +147,50 @@ const noteIds = async () => {
   return must(trip.itinerary.sections[defaultList(trip)]).blocks.map((block) => block.id);
 };
 
+/**
+ * Opens a signed-out socket on `key` and sends a write of note `id`, waiting a while for each
+ * answer, which may never come.
+ */
+async function strangerWrites(
+  kind: string,
+  key: string,
+  owner: { version: number; trip: TripPlan },
+  id: number,
+) {
+  const stranger = openSocket(null, key);
+  const ask = async (frame: object | undefined, answers: (f: Frame) => boolean) => {
+    const from = frame === undefined ? 0 : stranger.frames.length;
+    if (frame !== undefined && stranger.ws.readyState === WebSocket.OPEN) stranger.send(frame);
+    for (let waited = 0; waited < 5_000; waited += 25) {
+      const found = stranger.frames.slice(from).find(answers);
+      if (found || stranger.ws.readyState === WebSocket.CLOSED) return found;
+      await sleep(25);
+    }
+    return undefined;
+  };
+  await ask(undefined, (f) => f.a === "init");
+  await ask({ a: "hs", id: null, protocol: 1, protocolMinor: 2 }, (f) => f.a === "hs");
+  const subscribed = await ask({ a: "s", c: "TripPlans", d: key }, (f) => f.a === "s");
+  const ack = await ask(
+    {
+      a: "op",
+      c: "TripPlans",
+      d: key,
+      v: owner.version,
+      seq: 1,
+      x: {},
+      op: insertNote(owner.trip, id),
+    },
+    (f) => f.a === "op" || f.error !== undefined,
+  );
+  const taken = ack !== undefined && ack.error === undefined && ack.a === "op";
+  console.log(
+    `Signed out, socket by ${kind} key: subscribe ${subscribed?.data ? "gave a trip" : "gave no trip"}, ` +
+      `write ${taken ? "acknowledged" : "not acknowledged"}`,
+  );
+  return { taken, snapshot: subscribed?.data };
+}
+
 describe("Protocol facts the fake server relies on (live)", () => {
   beforeAll(async () => {
     session = await openLiveSession();
@@ -440,19 +484,21 @@ describe("Protocol facts the fake server relies on (live)", () => {
     });
   });
 
-  // get_trip_url calls this key's link view-only. Comparisons are booleans, so that a failure
+  // get_trip_url calls this key's link view-only. Someone signed in to another account is not
+  // covered: only a signed-out stranger is tried. Comparisons are booleans, so that a failure
   // cannot print a key into a public log
   it("gives a new trip a view key that a stranger cannot write with", async () => {
     const owner = await subscribe();
     const { editKey, viewKey } = owner.trip;
     expect(typeof editKey === "string" && editKey !== "").toBe(true);
     expect(typeof viewKey === "string" && viewKey !== "").toBe(true);
+    const edit = must(editKey);
     const view = must(viewKey);
-    expect(view === editKey || view === tripKey || view === owner.trip.suggestKey).toBe(false);
+    expect(view === edit || view === tripKey || view === owner.trip.suggestKey).toBe(false);
     /** Whether an answer names a key that writes. */
     const leaks = (answer: unknown) => {
       const text = JSON.stringify(answer ?? null);
-      return text.includes(tripKey) || text.includes(must(editKey));
+      return text.includes(tripKey) || text.includes(edit);
     };
 
     const { config } = must(session).ctx;
@@ -463,9 +509,9 @@ describe("Protocol facts the fake server relies on (live)", () => {
       throw new Error("the signed-out read got no answer");
     });
     const text = await read.text();
-    let body: unknown;
+    let body: { tripPlan?: unknown } | undefined;
     try {
-      body = JSON.parse(text);
+      body = JSON.parse(text) as { tripPlan?: unknown };
     } catch {
       body = undefined;
     }
@@ -473,59 +519,33 @@ describe("Protocol facts the fake server relies on (live)", () => {
       `Signed out, read by view key: HTTP ${String(read.status)} ` +
         `${body === undefined ? "not JSON" : shapeOf(body)}; names a key that writes: ${String(leaks(text))}`,
     );
+    expect(typeof body?.tripPlan === "object" && body.tripPlan !== null).toBe(true);
     expect(leaks(text)).toBe(false);
 
-    const stranger = openSocket(null, view);
-    const intruder = 9_101;
-    /** Sends a frame and waits a while for its answer, which may never come. */
-    const ask = async (frame: object, answers: (f: Frame) => boolean) => {
-      const from = stranger.frames.length;
-      if (stranger.ws.readyState === WebSocket.OPEN) stranger.send(frame);
-      for (let waited = 0; waited < 5_000; waited += 25) {
-        const found = stranger.frames.slice(from).find(answers);
-        if (found || stranger.ws.readyState === WebSocket.CLOSED) return found;
-        await sleep(25);
-      }
-      return undefined;
-    };
-    for (let waited = 0; waited < 5_000; waited += 25) {
-      if (stranger.frames.length > 0 || stranger.ws.readyState === WebSocket.CLOSED) break;
-      await sleep(25);
-    }
-    await ask({ a: "hs", id: null, protocol: 1, protocolMinor: 2 }, (f) => f.a === "hs");
-    const snapshot = await ask({ a: "s", c: "TripPlans", d: view }, (f) => f.a === "s");
-    const ack = await ask(
-      {
-        a: "op",
-        c: "TripPlans",
-        d: view,
-        v: owner.version,
-        seq: 1,
-        x: {},
-        op: insertNote(owner.trip, intruder),
-      },
-      (f) => f.a === "op" || f.error !== undefined,
-    );
-    const taken = ack !== undefined && ack.error === undefined && ack.a === "op";
+    const byView = await strangerWrites("view", view, owner, 9_101);
+    expect(leaks(byView.snapshot)).toBe(false);
+    expect(byView.taken).toBe(false);
+    // The control: the same socket and write with the key that does edit
+    const byEdit = await strangerWrites("edit", edit, owner, 9_102);
     console.log(
-      `Signed out, socket by view key: subscribe ${snapshot?.data ? "answered" : "not answered"}, ` +
-        `write ${taken ? "acknowledged" : "not acknowledged"}`,
+      byEdit.taken
+        ? "View key proven view-only for a signed-out stranger: the edit key's write was taken"
+        : "View key not proven view-only: a signed-out write was refused with the edit key too",
     );
-    expect(leaks(snapshot?.data)).toBe(false);
-    expect(taken).toBe(false);
 
-    // The same write from the owner is taken, so the stranger's was not refused for its shape
+    // The owner's write marks a point by which the strangers' would have shown
     const own = await subscribe();
-    const reply = await own.submit(own.version, insertNote(own.trip, 9_102));
+    const reply = await own.submit(own.version, insertNote(own.trip, 9_103));
     expect(reply.error).toBeUndefined();
     const idsIn = (trip: TripPlan) =>
       must(trip.itinerary.sections[defaultList(trip)]).blocks.map((block) => block.id);
     const after = await readBack(
       async () => (await subscribe()).trip,
       (trip) => {
-        expect(idsIn(trip)).toContain(9_102);
+        expect(idsIn(trip)).toContain(9_103);
+        if (byEdit.taken) expect(idsIn(trip)).toContain(9_102);
       },
     );
-    expect(idsIn(after)).not.toContain(intruder);
+    expect(idsIn(after)).not.toContain(9_101);
   });
 });

@@ -7,7 +7,7 @@ import { deltaPlainText } from "../rich-text.js";
 import type { NoteBlock, RichText, TripPlan } from "../types.js";
 import { findDaySectionByDate, submitOp } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined, titleText } from "../guards.js";
+import { defined, titleText, holding } from "../guards.js";
 
 export const removeNoteInputSchema = {
   trip_key: z.string().min(1).describe("The trip to remove from."),
@@ -72,13 +72,11 @@ export function findNoteMatches(trip: TripPlan, query: string, day?: string): No
       if (block.type !== "note") continue;
       const noteBlock = block as NoteBlock;
       const plainText = extractPlainText(noteBlock);
-      if (plainText.toLowerCase().includes(lowerQuery)) {
-        matches.push({ sectionIndex, blockIndex, plainText, block: noteBlock });
-      }
+      matches.push({ sectionIndex, blockIndex, plainText, block: noteBlock });
     }
   }
 
-  return matches;
+  return holding(matches, lowerQuery, (m) => m.plainText.toLowerCase());
 }
 
 function notePreview(plainText: string): string {

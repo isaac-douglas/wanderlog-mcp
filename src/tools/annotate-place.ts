@@ -24,7 +24,8 @@ import {
 } from "./shared.js";
 import { blockName } from "./move-block.js";
 import { extractDeltaText } from "./remove-note.js";
-import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { noteAlreadyReads } from "./section-note.js";
+import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { titleText, oneLine } from "../guards.js";
 
 export const annotatePlaceInputSchema = {
@@ -96,6 +97,13 @@ function newTimes(args: Args, block: Partial<PlaceBlock>, placeName: string) {
   return { start, end };
 }
 
+/** Whether everything given is what the block holds, formatting included. */
+function saysAlready(args: Args, block: Partial<PlaceBlock>): boolean {
+  if (args.start_time && block.startTime !== args.start_time) return false;
+  if (args.end_time && block.endTime !== args.end_time) return false;
+  return !args.note || noteAlreadyReads(block.text, args.note);
+}
+
 export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     validateTimeInputs(args.start_time, args.end_time);
@@ -145,6 +153,14 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       // Read before the edit, which makes it differ from its twins
       const twins = twinNote(entry.snapshot, resolved.match.block);
       const times = newTimes(args, resolved.match.block as Partial<PlaceBlock>, placeName);
+
+      if (saysAlready(args, resolved.match.block as Partial<PlaceBlock>)) {
+        return {
+          response: textResult(
+            `Nothing changed: ${placeName} in "${titleText(entry.snapshot.title)}" already has that ${args.note ? "note" : "time"}.`,
+          ),
+        };
+      }
 
       if (args.note) {
         const current = findBlockById(entry.snapshot, blockId);
@@ -224,8 +240,7 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       parts.push(`Time: ${describeTimes(result.times.start, result.times.end)}.`);
     }
     if (args.note) {
-      const preview = args.note.length > 60 ? `${args.note.slice(0, 57)}…` : args.note;
-      parts.push(`Note: "${preview}"`);
+      parts.push(`Note: "${quoted(args.note)}"`);
     }
     return textResult(parts.join(" "));
   });

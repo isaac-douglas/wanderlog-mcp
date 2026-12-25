@@ -4,7 +4,7 @@ import { WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { buildSectionObject, resolveSectionRef, requireUserId, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { titleText } from "../guards.js";
+import { titleText, oneLine } from "../guards.js";
 
 export const addSectionInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the section to."),
@@ -55,7 +55,7 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
         trip.itinerary.sections.some(
           (section) =>
             section.mode !== "dayPlan" &&
-            section.heading.trim().toLowerCase() === normalizedHeading,
+            oneLine(section.heading).toLowerCase() === oneLine(normalizedHeading),
         );
       if (duplicate) {
         throw new WanderlogValidationError(

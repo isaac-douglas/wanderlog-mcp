@@ -195,9 +195,12 @@ export function resolveSectionRef(trip: TripPlan, ref: string): SectionRefResult
     trip.itinerary.sections.flatMap((section, index) =>
       fold(section.heading.trim().toLowerCase()) === fold(normalized) ? [{ index, section }] : [],
     );
-  // A hyphen typed for an en or em dash finds the heading, after one spelled exactly
+  // After one spelled exactly: the heading as replies show it, with spacing collapsed, and
+  // then with a hyphen typed for an en or em dash
   const exact = headed((heading) => heading);
-  const candidates = exact.length > 0 ? exact : headed((heading) => heading.replace(DASHES, "-"));
+  const shown = exact.length > 0 ? exact : headed(oneLine);
+  const candidates =
+    shown.length > 0 ? shown : headed((heading) => oneLine(heading).replace(DASHES, "-"));
   const [first, ...others] = candidates;
   if (!first) return { kind: "none" };
   if (others.length === 0) return { kind: "unique", match: first };

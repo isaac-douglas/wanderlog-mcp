@@ -98,17 +98,19 @@ const DEFINITIONS: Definition[] = [
   {
     tool: "move_block",
     rules: [
-      "Choose exactly one destination",
-      "notes and checklists cannot be used as before/after targets",
-      "Cross-section moves are not supported",
+      "Within one day or list give exactly one of them",
+      "place, note, checklist or reservation",
+      "can be reordered there but not moved out",
     ],
     required: ["trip_key", "block"],
     params: {
-      trip_key: [name, "containing the block"],
-      block: [name, "Natural-language reference"],
-      position: [positive1, "including notes and checklists"],
-      before: [name, "Move immediately before"],
-      after: [name, "Move immediately after"],
+      trip_key: [name, "containing the item"],
+      block: [name, "piece of a note's text"],
+      position: [positive1, "notes and checklists included"],
+      before: [name, "right before this item"],
+      after: [name, "right after this item"],
+      target_day: [name, "Move to this day"],
+      target_section: [name, "Move to this undated list"],
     },
   },
   {
@@ -125,20 +127,17 @@ const DEFINITIONS: Definition[] = [
   {
     tool: "update_section",
     rules: ["must identify exactly one section", "must not duplicate another undated section"],
-    required: ["trip_key", "section", "heading"],
+    required: ["trip_key", "section"],
     params: {
       trip_key: [name, "section to update"],
       section: [name, "by its current heading"],
       heading: [text, 'Pass "" (empty string)'],
+      note: [text, '"" clears it'],
     },
   },
   {
     tool: "move_place",
-    rules: [
-      "Provide exactly one of target_section and target_day",
-      "must resolve uniquely",
-      "omitted means last",
-    ],
+    rules: ["position counts places only", "like wanderlog_move_block", "omitted: last"],
     required: ["trip_key", "place_ref"],
     params: {
       trip_key: [name, "place to move"],
@@ -242,11 +241,12 @@ const DEFINITIONS: Definition[] = [
   {
     tool: "rename_day",
     rules: ["Pass an empty string"],
-    required: ["trip_key", "day", "heading"],
+    required: ["trip_key", "day"],
     params: {
       trip_key: [name, "day to rename"],
       day: [name, "Which day to rename"],
       heading: [text, "auto-generated default"],
+      note: [text, '"" clears it'],
     },
   },
   {

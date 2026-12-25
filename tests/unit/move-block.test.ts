@@ -437,12 +437,12 @@ describe("moveBlock replies", () => {
     [
       "a missing block",
       { block: "Nowhere", position: 1 },
-      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.',
+      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role. To mean a note or checklist that says so, write "note: Nowhere" or "checklist: Nowhere".',
     ],
     [
       "a missing target",
       { block: "Castle", after: "Nowhere" },
-      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.',
+      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role. To mean a note or checklist that says so, write "note: Nowhere" or "checklist: Nowhere".',
     ],
     [
       "an ambiguous source",
@@ -457,7 +457,7 @@ describe("moveBlock replies", () => {
     [
       "a target in another section",
       { block: "Castle", after: "Belem Tower" },
-      "Cannot move Castle after Belem Tower because they are in different sections.\n\nCross-section moves are not supported. Choose a target in the same day or section.",
+      "Cannot move Castle after Belem Tower because they are in different sections.\n\nTo move it there, also give target_day or target_section.",
     ],
     ["itself as target", { block: "Castle", after: "Castle" }, "Cannot move Castle after itself."],
     [
@@ -550,6 +550,10 @@ describe("moveBlock verification", () => {
   it.each<[string, (trip: TripPlan) => void]>([
     ["the section is gone", (trip) => trip.itinerary.sections.splice(S.places, 1)],
     ["the section got shorter", (trip) => blocksOf(trip, S.places).pop()],
+    [
+      "it stands in a later list as well",
+      (trip) => blocksOf(trip, S.sights).push(structuredClone(placeBlock(131, "Castle"))),
+    ],
     [
       "the block at the destination lost content",
       (trip) => {

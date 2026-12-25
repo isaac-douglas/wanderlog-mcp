@@ -16,9 +16,8 @@ import type { RestClient } from "../transport/rest.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { configuredCurrency, requireDate } from "./shared.js";
 import { counted } from "../formatters/trip-summary.js";
-import { nonEmpty, oneLine } from "../guards.js";
+import { nonEmpty, oneLine, defined } from "../guards.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SORT_VALUES = ["ratings", "price_low_to_high", "price_high_to_low", "deals"] as const;

@@ -4,7 +4,7 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import { NOTE_MARKDOWN_HINT, richTextEdit, toDelta } from "../rich-text.js";
-import type { PlaceData, RichText } from "../types.js";
+import type { Block, PlaceData, RichText } from "../types.js";
 import {
   buildNoteReplaceDelta,
   buildPlaceBlock,
@@ -19,14 +19,12 @@ import {
   submitOp,
   validateTimeInputs,
 } from "./shared.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined, titleText } from "../guards.js";
+import { quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { defined, oneLine, titleText } from "../guards.js";
+import { blockInsertion, POSITION_HELP } from "./items.js";
 
 export const addPlaceInputSchema = {
-  trip_key: z
-    .string()
-    .min(1)
-    .describe("The trip to add to. Use wanderlog_list_trips if you don't know the key."),
+  trip_key: z.string().min(1).describe("The trip to add to."),
   place: z
     .string()
     .min(1)
@@ -40,6 +38,14 @@ export const addPlaceInputSchema = {
     .optional()
     .describe(
       "Optional Google place_id to add directly, bypassing the free-text search entirely. Get this from a prior wanderlog_search_places call made with response_format: 'detailed' — use it when the top autocomplete match for 'place' resolves to the wrong branch of a chain or the wrong city. Takes precedence over 'place' when both are given.",
+    ),
+  display_name: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "Show the place under this name instead of Google's, e.g. a rental at its street address (give the address as 'place', the listing link in 'note'). Location and details stay Google's.",
     ),
   day: z
     .string()
@@ -57,7 +63,7 @@ export const addPlaceInputSchema = {
     .string()
     .optional()
     .describe(
-      `Optional inline note attached directly to this place. Use for practical context: transit directions, what to order, booking tips, time guidance. Appears on the place itself in Wanderlog (not as a separate note block). ${NOTE_MARKDOWN_HINT}`,
+      `Optional note kept on the place itself in Wanderlog, not as a separate note block. ${NOTE_MARKDOWN_HINT}`,
     ),
   start_time: z
     .string()
@@ -73,6 +79,7 @@ export const addPlaceInputSchema = {
     .describe(
       "Optional end time in HH:mm format (e.g. '11:30'). Saved with or without start_time.",
     ),
+  position: z.string().min(1).optional().describe(`Where in the day or list: ${POSITION_HELP}.`),
 };
 
 export const addPlaceDescription = `
@@ -85,13 +92,8 @@ response_format: "detailed" to see numbered candidates with their place_id, then
 one as "place_id" instead. This skips the free-text search and adds that exact place. "place" is
 required unless "place_id" is given.
 
-PREFERRED: Use the "note" parameter to attach practical context directly to each place — transit
-directions, what to order, booking tips, time guidance. This is better than a separate
-wanderlog_add_note call because the note lives on the place itself in the itinerary. Use the
-"start_time" and "end_time" parameters to give the place a scheduled time window.
-
-Use standalone wanderlog_add_note only for freestanding commentary between places (neighborhood
-context, multi-stop transit, day-level tips that aren't about a specific place).
+"note" is kept on the place itself, and "start_time" and "end_time" give it a time. For text
+between places use wanderlog_add_note.
 
 Returns a confirmation including the resolved place name and where it was added.
 `.trim();
@@ -100,11 +102,13 @@ interface Args {
   trip_key: string;
   place?: string | undefined;
   place_id?: string | undefined;
+  display_name?: string | undefined;
   day?: string | undefined;
   section?: string | undefined;
   note?: string | undefined;
   start_time?: string | undefined;
   end_time?: string | undefined;
+  position?: string | undefined;
 }
 
 export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult> {
@@ -156,6 +160,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       const trip = lockedEntry.snapshot;
       interface Target {
         sectionId: number;
+        where?: (blocks: Block[]) => number;
         label: string;
       }
       const targets: Target[] = [];
@@ -186,16 +191,31 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         targets.push({ sectionId: places.section.id, label });
       }
 
+      // Before anything is written: the item named must be in every place the new one goes
       for (const target of targets) {
-        const sectionIndex = lockedEntry.snapshot.itinerary.sections.findIndex(
-          (section) => section.id === target.sectionId,
-        );
-        if (sectionIndex < 0) {
-          throw new WanderlogError("Target section moved or was removed", "stale_target");
+        const { beside, where } = blockInsertion(trip, target.sectionId, args.position);
+        Object.assign(target, { label: `${target.label}${beside}`, where });
+      }
+
+      for (const target of targets) {
+        const { sections } = lockedEntry.snapshot.itinerary;
+        const sectionIndex = sections.findIndex((section) => section.id === target.sectionId);
+        // Only the name is ours: maps and routes read the rest unguarded
+        const shown = args.display_name ? { ...detail, name: args.display_name } : detail;
+        const block = buildPlaceBlock(shown, userId);
+        let at: number;
+        try {
+          const section = sections[sectionIndex];
+          if (!section) throw new WanderlogValidationError("That list or day was removed.");
+          at = defined(target.where)(section.blocks);
+        } catch (err) {
+          // Only a later target can fail here: nothing has been awaited before the first
+          throw new WanderlogValidationError(
+            `Only part of the change was saved: added to ${defined(targets[0]).label}, but not to ${target.label}. ${(err as Error).message}`,
+            "Check the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.",
+          );
         }
-        const section = defined(lockedEntry.snapshot.itinerary.sections[sectionIndex]);
-        const block = buildPlaceBlock(detail, userId);
-        const blockPath = ["itinerary", "sections", sectionIndex, "blocks", section.blocks.length];
+        const blockPath = ["itinerary", "sections", sectionIndex, "blocks", at];
         const insertOps: Json0Op[] = [{ p: blockPath, li: block }];
         if (imageKeys.length > 0) {
           insertOps.push({ p: [...blockPath, "imageKeys"], oi: imageKeys });
@@ -249,13 +269,15 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       };
     });
 
-    const parts = [`Added ${detail.name} to ${mutation.labelList} in "${mutation.tripTitle}".`];
+    const added = args.display_name
+      ? `${args.display_name} (Google's "${oneLine(detail.name)}", ${oneLine(detail.formatted_address ?? "no address")})`
+      : oneLine(detail.name);
+    const parts = [`Added ${added} to ${mutation.labelList} in "${mutation.tripTitle}".`];
     if (args.start_time || args.end_time) {
       parts.push(`Scheduled: ${describeTimes(args.start_time, args.end_time)}.`);
     }
     if (args.note) {
-      const preview = args.note.length > 60 ? `${args.note.slice(0, 57)}…` : args.note;
-      parts.push(`Note: "${preview}"`);
+      parts.push(`Note: "${quoted(args.note)}"`);
     }
     const text = parts.join(" ");
     return textResult(text);

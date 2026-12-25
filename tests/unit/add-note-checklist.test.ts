@@ -348,7 +348,7 @@ describe("addChecklist through the server", () => {
       ...args,
     });
 
-    expect(result).toEqual(ok(`Added checklist ${where} in "Lisbon Getaway".`));
+    expect(result).toEqual(ok(`Added checklist ${where} in "Lisbon Getaway": [ ] Socks; [ ] Hat`));
     expect(sentOps(w)).toEqual([
       [{ p: blockPath(section, index), li: block(title, "Socks", "Hat") }],
     ]);

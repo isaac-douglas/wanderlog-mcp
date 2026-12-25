@@ -23,3 +23,14 @@ export function oneLine(text: string): string {
 export function titleText(title: string | null | undefined): string {
   return oneLine(title ?? "") || "(untitled)";
 }
+
+/**
+ * Those of `items` whose text holds `query` as stored, else as a reply shows it, with
+ * spacing collapsed on both sides. A caller's folding of case goes on both before this.
+ */
+export function holding<T>(items: T[], query: string, textOf: (item: T) => string): T[] {
+  const find = (spacing: (text: string) => string) =>
+    items.filter((item) => spacing(textOf(item)).includes(spacing(query)));
+  const stored = find((text) => text);
+  return stored.length > 0 ? stored : find(oneLine);
+}

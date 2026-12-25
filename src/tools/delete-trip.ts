@@ -3,7 +3,7 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { requireUserId } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { titleText } from "../guards.js";
+import { titleText, oneLine } from "../guards.js";
 
 export const deleteTripInputSchema = z.object({
   trip_key: z.string().min(1).describe("The unique trip key from wanderlog_list_trips."),
@@ -70,7 +70,8 @@ export async function deleteTrip(ctx: AppContext, args: Args): Promise<ToolResul
       );
     }
     // Compared as shown, which is all a caller has seen of it
-    if (titleText(trip.title) !== titleText(args.confirm_title)) {
+    const confirmed = oneLine(args.confirm_title);
+    if (confirmed === "" || confirmed !== titleText(trip.title)) {
       throw new WanderlogValidationError("confirm_title does not match the trip's current title.", {
         hint: `The trip is titled "${titleText(trip.title)}". Pass that exact string as confirm_title to proceed.`,
       });

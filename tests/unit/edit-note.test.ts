@@ -415,21 +415,24 @@ describe("place-ref punctuation normalization", () => {
 describe("editNote through the server", () => {
   const edit = (w: ToolWorld, old_text: string, new_text: string, day?: string) =>
     w.call("wanderlog_edit_note", { trip_key: KEY, old_text, new_text, ...(day ? { day } : {}) });
-  const updated = (what: string, from: string, to: string) =>
-    ok(`Updated ${what} in "Lisbon Getaway". Changed "${from}" → "${to}".`);
+  const updated = (what: string, from: string, to: string, reads: string) =>
+    ok(
+      `Updated ${what} in "Lisbon Getaway". Changed "${from}" → "${to}". It now reads: "${reads}"`,
+    );
   const delta = (section: number, block: number, o: object[]) => ({
     p: blockPath(section, block, "text"),
     t: "rich-text",
     o,
   });
 
-  it.each<[string, string, string, object, string]>([
+  it.each<[string, string, string, object, string, string]>([
     [
       "the middle of a note",
       "TRAM 15",
       "bus",
       delta(S.day1, 1, [{ retain: 5 }, { delete: 7 }, { insert: "bus" }]),
       "note",
+      "Take bus",
     ],
     [
       "the start of a place annotation, without a retain",
@@ -437,6 +440,7 @@ describe("editNote through the server", () => {
       "_Book_",
       delta(S.day1, 0, [{ delete: 11 }, { insert: "Book", attributes: { italic: true } }]),
       '"Belem Tower" annotation',
+      "Book online",
     ],
     [
       "text away entirely",
@@ -444,6 +448,7 @@ describe("editNote through the server", () => {
       "",
       delta(S.day1, 0, [{ retain: 11 }, { delete: 7 }]),
       '"Belem Tower" annotation',
+      "Buy tickets",
     ],
     [
       "a checklist item",
@@ -455,6 +460,7 @@ describe("editNote through the server", () => {
         o: [{ retain: 4 }, { delete: 7 }, { insert: "- metro" }],
       },
       "checklist item",
+      "Buy - metro card",
     ],
     [
       "part of a checklist title",
@@ -462,6 +468,7 @@ describe("editNote through the server", () => {
       "1",
       { p: blockPath(S.day1, 3, "title"), od: "Day one", oi: "Day 1" },
       "checklist title",
+      "Day 1",
     ],
     [
       "the middle of a checklist title",
@@ -469,11 +476,14 @@ describe("editNote through the server", () => {
       "Y O",
       { p: blockPath(S.day1, 3, "title"), od: "Day one", oi: "DaY One" },
       "checklist title",
+      "DaY One",
     ],
-  ])("edits %s", async (_what, from, to, op, label) => {
+  ])("edits %s", async (_what, from, to, op, label, reads) => {
     const w = await toolWorld();
 
-    expect(await edit(w, from, to)).toEqual(updated(label, from.trim(), to || "(empty)"));
+    const result = await edit(w, from, to);
+
+    expect(result).toEqual(updated(label, from.trim(), to || "(empty)", reads));
     expect(sentOps(w)).toEqual([[op]]);
   });
 
@@ -485,7 +495,7 @@ describe("editNote through the server", () => {
     const flat = `${"a".repeat(40)} ${"b".repeat(40)} at`;
 
     expect(await edit(w, long, long.replace("10", "11"))).toEqual(
-      updated("note", `${flat} 10`, `${flat} 11`),
+      updated("note", `${flat} 10`, `${flat} 11`, `${flat} 11`),
     );
   });
 
@@ -515,9 +525,9 @@ describe("editNote through the server", () => {
   ])("quotes a text of %d characters within a limit", async (length, quoted) => {
     const w = await toolWorld();
 
-    expect(await edit(w, "tram 15", "x".repeat(length))).toEqual(
-      updated("note", "tram 15", quoted),
-    );
+    const result = await edit(w, "tram 15", "x".repeat(length));
+
+    expect(result.text).toContain(`Changed "tram 15" → "${quoted}". It now reads: "Take x`);
   });
 
   it("leaves an embed out of a preview", async () => {
@@ -610,7 +620,7 @@ describe("editNote through the server", () => {
     const w = await toolWorld();
     expect(await edit(w, "tram", "bus", "day 2")).toEqual(failed("Note 'tram' not found"));
     expect(await edit(w, "tram 15", "bus 15", "day 1")).toEqual(
-      updated("note", "tram 15", "bus 15"),
+      updated("note", "tram 15", "bus 15", "Take bus 15"),
     );
   });
 

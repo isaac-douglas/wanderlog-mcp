@@ -7,7 +7,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes: duplicate and conflicting ops, `{ops}` rich text and write verification are done; the rest is next.
-4. Remaining gaps (#2-#4, #8, #9, #12).
+4. Remaining gaps (#2).
 5. MCP: `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
@@ -19,21 +19,32 @@ Fixed on baseline: #6 (add/edit flight; shows "? (KBV)"), #7, #16, #19, #20. Not
 Still open:
 
 - #2 a trip whose default list was renamed has no "Places to visit": adds go to its untitled list, and the reply says "the (untitled) list". Two lists sharing a heading cannot be told apart by any tool
-- #3 notes and checklists can't move: "No itinerary block matching" (`resolvePlaceRef` in resolvers/place-ref.ts)
-- #4 no position parameter on add_note/add_place
 - search_hotels: a vendor deal whose amount is null counts as the cheapest (`pickPrimaryDeal`), and its null is what the offer shows
 - edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
 - edit_note line breaks all end like the first changed line, so replacing across a list of mixed kinds (bulleted, then numbered) gives later new lines the first kind (rich-text.ts `replaceInDelta`)
 - edit_note around a bare URL, not chased (rich-text.ts `replaceInDelta`): text typed against the front of a URL leaves it linked unless `old_text` includes the URL; text outside `old_text` glued to the end of an edited URL does not join its link; text added right after a URL that `old_text` does not include stays plain even where it extends the address, while text that `new_text` glues onto a quoted URL joins its link; only `http(s)` text linked to itself (or to itself plus "/") follows an edit, any other link is treated as a label; a URL typed against the text before it (`📍https://…`) loses its link if `old_text` includes it and changes reach past both sides of it (or `old_text` also ends partway through a later URL), because one span is retyped
-- #8 no custom places
-- #9 lists OK; no way to write a section's own note
-- #12 tick/edit OK; no add/remove item
 
 Serious:
 
 1. The live service itself can lose acked writes, or store a rejected one, on simultaneous commits. Every write is now checked (see "Write verification"), within the limits listed there. (A note seen twice and every later write then failing was our own cache; fixed.)
 
 Not tested: website UI edits, rate limiting, socket drop mid-write.
+
+## From the website's code, 2026-12-25 (not yet observed live)
+
+- A list's or day's own note is `section.text`, a Quill delta `{ops}` (path `["itinerary","sections",i,"text"]`), in Notes sections too. The site sends a rich-text op to an existing field and sets a missing one.
+- Within a section the site moves a block with one `lm`. Across sections it sends `ld` of the old block and `li` of a copy with a new id and `previousIds: [old, ...]` (5 at most), and repoints the budget expenses that have that `blockId`. `move_block` keeps the id, so those links stay right.
+- The site has no custom place. Maps and routes read `place.geometry.location` and `place.name` unguarded, so never write a place without them.
+
+- `update_section` and `rename_day` write it (`note`). Confirm live: that a list and a day take both the set and the rich-text edit, and the website shows them.
+
+- `add_place` takes `display_name`, which replaces only `place.name` of a real place. To confirm on a throwaway trip that it stays. In the website's code the itinerary, maps and journal read `place.name`; picking another location there replaces the whole `place`, name included, and its place card prefers the name it has for the `place_id`, so that card may show Google's. Nothing found rewrites a stored name by itself.
+
+## Moving items
+
+- json0 has no move between lists, so it is `ld` plus `li` of the block as read. If someone edits that very item at the same moment their change is lost, and if two clients move it at once it ends up in both places. Edits to everything else are safe (`tests/unit/e2e/random-moves.test.ts`).
+- Assumed, confirm live: a booking cannot leave the Flights, Transit, Rental cars or Hotels list, and only notes and checklists go into Notes. `move_block` and `move_place` refuse both (a note or checklist among bookings may leave).
+- `move_block` and `move_place` look for a second copy even when `othersChanged` is set, so an item two clients moved at once is never reported as moved while it stands twice; the website's copy is found by its `previousIds`.
 
 ## ShareDB versions (sharedb 9.0.0 client, `lib/client/doc.js`)
 
@@ -111,7 +122,7 @@ Cost: a clean write sends two frames (`op`, `f`), up to four if the fetch is thr
 
 - ot/apply.ts:28 errors expose internal ShareDB paths.
 - rest.ts has no `payload` key, unlike the documented envelope: decide which is right from live responses.
-- Cosmetic: "1 items" (tools/add-checklist.ts), "1 days" (tools/create-trip.ts).
+- Cosmetic: "1 days" (tools/create-trip.ts).
 - Raw IDs/paths reach the LLM: ShareDB paths (ot/apply.ts pathInvalid), place_id in "Place '…' not found" (rest.ts getPlaceDetails).
 - Bare `{code}` frames fail all pending ops without checking seq (invariant 10).
 - probe.mjs sends WANDERLOG_COOKIE unnormalized (no connect.sid= prefix for the .env.example form).

@@ -1,7 +1,7 @@
 import { deltaPlainText } from "../rich-text.js";
 import type { JournalStop, PlaceData, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
-import { nonEmpty, oneLine } from "../guards.js";
+import { nonEmpty, oneLine, holding } from "../guards.js";
 
 /** A located journal stop: its index in the stops array plus the stop itself. */
 export interface StopMatch {
@@ -46,12 +46,11 @@ export function getJournalStops(trip: TripPlan): StopMatch[] {
  * title matches every stop, so `list_journal` can call with filters alone.
  */
 export function findStopMatches(trip: TripPlan, filters: StopFilters): StopMatch[] {
-  const title = filters.title ? fold(filters.title) : undefined;
-  return getJournalStops(trip).filter(({ stop }) => {
-    if (title && !fold(stop.title ?? "").includes(title)) return false;
-    if (filters.date && stopDate(stop) !== filters.date) return false;
-    return true;
-  });
+  const dated = getJournalStops(trip).filter(
+    ({ stop }) => !filters.date || stopDate(stop) === filters.date,
+  );
+  if (!filters.title) return dated;
+  return holding(dated, fold(filters.title), ({ stop }) => fold(stop.title ?? ""));
 }
 
 /**
@@ -75,9 +74,10 @@ export function findTripPlaces(trip: TripPlan, query: string): PlaceData[] {
     }
   }
   for (const { stop } of getJournalStops(trip)) collect(stop.place);
-  const matches = [...byKey.values()].filter((p) => fold(p.name).includes(q));
+  const matches = holding([...byKey.values()], q, (p) => fold(p.name));
   const exact = matches.filter((p) => fold(p.name) === q);
-  return exact.length > 0 ? exact : matches;
+  const shown = exact.length > 0 ? exact : matches.filter((p) => oneLine(fold(p.name)) === q);
+  return shown.length > 0 ? shown : matches;
 }
 
 /**

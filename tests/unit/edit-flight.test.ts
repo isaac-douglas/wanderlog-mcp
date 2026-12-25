@@ -220,7 +220,11 @@ describe("editFlight: confirmation number and notes", () => {
 
     const result = await editFlight(world.ctx, { trip_key: KEY, flight: "TP202", notes: "" });
 
-    expect(reply(result)).toEqual(updated("TP 202 EWR → LIS 2026-05-03 08:00 → 2026-05-03 20:00"));
+    expect(reply(result)).toEqual(
+      success(
+        'Updated flight in "Lisbon Getaway" · TP 202 EWR → LIS 2026-05-03 08:00 → 2026-05-03 20:00. Notes now: ""',
+      ),
+    );
     expect(world.submitted).toStrictEqual([
       [{ p: at("text"), t: "rich-text", o: [{ delete: 6 }] }],
     ]);
