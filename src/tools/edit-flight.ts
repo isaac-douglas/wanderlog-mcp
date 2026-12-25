@@ -23,7 +23,7 @@ import {
   requireDate,
   submitOp,
 } from "./shared.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
 
 export const editFlightInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the flight."),
@@ -158,7 +158,9 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
     const text = result.changed
       ? `Updated flight in "${result.tripTitle}" · ${result.label}.${result.twins}`
       : `Flight ${result.label} in "${result.tripTitle}" already has those values; nothing changed.`;
-    return textResult(text);
+    const { notes } = args;
+    if (!result.changed || notes === undefined) return textResult(text);
+    return textResult(`${text} Notes now: "${quoted(notes)}"`);
   });
 }
 

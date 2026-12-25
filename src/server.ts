@@ -412,7 +412,7 @@ export function buildServer(ctx: AppContext): McpServer {
   tool(
     "wanderlog_add_checklist",
     {
-      title: "Add a checklist to a Wanderlog trip",
+      title: "Add a checklist, or items to one",
       description: addChecklistDescription,
       inputSchema: addChecklistInputSchema,
       annotations: ADDS,
@@ -489,7 +489,7 @@ export function buildServer(ctx: AppContext): McpServer {
   tool(
     "wanderlog_move_block",
     {
-      title: "Move a block within its itinerary section",
+      title: "Move an item within or between days and lists",
       description: moveBlockDescription,
       inputSchema: moveBlockInputSchema,
       annotations: CHANGES_AGAIN,
@@ -511,7 +511,7 @@ export function buildServer(ctx: AppContext): McpServer {
   tool(
     "wanderlog_set_checklist_item",
     {
-      title: "Tick or untick a checklist item in a Wanderlog trip",
+      title: "Tick, untick or remove a checklist item in a Wanderlog trip",
       description: setChecklistItemDescription,
       inputSchema: setChecklistItemInputSchema,
       annotations: CHANGES,
@@ -544,7 +544,7 @@ export function buildServer(ctx: AppContext): McpServer {
   tool(
     "wanderlog_rename_day",
     {
-      title: "Rename a day heading in a Wanderlog trip",
+      title: "Set a day's heading or note",
       description: renameDayDescription,
       inputSchema: renameDayInputSchema,
       annotations: CHANGES,
@@ -610,7 +610,7 @@ export function buildServer(ctx: AppContext): McpServer {
   tool(
     "wanderlog_update_section",
     {
-      title: "Rename a custom section in a Wanderlog trip",
+      title: "Rename a list or set its note",
       description: updateSectionDescription,
       inputSchema: updateSectionInputSchema,
       annotations: CHANGES,

@@ -6,7 +6,7 @@ import type { Json0Op } from "../ot/apply.js";
 import type { JournalStop } from "../types.js";
 import { findStopMatches, formatStop, formatStopCandidateList } from "./journal-shared.js";
 import { missingContainer, submitOp, requireDate, requireTime } from "./shared.js";
-import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { errorResult, runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
 export const editJournalInputSchema = {
@@ -103,7 +103,7 @@ function buildStopOps(
     const newDelta = inShapeOf(stop.text, [{ insert: args.new_text }]);
     if (JSON.stringify(newDelta) !== JSON.stringify(stop.text)) {
       ops.push(replaceField([...base, "text"], stop.text, newDelta));
-      changes.push("text");
+      changes.push(`text → "${quoted(args.new_text)}"`);
     }
   }
 
@@ -171,7 +171,7 @@ export async function editJournal(ctx: AppContext, args: Args): Promise<ToolResu
         if (args.new_summary !== current) {
           if (!trip.itinerary.journal) throw missingContainer("journal");
           ops.push(replaceField(["itinerary", "journal", "summary"], current, args.new_summary));
-          changes.push("journal summary");
+          changes.push(`journal summary → "${quoted(args.new_summary ?? "")}"`);
         }
       }
 

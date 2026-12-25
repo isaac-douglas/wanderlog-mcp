@@ -20,6 +20,17 @@ export function ordinalLabel(n: number): string {
   return `${String(n)}${suffix[(v - 20) % 10] ?? suffix[v] ?? suffix[0]}`;
 }
 
+/** How many blocks `ref` matches: the resolver lists ten, and an ordinal reaches the rest. */
+export function countMatches(
+  ref: string,
+  listed: number,
+  resolve: (ref: string) => Pick<Filed>,
+): number {
+  let count = listed;
+  while (resolve(`${String(count + 1)}th ${ref}`).kind === "unique") count++;
+  return count;
+}
+
 export function retryAdvice(
   trip: TripPlan,
   candidates: Filed[],

@@ -110,19 +110,22 @@ export function parseOrdinal(ref: string): ParsedOrdinal | null {
  * Whitespace is collapsed and trimmed before matching.
  */
 export function resolvePlaceRef(trip: TripPlan, ref: string): PlaceRefResult {
+  return finalize(findPlaceRefs(trip, ref));
+}
+
+/** Every place and booking `ref` can mean: resolvePlaceRef without its limit on candidates. */
+export function findPlaceRefs(trip: TripPlan, ref: string): PlaceRefMatch[] {
   const normalized = normalize(ref);
-  if (!normalized) {
-    return { kind: "none" };
-  }
+  if (!normalized) return [];
 
   // A name is taken whole before any of its words are read as instructions
   const named = matchWholeName(trip, normalized);
-  if (named.length > 0) return finalize(named);
+  if (named.length > 0) return named;
 
   const compound = splitCompound(trip, ref);
   if (compound) {
     // Nothing before "on" names nothing, where an empty string would match all
-    if (!compound.left) return { kind: "none" };
+    if (!compound.left) return [];
     return pick(trip, compound.left, (candidates) =>
       candidates.filter((c) => isOn(c, compound.dates)),
     );
@@ -135,24 +138,24 @@ function pick(
   trip: TripPlan,
   ref: string,
   narrow: (candidates: PlaceRefMatch[]) => PlaceRefMatch[],
-): PlaceRefResult {
+): PlaceRefMatch[] {
   const whole = narrow(matchWholeName(trip, ref));
-  if (whole.length > 0) return finalize(whole);
+  if (whole.length > 0) return whole;
 
   const phrase = withoutArticle(ref);
   const ordinal = parseOrdinal(phrase);
-  if (!ordinal) return finalize(narrow(findByRoleOrName(trip, ref)));
+  if (!ordinal) return narrow(findByRoleOrName(trip, ref));
 
   const exact = narrow(matchWholeName(trip, phrase));
-  if (exact.length > 0) return finalize(exact);
+  if (exact.length > 0) return exact;
   const counted = inBookingOrder(narrow(findByRoleOrName(trip, ordinal.rest)));
   const nth = nthOf(counted, ordinal.position);
   // "Second Cup Coffee" asked for as "Second Cup" may be meant, as may the second cup
   const named = narrow(matchPlaceWords(trip, phrase));
-  if (nth.kind === "none") return finalize(named);
+  if (nth.kind === "none") return named;
   const picked = nth.kind === "unique" ? [nth.match] : nth.candidates;
   const others = named.filter((n) => picked.every((p) => p.block !== n.block));
-  return finalize([...picked, ...others]);
+  return [...picked, ...others];
 }
 
 /** The bookings a kind word names, else what else goes by that name. */

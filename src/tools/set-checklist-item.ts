@@ -3,11 +3,18 @@ import type { AppContext } from "../context.js";
 import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
-import type { TripPlan } from "../types.js";
+import type { ChecklistBlock, TripPlan } from "../types.js";
 import { isChecklistBlock } from "../types.js";
-import { describeSection, findDaySectionByDate, resolveSectionRef, submitOp } from "./shared.js";
+import {
+  describeSection,
+  findBlockById,
+  findDaySectionByDate,
+  resolveSectionRef,
+  submitOp,
+} from "./shared.js";
+import { checklistText, SINCE_REMOVED } from "./items.js";
 import { extractDeltaText } from "./remove-note.js";
-import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
 
 export const setChecklistItemInputSchema = {
@@ -20,6 +27,7 @@ export const setChecklistItemInputSchema = {
     .boolean()
     .default(true)
     .describe("true to tick the item (default), false to untick it."),
+  remove: z.boolean().optional().describe("true to delete the item; 'checked' is then ignored."),
   checklist: z
     .string()
     .min(1)
@@ -43,21 +51,25 @@ export const setChecklistItemInputSchema = {
 };
 
 export const setChecklistItemDescription = `
-Ticks or unticks a checklist item in a Wanderlog trip, identified by a substring of its text.
+Ticks, unticks or removes a checklist item in a Wanderlog trip, identified by a substring of its
+text.
 
-Only the checkbox changes; the item text and the rest of the checklist are untouched. If the item
+Only that checkbox changes, or with "remove" only that item goes; the rest of the checklist is
+untouched. If the item
 is already in the requested state nothing is changed. If no item matches, an error is returned. If
 several items match, a numbered list of previews (with each item's list/day, checklist title and
 current state) is returned and nothing is changed — call again with a longer substring or add the
 'checklist', 'day' or 'section' filter.
 
-Use wanderlog_add_checklist to create checklists and wanderlog_edit_note to change item text.
+Use wanderlog_add_checklist to create checklists or add items, and wanderlog_edit_note to change
+item text.
 `.trim();
 
 interface Args {
   trip_key: string;
   item: string;
   checked?: boolean | undefined;
+  remove?: boolean | undefined;
   checklist?: string | undefined;
   day?: string | undefined;
   section?: string | undefined;
@@ -81,7 +93,10 @@ function flat(text: string): string {
   return oneLine.length > 60 ? `${oneLine.slice(0, 57)}…` : oneLine;
 }
 
-function resolveSectionIndices(trip: TripPlan, args: Pick<Args, "day" | "section">): number[] {
+export function resolveSectionIndices(
+  trip: TripPlan,
+  args: Pick<Args, "day" | "section">,
+): number[] {
   const sections = trip.itinerary.sections;
   if (args.section) {
     const resolved = resolveSectionRef(trip, args.section);
@@ -162,6 +177,35 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
       }
 
       const target = defined(targets[0]);
+      if (args.remove) {
+        const path = [
+          "itinerary",
+          "sections",
+          target.sectionIndex,
+          "blocks",
+          target.blockIndex,
+          "items",
+        ];
+        const block = defined(
+          trip.itinerary.sections[target.sectionIndex]?.blocks[target.blockIndex],
+        ) as ChecklistBlock;
+        const blockId = block.id;
+        await submit([{ p: [...path, target.itemIndex], ld: block.items[target.itemIndex] }]);
+        // Someone else may have removed the checklist since
+        const after = findBlockById(entry.snapshot, blockId)?.block as ChecklistBlock | undefined;
+        let left = ` ${SINCE_REMOVED}`;
+        if (after?.items.length === 0 && !after.title) {
+          left =
+            " It now reads: (no items). The checklist has no items or title left, so wanderlog_get_trip shows nothing for it and no tool can name it; it can be deleted on wanderlog.com.";
+        } else if (after) {
+          left = ` It now reads: ${checklistText(after)}`;
+        }
+        return {
+          response: textResult(
+            `Removed "${flat(target.itemText)}" from the checklist in ${target.location} of "${trip.title}".${left}`,
+          ),
+        };
+      }
       if (target.checked === checked && target.hasCheckedField) {
         return { target, tripTitle: trip.title, changed: false };
       }
@@ -190,9 +234,10 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
       changed: boolean;
     };
     const state = checked ? "ticked" : "unticked";
+    const shown = quoted(target.itemText.replace(/\s+/g, " "));
     const text = changed
-      ? `Marked "${flat(target.itemText)}" as ${state} in ${target.location} of "${tripTitle}".`
-      : `"${flat(target.itemText)}" is already ${state} in ${target.location} of "${tripTitle}". No change made.`;
+      ? `Marked "${shown}" as ${state} in ${target.location} of "${tripTitle}".`
+      : `"${shown}" is already ${state} in ${target.location} of "${tripTitle}". No change made.`;
     return textResult(text);
   });
 }

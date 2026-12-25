@@ -95,8 +95,8 @@ and a ryokan in Shinjuku."
 | `wanderlog_search_hotels`             | Search Wanderlog's hotel aggregator (airbnb/expedia/google/kayak) with per-vendor deal comparison |
 | `wanderlog_create_trip`               | Create a new trip with destination + date range                                                   |
 | `wanderlog_delete_trip`               | Delete a trip you own; requires its exact title as confirmation                                   |
-| `wanderlog_add_place`                 | Add a place to a day or list, by name or by `place_id` from a detailed search                     |
-| `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice)                                             |
+| `wanderlog_add_place`                 | Add a place by name or `place_id`, optionally at a position or under your own name                |
+| `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice), at the end or a chosen position            |
 | `wanderlog_edit_note`                 | Find-and-replace text in notes, place annotations, and checklists                                 |
 | `wanderlog_remove_note`               | Remove a standalone note block by natural-language reference                                      |
 | `wanderlog_add_hotel`                 | Add a hotel booking with check-in/check-out dates                                                 |
@@ -104,23 +104,23 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_car_rental`            | Add a rental car with pick-up/drop-off locations and times                                        |
 | `wanderlog_add_flight`                | Add a flight (airline, number, IATA airports, local dates/times) to the Flights section           |
 | `wanderlog_edit_flight`               | Change a flight's airports, dates/times, confirmation number, or notes, preserving other details  |
-| `wanderlog_add_checklist`             | Add a pre-trip or per-day checklist                                                               |
-| `wanderlog_set_checklist_item`        | Tick or untick a checklist item by its text                                                       |
+| `wanderlog_add_checklist`             | Add a pre-trip or per-day checklist, or items to one that is there                                |
+| `wanderlog_set_checklist_item`        | Tick, untick or remove a checklist item by its text                                               |
 | `wanderlog_add_expense`               | Log a budget expense (amount, category, currency), optionally linked to a place                   |
 | `wanderlog_list_expenses`             | List budget expenses, optionally filtered by description / date / amount / currency               |
 | `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)           |
 | `wanderlog_edit_expense`              | Change a budget expense's description, amount, currency, category, or date                        |
 | `wanderlog_annotate_place`            | Set a place's note (replacing the old one), start/end time, or both                               |
 | `wanderlog_remove_place`              | Remove a place by natural-language reference                                                      |
-| `wanderlog_move_block`                | Move an existing place or reservation block within its current section                            |
-| `wanderlog_move_place`                | Move an existing place to another undated list or itinerary day, preserving its metadata          |
+| `wanderlog_move_block`                | Move a place, note, checklist or reservation within or between days and lists                     |
+| `wanderlog_move_place`                | The same for a place, with a position counted among places only                                   |
 | `wanderlog_reorder_places`            | Reorder places within one list or itinerary day using explicit 1-based positions                  |
 | `wanderlog_reorder_sections`          | Reorder custom lists using 1-based positions                                                      |
 | `wanderlog_sort_day`                  | Sort a day's timed stops by start time; notes and untimed blocks stay where they are              |
 | `wanderlog_update_trip_dates`         | Change a trip's date range                                                                        |
-| `wanderlog_rename_day`                | Rename a day's heading (e.g. `"Barcelona"` → `"Arrival — Feria de Abril"`)                        |
+| `wanderlog_rename_day`                | Set a day's heading or own note                                                                   |
 | `wanderlog_add_section`               | Create a uniquely named custom list, optionally after another section                             |
-| `wanderlog_update_section`            | Rename a custom list while preventing duplicate headings                                          |
+| `wanderlog_update_section`            | Rename a custom list, or set any list's own note                                                  |
 | `wanderlog_delete_section`            | Permanently delete a custom list and all blocks inside it                                         |
 | `wanderlog_list_journal`              | List journal (travelogue) stops, optionally filtered by title or date                             |
 | `wanderlog_add_journal`               | Add a journal stop: a place + date/time + text entry                                              |

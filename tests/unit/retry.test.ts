@@ -363,9 +363,10 @@ describe("the third review", () => {
   });
 
   it("moves a hotel by place and names the stay", async () => {
-    const reply = await run(tripWith(S.hotels, [inn(1)]), "wanderlog_move_place", {
+    // In a day: move_place, like move_block, keeps what is in Hotels there
+    const reply = await run(tripWith(S.day1, [inn(1)]), "wanderlog_move_place", {
       place_ref: "Inn",
-      target_day: "2026-05-03",
+      target_day: "2026-05-04",
     });
 
     expect(reply.text).toContain("Moved Inn (check-in 2026-05-01, check-out 2026-05-02) from");
