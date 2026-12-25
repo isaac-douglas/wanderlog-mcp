@@ -44,13 +44,8 @@ export const movePlaceInputSchema = z.object({
 });
 
 export const movePlaceDescription = `
-Moves an existing place to a custom/undated list or a dated itinerary day without recreating
-it. The exact block is moved, preserving notes, start/end times, images, hotel data, and all
-other metadata. Provide exactly one of target_section and target_day.
-
-Place and destination references must resolve uniquely. Duplicate place names require an
-ordinal/day-qualified place_ref, and duplicate section headings are rejected without changes.
-The optional position is 1-based among places at the destination; omitted means last.
+Moves a place to another list or day, like wanderlog_move_block, which also moves notes,
+checklists and reservations. Here position counts places only (omitted: last).
 `.trim();
 
 type Args = z.infer<typeof movePlaceInputSchema>;

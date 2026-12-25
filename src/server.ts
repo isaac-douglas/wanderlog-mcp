@@ -489,7 +489,7 @@ export function buildServer(ctx: AppContext): McpServer {
   tool(
     "wanderlog_move_block",
     {
-      title: "Move a block within its itinerary section",
+      title: "Move an item within or between days and lists",
       description: moveBlockDescription,
       inputSchema: moveBlockInputSchema,
       annotations: CHANGES_AGAIN,

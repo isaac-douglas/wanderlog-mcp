@@ -7,7 +7,7 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 1. Strictest lint set (typescript-eslint `strictTypeChecked` + `stylisticTypeChecked`) and extra compiler checks: done for all TypeScript and JavaScript files.
 2. `src/tools` to 100% coverage, lowering the mutation baseline: done, bar a few unreached fallbacks.
 3. Fixes, in this order: duplicate and conflicting ops; write verification; the rest.
-4. Remaining gaps (#2-#4, #8, #9, #11, #12).
+4. Remaining gaps (#2, #4, #8, #9, #11, #12).
 5. MCP: `structuredContent`, then SDK v2 last.
 
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
@@ -19,7 +19,6 @@ Fixed on baseline: #6 (add/edit flight; shows "? (KBV)"), #7, #16, #19, #20. Not
 Still open:
 
 - #2 a trip whose default list was renamed has no "Places to visit": adds go to its untitled list, and the reply says "the (untitled) list". Two lists sharing a heading cannot be told apart by any tool
-- #3 notes and checklists can't move: "No itinerary block matching" (resolvers/place-ref.ts:202)
 - #4 no position parameter on add_note/add_place
 - search_hotels: a vendor deal whose amount is null counts as the cheapest (`pickPrimaryDeal`), and its null is what the offer shows
 - edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
@@ -35,6 +34,17 @@ Serious:
 1. The live service itself can lose acked writes, or store a rejected one, on simultaneous commits. Verify after conflicts. (A note seen twice and every later write then failing was our own cache; fixed.)
 
 Not tested: website UI edits, rate limiting, socket drop mid-write.
+
+## From the website's code, 2026-12-25 (not yet observed live)
+
+- A list's or day's own note is `section.text`, a Quill delta `{ops}` (path `["itinerary","sections",i,"text"]`), in Notes sections too. The site sends a rich-text op to an existing field and sets a missing one.
+- Within a section the site moves a block with one `lm`. Across sections it sends `ld` of the old block and `li` of a copy with a new id and `previousIds: [old, ...]` (5 at most), and repoints the budget expenses that have that `blockId`. `move_block` keeps the id, so those links stay right.
+- The site has no custom place. Maps and routes read `place.geometry.location` and `place.name` unguarded, so never write a place without them.
+
+## Moving items
+
+- json0 has no move between lists, so it is `ld` plus `li` of the block as read. If someone edits that very item at the same moment their change is lost, and if two clients move it at once it ends up in both places. Edits to everything else are safe (`tests/unit/e2e/random-moves.test.ts`).
+- Assumed, confirm live: a booking cannot leave the Flights, Transit, Rental cars or Hotels list, and only notes and checklists go into Notes. `move_block` refuses both; `move_place` still takes a hotel out of Hotels, as before.
 
 ## ShareDB versions (sharedb 9.0.0 client, `lib/client/doc.js`)
 

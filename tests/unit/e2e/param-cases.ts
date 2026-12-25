@@ -329,6 +329,22 @@ export const PARAM_CASES: ParamCase[] = [
   },
   {
     tool: "wanderlog_move_block",
+    name: "a note to another day",
+    args: { trip_key, block: "note: tram 15", target_day: "day 2" },
+    reply:
+      'Moved note "Take tram 15" from day 2026-05-03 to day 2026-05-04 of "Lisbon Getaway", at position 1.',
+    change: (t) => blocksOf(t, S.day2).push(...blocksOf(t, S.day1).splice(1, 1)),
+  },
+  {
+    tool: "wanderlog_move_block",
+    name: "a checklist to a list",
+    args: { trip_key, block: "Day one", target_section: "Food" },
+    reply:
+      'Moved checklist "Day one" from day 2026-05-03 to "Food" of "Lisbon Getaway", at position 1.',
+    change: (t) => blocksOf(t, S.food).push(...blocksOf(t, S.day1).splice(3, 1)),
+  },
+  {
+    tool: "wanderlog_move_block",
     name: "position",
     args: { trip_key, block: "Jeronimos", position: 2 },
     reply:

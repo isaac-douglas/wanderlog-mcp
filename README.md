@@ -112,8 +112,8 @@ and a ryokan in Shinjuku."
 | `wanderlog_edit_expense`              | Change a budget expense's description, amount, currency, category, or date                        |
 | `wanderlog_annotate_place`            | Set a place's note (replacing the old one), start/end time, or both                               |
 | `wanderlog_remove_place`              | Remove a place by natural-language reference                                                      |
-| `wanderlog_move_block`                | Move an existing place or reservation block within its current section                            |
-| `wanderlog_move_place`                | Move an existing place to another undated list or itinerary day, preserving its metadata          |
+| `wanderlog_move_block`                | Move a place, note, checklist or reservation within or between days and lists                     |
+| `wanderlog_move_place`                | The same for a place, with a position counted among places only                                   |
 | `wanderlog_reorder_places`            | Reorder places within one list or itinerary day using explicit 1-based positions                  |
 | `wanderlog_reorder_sections`          | Reorder custom lists using 1-based positions                                                      |
 | `wanderlog_sort_day`                  | Sort a day's timed stops by start time; notes and untimed blocks stay where they are              |

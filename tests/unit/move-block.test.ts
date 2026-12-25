@@ -457,7 +457,7 @@ describe("moveBlock replies", () => {
     [
       "a target in another section",
       { block: "Castle", after: "Belem Tower" },
-      "Cannot move Castle after Belem Tower because they are in different sections.\n\nCross-section moves are not supported. Choose a target in the same day or section.",
+      "Cannot move Castle after Belem Tower because they are in different sections.\n\nTo move it there, also give target_day or target_section.",
     ],
     ["itself as target", { block: "Castle", after: "Castle" }, "Cannot move Castle after itself."],
     [
