@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
+import type { Config } from "../../src/config.ts";
+import { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
+import { until } from "../support/harness.ts";
 import { FakeWanderlog, SESSION_SECRET, type FetchMode } from "../support/fake-wanderlog.ts";
 import { must } from "../support/must.ts";
 import { KEY, lisbonTrip } from "../support/trips.ts";
@@ -114,7 +116,53 @@ describe("ShareDBClient.fetchLog", () => {
       throw new Error("closed");
     });
 
+    // Settled before a ping can make its way there and back, so without waiting out the timeout
+    const first = Promise.race([client.fetchLog(1), fake.flush().then(() => "still waiting")]);
+
+    await expect(first).resolves.toBeUndefined();
+  });
+
+  it("ignores an answer that comes after we gave up on it", async () => {
+    const client = await subscribed();
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(
+      (fn: () => void, ms?: number, ...args: []) => {
+        if (ms !== 3_000) return real(fn, ms, ...args);
+        // Before the request has even gone out
+        queueMicrotask(fn);
+        return real(() => undefined, 0);
+      },
+    );
+
     await expect(client.fetchLog(1)).resolves.toBeUndefined();
+    await until(() => fake.fetchCount === 1);
+    await fake.flush();
+
+    await client.submit(rename("Still fine"));
+    expect(fake.trip(KEY).title).toBe("Still fine");
+  });
+
+  it("stops asking after three, for a client on its own as well", async () => {
+    const config = (pool as unknown as { config: Config }).config;
+    const client = new ShareDBClient(config, KEY);
+    await client.subscribe();
+    fake.fetchMode = "error";
+
+    for (let i = 0; i < 4; i++) await client.fetchLog(1);
+    client.close();
+
+    expect(fake.fetchCount).toBe(3);
+  });
+
+  it("says that an op went unanswered", async () => {
+    const client = await subscribed();
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(
+      (fn: () => void, ms?: number, ...args: []) => real(fn, ms === 10_000 ? 20 : ms, ...args),
+    );
+    fake.ignoreNextOp({ applied: false });
+
+    await expect(client.submit(rename("Lost"))).rejects.toThrow("Submit op timeout");
   });
 
   it("is not dropped for being behind while it waits for an answer", async () => {

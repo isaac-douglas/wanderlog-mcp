@@ -415,8 +415,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     const ours = src === this.sessionId || (sent?.src !== undefined && src === sent.src);
     const pending = ours ? sent : undefined;
 
-    if (seq !== undefined && pending) {
-      this.pendingOps.delete(seq);
+    if (pending) {
+      this.pendingOps.delete(Number(seq));
       clearTimeout(pending.timer);
       // Applied at another version than we wrote it for: the server moved it past other
       // edits, so what we sent is no longer what the document holds. An op sent twice can also

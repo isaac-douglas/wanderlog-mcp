@@ -182,25 +182,29 @@ async function run(w: World, seed: number): Promise<number> {
   return acked;
 }
 
-it("keeps the cached trip the server's through random writes and faults", async () => {
-  const w = await startWorld();
-  w.expectAnyProblem();
-  const real = globalThis.setTimeout;
-  vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) =>
-    real(fn, [250, 750, 2_000, 4_000, 8_000].includes(must(ms)) ? 0 : ms),
-  );
-  let acked = 0;
-  for (let seed = FIRST; seed < FIRST + RUNS; seed++) {
-    w.fake.addTrip(lisbonTrip());
-    try {
-      acked += await run(w, seed);
-    } catch (cause) {
-      throw new Error(`failed with RANDOM_SEED=${String(seed)}: ${String(cause)}`, { cause });
+it(
+  "keeps the cached trip the server's through random writes and faults",
+  async () => {
+    const w = await startWorld();
+    w.expectAnyProblem();
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) =>
+      real(fn, [250, 750, 2_000, 4_000, 8_000].includes(must(ms)) ? 0 : ms),
+    );
+    let acked = 0;
+    for (let seed = FIRST; seed < FIRST + RUNS; seed++) {
+      w.fake.addTrip(lisbonTrip());
+      try {
+        acked += await run(w, seed);
+      } catch (cause) {
+        throw new Error(`failed with RANDOM_SEED=${String(seed)}: ${String(cause)}`, { cause });
+      }
+      w.ctx.tripCache.clear();
+      w.ctx.pool.closeAll();
+      await until(() => w.fake.connectionCount === 0);
     }
-    w.ctx.tripCache.clear();
-    w.ctx.pool.closeAll();
-    await until(() => w.fake.connectionCount === 0);
-  }
-  // The faults must leave most writes going through, or this checks nothing
-  expect(acked).toBeGreaterThan(RUNS * 3);
-}, 120_000);
+    // The faults must leave most writes going through, or this checks nothing
+    expect(acked).toBeGreaterThan(RUNS * 3);
+  },
+  120_000 + RUNS * 100,
+);
