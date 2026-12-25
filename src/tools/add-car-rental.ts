@@ -9,7 +9,8 @@ import {
   submitOp,
   validateChronology,
 } from "./shared.js";
-import { runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
+import { runTool, quoted, type ToolResult } from "./tool-result.js";
+import { Added } from "./added.js";
 import { oneLine, titleText } from "../guards.js";
 
 export const addCarRentalInputSchema = {
@@ -88,6 +89,7 @@ export async function addCarRental(ctx: AppContext, args: Args): Promise<ToolRes
       place: dropPlace,
     };
 
+    const additions = new Added();
     const tripTitle = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {
       const block = buildRentalCarBlock(userId, {
         pickUp,
@@ -95,11 +97,15 @@ export async function addCarRental(ctx: AppContext, args: Args): Promise<ToolRes
         confirmationNumber: args.confirmation_number,
         notes: args.notes,
       });
-      await submit([sectionInsertOp(lockedEntry.snapshot, "rentalCars", block)]);
+      const op = sectionInsertOp(lockedEntry.snapshot, "rentalCars", block);
+      await additions.submit(lockedEntry, submit, [op]);
       return titleText(lockedEntry.snapshot.title);
     });
 
     const text = `Added rental car to "${tripTitle}" · pick-up ${oneLine(pickPlace.name)} ${args.pickup_date} ${args.pickup_time} → drop-off ${oneLine(dropPlace.name)} ${args.dropoff_date} ${args.dropoff_time}.`;
-    return textResult(args.notes ? `${text} Notes: "${quoted(args.notes)}"` : text);
+    return additions.reply(
+      "the rental car",
+      args.notes ? `${text} Notes: "${quoted(args.notes)}"` : text,
+    );
   });
 }

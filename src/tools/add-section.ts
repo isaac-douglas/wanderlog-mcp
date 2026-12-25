@@ -3,7 +3,8 @@ import type { AppContext } from "../context.js";
 import { WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { buildSectionObject, resolveSectionRef, requireUserId, submitOp } from "./shared.js";
-import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { runTool, type ToolResult } from "./tool-result.js";
+import { Added } from "./added.js";
 import { titleText, oneLine } from "../guards.js";
 
 export const addSectionInputSchema = {
@@ -46,6 +47,7 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
   return runTool(async () => {
     requireUserId(ctx);
     const heading = args.heading ?? "";
+    const additions = new Added();
     const tripTitle = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const normalizedHeading = heading.trim().toLowerCase();
@@ -83,13 +85,13 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
       const ops: Json0Op[] = [
         { p: ["itinerary", "sections", insertIndex], li: buildSectionObject(heading) },
       ];
-      await submit(ops);
+      await additions.submit(entry, submit, ops);
       return titleText(trip.title);
     });
 
     const headingLabel = heading || "(untitled)";
     const positionLabel = args.after_section ? `after "${args.after_section}"` : "at the end";
     const text = `Added section "${headingLabel}" ${positionLabel} in "${tripTitle}".`;
-    return textResult(text);
+    return additions.reply("the section", text);
   });
 }

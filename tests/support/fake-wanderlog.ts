@@ -84,6 +84,8 @@ export interface ReceivedRequest {
 type LostFrom = "both" | "snapshot" | "log";
 
 /** What to do with the next op frame instead of (or before) processing it normally. */
+type Edit = Component[] | ((trip: TripPlan) => Component[]);
+
 type OpFault =
   | { kind: "before"; run: () => void | Promise<void> }
   | { kind: "reject"; message: string }
@@ -94,7 +96,7 @@ type OpFault =
   | { kind: "lose"; from: LostFrom }
   | { kind: "silent"; applied: boolean }
   | { kind: "store_twice"; inLog: boolean }
-  | { kind: "then"; ops: Component[] }
+  | { kind: "then"; ops: Edit }
   | { kind: "overtake"; ops: Component[] };
 
 interface Frame {
@@ -318,9 +320,10 @@ export class FakeWanderlog {
 
   /**
    * Another collaborator's edit that commits just after the next op, its frame sent straight
-   * behind our ack so that both reach the client at once.
+   * behind our ack so that both reach the client at once. As a function, `ops` is given the trip
+   * with our op in it, for an edit of what that op has only just made.
    */
-  editAfterNextAck(ops: Component[]): void {
+  editAfterNextAck(ops: Edit): void {
     this.opFaults.push({ kind: "then", ops });
   }
 
@@ -663,7 +666,11 @@ export class FakeWanderlog {
       inOnePacket(ws, () => {
         if (fault?.kind === "overtake") this.editAsOtherClient(tripKey, fault.ops);
         send({ a: "op", v: version, seq: frame.seq, src });
-        if (fault?.kind === "then") this.editAsOtherClient(tripKey, fault.ops);
+        if (fault?.kind === "then") {
+          const theirs =
+            typeof fault.ops === "function" ? fault.ops(this.trip(tripKey)) : fault.ops;
+          if (theirs.length > 0) this.editAsOtherClient(tripKey, theirs);
+        }
       });
     } catch (err) {
       this.problems.push(`rejected op: ${(err as Error).message}`);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { AppContext } from "../../src/context.ts";
-import type { Json0Op } from "../../src/ot/apply.ts";
+import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { addChecklist, addChecklistInputSchema } from "../../src/tools/add-checklist.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
@@ -12,6 +12,8 @@ function makeFakeContext(trip: TripPlan): {
   submittedOps: Json0Op[][];
 } {
   const submittedOps: Json0Op[][] = [];
+  // As the cache does, an acknowledged op goes into the snapshot, where the reply looks for it
+  const entry = { snapshot: structuredClone(trip) };
   const ctx = {
     userId: 3656632,
     pool: {
@@ -25,8 +27,10 @@ function makeFakeContext(trip: TripPlan): {
       }),
     },
     tripCache: {
-      getEntry: () => Promise.resolve({ snapshot: structuredClone(trip) }),
-      applyLocalOp: () => undefined,
+      getEntry: () => Promise.resolve(entry),
+      applyLocalOp: (_key: string, ops: Json0Op[]) => {
+        entry.snapshot = applyOp(entry.snapshot, ops);
+      },
       invalidate: () => undefined,
     },
   } as unknown as AppContext;

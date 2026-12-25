@@ -4,7 +4,8 @@ import type { Json0Op } from "../ot/apply.js";
 import { NOTE_MARKDOWN_HINT } from "../rich-text.js";
 import { blockInsertion, POSITION_HELP } from "./items.js";
 import { buildNoteBlock, findBlockTargetSection, requireUserId, submitOp } from "./shared.js";
-import { quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { quoted, runTool, type ToolResult } from "./tool-result.js";
+import { Added } from "./added.js";
 import { titleText } from "../guards.js";
 
 export const addNoteInputSchema = z.object({
@@ -42,6 +43,7 @@ type Args = z.infer<typeof addNoteInputSchema>;
 export async function addNote(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     const userId = requireUserId(ctx);
+    const additions = new Added();
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const target = findBlockTargetSection(trip, args, "note");
@@ -55,7 +57,7 @@ export async function addNote(ctx: AppContext, args: Args): Promise<ToolResult> 
           li: block,
         },
       ];
-      await submit(insertOps);
+      await additions.submit(entry, submit, insertOps);
       return {
         targetLabel: `${target.label}${beside}`,
         tripTitle: titleText(entry.snapshot.title),
@@ -63,6 +65,6 @@ export async function addNote(ctx: AppContext, args: Args): Promise<ToolResult> 
     });
 
     const text = `Added note "${quoted(args.text)}" to ${result.targetLabel} in "${result.tripTitle}".`;
-    return textResult(text);
+    return additions.reply("the note", text);
   });
 }

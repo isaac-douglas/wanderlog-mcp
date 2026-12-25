@@ -17,7 +17,8 @@ import {
   getJournalStops,
   placeItineraryDate,
 } from "./journal-shared.js";
-import { errorResult, runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
+import { errorResult, runTool, quoted, type ToolResult } from "./tool-result.js";
+import { Added } from "./added.js";
 import { defined, oneLine, titleText } from "../guards.js";
 
 export const addJournalInputSchema = {
@@ -124,6 +125,7 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
       searchedPlace = await ctx.rest.getPlaceDetails(prediction.place_id);
     }
 
+    const additions = new Added();
     const result = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {
       const trip = lockedEntry.snapshot;
       const existing = findTripPlaces(trip, args.place);
@@ -167,7 +169,7 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
       };
       if (args.text) stop["text"] = { ops: [{ insert: args.text }] };
       const ops: Json0Op[] = [appendOp(trip.itinerary, "journal", "stops", stop)];
-      await submit(ops);
+      await additions.submit(lockedEntry, submit, ops);
       return { date, linkedToTrip, place, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
@@ -175,7 +177,8 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
     const suffix = result.linkedToTrip
       ? " (reused a place already in your trip)"
       : ` (new place — ${oneLine(result.place.name)} wasn't in your itinerary)`;
-    return textResult(
+    return additions.reply(
+      "the journal stop",
       `Added journal stop "${titleLabel}" (${result.date}) at ${oneLine(result.place.name)} in "${result.tripTitle}"${suffix}.${args.text ? ` Text: "${quoted(args.text)}"` : ""}`,
     );
   });

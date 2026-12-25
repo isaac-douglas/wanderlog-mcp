@@ -24,19 +24,34 @@ const isKeyed = (value: unknown): value is Item[] => Array.isArray(value) && val
 
 const byId = (list: Item[], id: Item["id"]) => list.filter((item) => item.id === id);
 
+/** Whether anything anywhere inside `node` has this id. */
+const holdsId = (node: unknown, id: Item["id"]): boolean =>
+  typeof node === "object" &&
+  node !== null &&
+  ((node as Partial<Item>).id === id || Object.values(node).some((value) => holdsId(value, id)));
+
+/** Whether an item of our own making, not where we put it, is in the trip all the same. */
+type Elsewhere = (id: Item["id"]) => boolean;
+
 function compareValue(before: unknown, meant: unknown, now: unknown): Verdict {
   if (isDeepStrictEqual(now, meant)) return "present";
   return isDeepStrictEqual(now, before) ? "missing" : "unclear";
 }
 
 /** Judges each difference between `before` and `meant` by what `now` holds there. */
-function compare(before: unknown, meant: unknown, now: unknown, found: Verdict[]): void {
+function compare(
+  before: unknown,
+  meant: unknown,
+  now: unknown,
+  found: Verdict[],
+  elsewhere: Elsewhere,
+): void {
   if (isDeepStrictEqual(before, meant)) return;
   if (isKeyed(before) && isKeyed(meant) && isKeyed(now)) {
-    compareLists(before, meant, now, found);
+    compareLists(before, meant, now, found, elsewhere);
   } else if (isObject(before) && isObject(meant) && isObject(now)) {
     for (const key of new Set([...Object.keys(before), ...Object.keys(meant)])) {
-      compare(before[key], meant[key], now[key], found);
+      compare(before[key], meant[key], now[key], found, elsewhere);
     }
   } else {
     found.push(compareValue(before, meant, now));
@@ -44,17 +59,25 @@ function compare(before: unknown, meant: unknown, now: unknown, found: Verdict[]
 }
 
 /** Only the items our ops added, removed, reordered or edited count: others may do as they like. */
-function compareLists(before: Item[], meant: Item[], now: Item[], found: Verdict[]): void {
+function compareLists(
+  before: Item[],
+  meant: Item[],
+  now: Item[],
+  found: Verdict[],
+  elsewhere: Elsewhere,
+): void {
   for (const item of meant) {
     if (byId(before, item.id).length > 0) continue;
     const copies = byId(now, item.id).length;
-    found.push(copies === 0 ? "missing" : copies === 1 ? "present" : "duplicated");
+    // Moved by someone since: it did arrive, and sending it again would double it
+    const gone = elsewhere(item.id) ? "unclear" : "missing";
+    found.push(copies === 0 ? gone : copies === 1 ? "present" : "duplicated");
   }
   for (const item of before) {
     const [wanted] = byId(meant, item.id);
     const [current] = byId(now, item.id);
     if (!wanted) found.push(current ? "missing" : "present");
-    else compare(item, wanted, current, found);
+    else compare(item, wanted, current, found, elsewhere);
   }
   const kept = (list: Item[]) =>
     list
@@ -66,7 +89,8 @@ function compareLists(before: Item[], meant: Item[], now: Item[], found: Verdict
 
 export function verifyOps(before: TripPlan, ops: Json0Op[], now: TripPlan): Verdict {
   const found: Verdict[] = [];
-  compare(before, applyOp(before, ops), now, found);
+  const elsewhere: Elsewhere = (id) => holdsId(now, id) && !holdsId(before, id);
+  compare(before, applyOp(before, ops), now, found, elsewhere);
   if (found.includes("duplicated")) return "duplicated";
   if (found.every((verdict) => verdict === "present")) return "present";
   return found.every((verdict) => verdict === "missing") ? "missing" : "unclear";
