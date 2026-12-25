@@ -84,7 +84,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
       if (args.place) {
         const resolved = resolvePlaceRef(trip, args.place);
         if (resolved.kind === "ambiguous") {
-          const { notes, advice } = retryAdvice(resolved.candidates, args.place, (ref) =>
+          const { notes, advice } = retryAdvice(trip, resolved.candidates, args.place, (ref) =>
             resolvePlaceRef(trip, ref),
           );
           const lines = resolved.candidates.map((c, i) => {

@@ -96,7 +96,8 @@ Where this stands (2026-12-23): not built. In place beneath it: versions are tra
 
 ## Bookings no reference can reach
 
-- Two bookings that differ only in what a reference cannot say (confirmation number, travellers, notes, a time a `... on <date>` cannot carry), with the same name or route and no date or time to order them. The tools change nothing and say to use wanderlog.com. Identical entries are not affected: an ordinal picks one as filed.
+- Two bookings that differ only in what a reference cannot say (confirmation number, travellers, notes, a time a `... on <date>` cannot carry), with the same name or route and no date or time to order them. The tools change nothing and say to use wanderlog.com. Entries identical but for their id are not affected: an ordinal picks one as filed. If an expense is linked to one of them, the candidate list says which, so the user chooses.
+- Removing a booking does not touch a budget expense linked to it. `wanderlog_remove_place` deletes only the block, so the expense stays with a `blockId` that points to nothing, and the reply does not say so. Whether wanderlog.com would have removed it too has not been checked.
 
 ## HTTP mode: decisions before it is hosted
 

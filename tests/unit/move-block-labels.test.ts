@@ -57,12 +57,12 @@ describe("move_block names what it moved", () => {
       "flights",
       { id: 2, type: "flight", flightInfo: { airline: { iata: "UA" }, number: 12 } },
       "the flight",
-      "UA12 flight",
+      "flight UA 12 ? → ?",
     ],
-    ["flights", { id: 2, type: "flight" }, "the flight", "flight"],
-    ["transit", { id: 2, type: "train", carrier: "Eurostar" }, "the train", "Eurostar train"],
-    ["transit", { id: 2, type: "ferry" }, "the ferry", "ferry"],
-    ["rentalCars", { id: 2, type: "rentalCar" }, "the rental car", "rental car"],
+    ["flights", { id: 2, type: "flight" }, "the flight", "flight ? → ?"],
+    ["transit", { id: 2, type: "train", carrier: "Eurostar" }, "the train", "Eurostar train ? → ?"],
+    ["transit", { id: 2, type: "ferry" }, "the ferry", "ferry ? → ?"],
+    ["rentalCars", { id: 2, type: "rentalCar" }, "the rental car", "rental car ? → ?"],
   ])("in the %s section, %o", async (sectionType, block, ref, name) => {
     const text = await moveToTop(sectionType, block, ref);
 

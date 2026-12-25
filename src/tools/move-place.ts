@@ -101,7 +101,7 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
 
       if (sameSection && currentPlacePosition === position) {
         return {
-          placeName: sourceBlock.place.name,
+          placeName: describeBlock(sourceBlock),
           sourceLabel: describeSection(source.section),
           targetLabel: target.label,
           position,
@@ -148,7 +148,7 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
       if (!current) throw new WanderlogError("Moved place could not be found", "stale_target");
 
       return {
-        placeName: sourceBlock.place.name,
+        placeName: describeBlock(sourceBlock),
         sourceLabel: describeSection(source.section),
         targetLabel: target.label,
         position,

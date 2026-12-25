@@ -74,7 +74,7 @@ export function resolvePlaceWithinSection(
   const resolved = resolvePlaceRef(scopedTrip, placeRef);
   if (resolved.kind === "none") throw new WanderlogNotFoundError("Place", placeRef);
   if (resolved.kind === "ambiguous") {
-    const { notes, advice } = retryAdvice(resolved.candidates, placeRef, (ref) =>
+    const { notes, advice } = retryAdvice(scopedTrip, resolved.candidates, placeRef, (ref) =>
       resolvePlaceRef(scopedTrip, ref),
     );
     const names = resolved.candidates

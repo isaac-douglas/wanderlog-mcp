@@ -5,7 +5,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { describeBlock, twinNote } from "../resolvers/booking.js";
 import { ordinalLabel, retryAdvice } from "../resolvers/retry.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
-import { isPlaceBlock, type TripPlan } from "../types.js";
+import { type TripPlan } from "../types.js";
 import { submitOp, headingLabel } from "./shared.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined } from "../guards.js";
@@ -53,13 +53,13 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
         throw new WanderlogNotFoundError("Place", args.place_ref);
       }
       if (resolved.kind === "ambiguous") {
-        const { notes, advice } = retryAdvice(resolved.candidates, args.place_ref, (ref) =>
+        const { notes, advice } = retryAdvice(trip, resolved.candidates, args.place_ref, (ref) =>
           resolvePlaceRef(trip, ref),
         );
         const lines = resolved.candidates
           .map((candidate, index) => {
-            const label = advice === null ? ` (${ordinalLabel(index + 1)})` : notes[index];
-            return `  ${String(index + 1)}. ${describeBlock(candidate.block)} — ${formatLocation(candidate.section)}${String(label)}`;
+            const label = advice === null ? ` (${ordinalLabel(index + 1)})` : "";
+            return `  ${String(index + 1)}. ${describeBlock(candidate.block)} — ${formatLocation(candidate.section)}${label}${String(notes[index])}`;
           })
           .join("\n");
         const name = describeBlock(defined(resolved.candidates[0]).block);
@@ -67,7 +67,7 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
         const retryHint =
           advice ??
           (alike
-            ? `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${name}" or "last ${name}". You can also combine with a day filter, e.g. "2nd ${name} on day 2".`
+            ? `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${args.place_ref}" or "last ${args.place_ref}". You can also add a day filter, such as "... on day 2".`
             : `Nothing was removed. Call this tool again with the full name of the one you mean, a day filter such as "... on day 2", or the ordinal shown before "${args.place_ref}".`);
         const count = countMatches(trip, args.place_ref, resolved.candidates.length);
         return {
@@ -91,7 +91,7 @@ export async function removePlace(ctx: AppContext, args: Args): Promise<ToolResu
       if (remains) throw new WanderlogError("Removed block is still present", "stale_target");
       return {
         twins: twinNote(trip, block),
-        removedName: isPlaceBlock(block) ? block.place.name : `${block.type} block`,
+        removedName: describeBlock(block),
         location: formatLocation(section),
         tripTitle: trip.title,
       };

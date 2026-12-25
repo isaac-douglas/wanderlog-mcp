@@ -26,14 +26,20 @@ function kiosks(count: number): TripPlan {
 }
 
 const retry = (name: string) =>
-  `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${name}" or "last ${name}". You can also combine with a day filter, e.g. "2nd ${name} on day 2".`;
+  `Call this tool again with an ordinal to pick one, e.g. place_ref: "1st ${name}" or "last ${name}". You can also add a day filter, such as "... on day 2".`;
 
 describe("removePlace", () => {
   it.each<[string, number, number, string, string]>([
     ["Belem Tower", S.day1, 0, "Belem Tower", "day 2026-05-03"],
     ["Aquarium", S.places, 1, "Aquarium", '"Places to visit"'],
-    ["the hotel", S.hotels, 0, "Bairro Hotel", '"Hotels and lodging"'],
-    ["the flight", S.flights, 0, "flight block", '"Flights"'],
+    [
+      "the hotel",
+      S.hotels,
+      0,
+      "Bairro Hotel (check-in 2026-05-03, check-out 2026-05-05)",
+      '"Hotels and lodging"',
+    ],
+    ["the flight", S.flights, 0, "flight TP 202 EWR → LIS 2026-05-03 08:00", '"Flights"'],
   ])("removes %s and says where it was", async (ref, at, index, what, from) => {
     const w = await toolWorld();
     const block = must(section(w.before, at).blocks[index]);

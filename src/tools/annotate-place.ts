@@ -119,8 +119,11 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
         );
       }
       if (resolved.kind === "ambiguous") {
-        const { notes, advice } = retryAdvice(resolved.candidates, args.place, (ref) =>
-          resolvePlaceRef(entry.snapshot, ref),
+        const { notes, advice } = retryAdvice(
+          entry.snapshot,
+          resolved.candidates,
+          args.place,
+          (ref) => resolvePlaceRef(entry.snapshot, ref),
         );
         const lines = resolved.candidates.map((c, i) => {
           const name = describeBlock(c.block);

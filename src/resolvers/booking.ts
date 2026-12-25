@@ -50,7 +50,14 @@ export function holdsWords(text: string, ref: string): boolean {
  * route, a leg by carrier or "from to to", a rental car by its route.
  */
 export function isBookedAs(block: Block, ref: string): boolean {
-  if (isFlightBlock(block)) return isFlownAs(block, ref);
+  if (isFlightBlock(block)) {
+    const city = (name: string | undefined) => ({ place: { name: name ?? "", place_id: "" } });
+    const { depart, arrive } = block;
+    return (
+      isFlownAs(block, ref) ||
+      isRoute(ref, city(depart?.airport?.cityName), city(arrive?.airport?.cityName))
+    );
+  }
   if (isTransitBlock(block)) {
     const named = block.carrier && holdsWords(normalize(`${block.carrier} ${block.type}`), ref);
     return Boolean(named) || isRoute(ref, block.depart, block.arrive);
@@ -112,10 +119,20 @@ function isTwin(a: Block, b: Block): boolean {
   return isDeepStrictEqual({ ...a, id: 0 }, { ...b, id: 0 });
 }
 
-/** Says so when `block` was picked from several identical entries of its section. */
+export function hasExpense(trip: TripPlan, block: Block): boolean {
+  return Boolean(trip.itinerary.budget?.expenses?.some((e) => e["blockId"] === block.id));
+}
+
+/**
+ * Says so when `block` was picked from identical bookings of its section. An
+ * expense linked to one of them makes the choice matter.
+ */
 export function twinNote(trip: TripPlan, block: Block): string {
   const section = defined(trip.itinerary.sections.find((s) => s.blocks.includes(block)));
-  const count = section.blocks.filter((other) => isTwin(other, block)).length;
+  if (!spanOf({ section, block })) return "";
+  const twins = section.blocks.filter((other) => isTwin(other, block));
+  if (twins.some((twin) => hasExpense(trip, twin))) return "";
+  const count = twins.length;
   return count > 1
     ? ` It was one of ${String(count)} identical entries, so which one made no difference.`
     : "";
@@ -217,7 +234,8 @@ export function describeBlock(block: Block): string {
     const name = block.place.name || "(unnamed place)";
     return stay.length > 0 ? `${name} (${stay.join(", ")})` : name;
   }
-  if (isFlightBlock(block)) return `flight ${describeFlight(block)}`;
+  // A flight with no code is already called "flight"
+  if (isFlightBlock(block)) return `flight ${describeFlight(block).replace(/^flight /, "")}`;
   if (isTransitBlock(block)) return describeLeg(block, block.carrier, block.depart, block.arrive);
   if (block.type === "rentalCar") {
     const { pickUp, dropOff } = block as RentalCarBlock;

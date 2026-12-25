@@ -386,6 +386,15 @@ describe("resolvePlaceRef – matching", () => {
     expect(ids("2nd cup", cups)).toEqual([2]);
   });
 
+  it("finds nothing when nothing comes before 'on', though the day holds one place", () => {
+    const oneThatDay = tripOf({
+      ...section("normal", [place(1, "Kiosk")], "2026-05-01"),
+      mode: "dayPlan" as const,
+    });
+    expect(ids("kiosk on day 1", oneThatDay)).toEqual([1]);
+    expect(ids(" on day 1", oneThatDay)).toEqual([]);
+  });
+
   const stay = (id: number, checkIn?: string, checkOut?: string, name = `Inn ${String(id)}`) => ({
     ...place(id, name),
     hotel: { checkIn: checkIn ?? null, checkOut: checkOut ?? null },

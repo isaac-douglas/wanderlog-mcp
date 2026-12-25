@@ -552,7 +552,7 @@ describe("ambiguous references", () => {
       "wanderlog_remove_place",
       { place_ref: "Castle" },
       true,
-      '"Castle" matches 2 places:\n  1. Castle — "Places to visit" (1st)\n  2. Castle — day 2026-05-04 (2nd)\n\nCall this tool again with an ordinal to pick one, e.g. place_ref: "1st Castle" or "last Castle". You can also combine with a day filter, e.g. "2nd Castle on day 2".',
+      '"Castle" matches 2 places:\n  1. Castle — "Places to visit" (1st)\n  2. Castle — day 2026-05-04 (2nd)\n\nCall this tool again with an ordinal to pick one, e.g. place_ref: "1st Castle" or "last Castle". You can also add a day filter, such as "... on day 2".',
     ],
     [
       "wanderlog_annotate_place",

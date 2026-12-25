@@ -177,7 +177,7 @@ function resolveUniqueFlight(trip: TripPlan, ref: string, tripKey: string) {
     );
   }
   if (resolved.kind === "ambiguous") {
-    const { notes, advice } = retryAdvice(resolved.candidates, ref, (tried) =>
+    const { notes, advice } = retryAdvice(trip, resolved.candidates, ref, (tried) =>
       resolveFlightRef(trip, tried),
     );
     const candidates = resolved.candidates
