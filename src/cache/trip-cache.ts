@@ -16,6 +16,8 @@ export interface CacheEntry {
   client: ShareDBClient;
   /** `snapshot` no longer follows the server; whoever still holds the entry must `refresh` it. */
   outOfDate?: boolean;
+  /** The last write was checked against a snapshot that had other people's changes in it. */
+  othersChanged?: boolean;
   /** A write is working from this entry, so a gap must not take its client away. */
   writing?: boolean;
   remoteOpListener: (ops: Json0Op[], version: number) => void;
@@ -108,6 +110,7 @@ export class TripCache {
     }
   }
 
+  /** Records that `version` of the trip has existed, so that nothing older is current. */
   private sawVersion(tripKey: string, version: number): void {
     this.versions.set(tripKey, Math.max(version, this.versions.get(tripKey) ?? 0));
   }
@@ -153,7 +156,6 @@ export class TripCache {
         try {
           current.snapshot = applyOp(current.snapshot, ops);
           current.version = version;
-          this.sawVersion(tripKey, version);
         } catch {
           this.deleteEntry(tripKey);
         }
@@ -200,7 +202,6 @@ export class TripCache {
    * entry is marked `outOfDate` and left as it was.
    */
   applyLocalOp(tripKey: string, ops: Json0Op[], newVersion: number): void {
-    this.sawVersion(tripKey, newVersion);
     const entry = this.entries.get(tripKey);
     if (!entry) return;
     // A cached version already this new means another edit arrived right behind our ack
@@ -226,6 +227,8 @@ export class TripCache {
     const entry = this.entries.get(tripKey);
     if (!entry) return;
     entry.outOfDate = true;
+    // Loaded snapshots and ops that revealed a gap count too, not only what we have applied
+    this.sawVersion(tripKey, entry.client.latestVersion);
     entry.client.off("remoteOp", entry.remoteOpListener);
     entry.client.off("closed", entry.closedListener);
     this.entries.delete(tripKey);

@@ -204,6 +204,7 @@ describe("submitOp per-trip mutation transaction", () => {
     expect(applyFailure.counts().invalidateCount).toBe(1);
   });
 
+  // This stand-in cannot read a trip again, so nothing can be sent over a new connection
   it("invalidates when the subscription closes before submit", async () => {
     const fake = makeFakeContext();
     await expect(
@@ -211,8 +212,20 @@ describe("submitOp per-trip mutation transaction", () => {
         (entry.client as unknown as FakeClient).isSubscribed = false;
         return submit([{ p: ["counter"], na: 1 }]);
       }),
-    ).rejects.toMatchObject({ code: "not_subscribed", message: "Trip tripA is not subscribed" });
+    ).rejects.toMatchObject({ code: "not_saved", message: "Wanderlog did not save this change." });
     expect(fake.counts()).toMatchObject({ invalidateCount: 1, applyLocalOpCount: 0 });
+  });
+
+  // A tool's own check of the result failing says the cached copy is not to be trusted
+  it("invalidates when the callback throws after a successful submit", async () => {
+    const fake = makeFakeContext();
+    await expect(
+      submitOp(fake.ctx, "tripA", async (entry, submit) => {
+        await increment(entry, submit);
+        throw new Error("check failed");
+      }),
+    ).rejects.toThrow("check failed");
+    expect(fake.counts()).toMatchObject({ applyLocalOpCount: 1, invalidateCount: 1 });
   });
 
   it("does not invalidate on callback validation errors", async () => {

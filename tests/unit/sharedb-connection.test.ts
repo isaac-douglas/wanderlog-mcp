@@ -440,6 +440,15 @@ describe("ShareDBClient remote ops", () => {
     client.close();
   });
 
+  it("takes an op without a seq for somebody else's", async () => {
+    const { client, listener } = await listening();
+
+    latestSocket().receive({ a: "op", c: "TripPlans", d: "tripA", v: 7, op: remoteOp });
+
+    expect(listener).toHaveBeenCalledWith(remoteOp, 8);
+    client.close();
+  });
+
   it.each([{ create: { type: "json0", data: {} } }, { del: true }])(
     "needs a new snapshot after another client's frame without ops: %j",
     async (change) => {

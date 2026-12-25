@@ -16,10 +16,12 @@ const RUNS = Number(process.env["RANDOM_RUNS"] ?? 30);
 
 /** Ways a write can fail under these faults; anything else is a bug. */
 const EXPECTED = new Set([
+  "not_saved",
   "not_subscribed",
   "version_ahead",
   "rate_limited",
   "reread_failed",
+  "unconfirmed",
   "ws_closed",
   "ws_not_open",
   "ws_op_rejected",
@@ -60,8 +62,11 @@ async function run(w: World, seed: number): Promise<number> {
     switch (below(6)) {
       case 0:
         return [{ p: [...list, i], ld: block }];
-      case 1:
-        return [{ p: [...list, i], lm: below(blocks.length) }];
+      case 1: {
+        // Never onto itself: such a move changes nothing, sent or not
+        const to = (i + 1 + below(blocks.length - 1)) % blocks.length;
+        return blocks.length > 1 ? [{ p: [...list, i], lm: to }] : insert();
+      }
       case 2: {
         const old = (block as { startTime?: unknown }).startTime;
         const change = { p: [...list, i, "startTime"], oi: String(id++) };
@@ -111,6 +116,7 @@ async function run(w: World, seed: number): Promise<number> {
         break;
       case 7:
         w.fake.staleNextSnapshots(1 + below(3), 1 + below(3));
+        w.fake.staleNextRestReads(1, 1 + below(3));
         break;
       case 6:
         w.fake.refuseNextOpsAsAhead(1 + below(2), { applied: chance(0.3) });
@@ -122,8 +128,11 @@ async function run(w: World, seed: number): Promise<number> {
     submitOp(w.ctx, KEY, async (entry, submit) => {
       for (let batches = below(3); batches >= 0; batches--) {
         inject();
+        const before = entry.version;
         await submit(randomOps(entry.snapshot));
         acked++;
+        // Our write is in the entry the caller holds, not only in the cache's own
+        expect(entry.version).toBeGreaterThan(before);
         expect(comparable(entry.snapshot)).toEqual(comparable(w.fake.tripAt(KEY, entry.version)));
       }
     });
@@ -173,25 +182,29 @@ async function run(w: World, seed: number): Promise<number> {
   return acked;
 }
 
-it("keeps the cached trip the server's through random writes and faults", async () => {
-  const w = await startWorld();
-  w.expectAnyProblem();
-  const real = globalThis.setTimeout;
-  vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) =>
-    real(fn, [250, 750, 2_000, 4_000, 8_000].includes(must(ms)) ? 0 : ms),
-  );
-  let acked = 0;
-  for (let seed = FIRST; seed < FIRST + RUNS; seed++) {
-    w.fake.addTrip(lisbonTrip());
-    try {
-      acked += await run(w, seed);
-    } catch (cause) {
-      throw new Error(`failed with RANDOM_SEED=${String(seed)}: ${String(cause)}`, { cause });
+it(
+  "keeps the cached trip the server's through random writes and faults",
+  async () => {
+    const w = await startWorld();
+    w.expectAnyProblem();
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) =>
+      real(fn, [250, 750, 2_000, 4_000, 8_000].includes(must(ms)) ? 0 : ms),
+    );
+    let acked = 0;
+    for (let seed = FIRST; seed < FIRST + RUNS; seed++) {
+      w.fake.addTrip(lisbonTrip());
+      try {
+        acked += await run(w, seed);
+      } catch (cause) {
+        throw new Error(`failed with RANDOM_SEED=${String(seed)}: ${String(cause)}`, { cause });
+      }
+      w.ctx.tripCache.clear();
+      w.ctx.pool.closeAll();
+      await until(() => w.fake.connectionCount === 0);
     }
-    w.ctx.tripCache.clear();
-    w.ctx.pool.closeAll();
-    await until(() => w.fake.connectionCount === 0);
-  }
-  // The faults must leave most writes going through, or this checks nothing
-  expect(acked).toBeGreaterThan(RUNS * 3);
-}, 120_000);
+    // The faults must leave most writes going through, or this checks nothing
+    expect(acked).toBeGreaterThan(RUNS * 3);
+  },
+  120_000 + RUNS * 100,
+);

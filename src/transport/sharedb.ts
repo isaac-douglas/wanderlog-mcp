@@ -38,14 +38,50 @@ interface OpFrame {
   op?: Json0Op[];
 }
 
-type Frame = InitFrame | HandshakeAckFrame | SubscribeAckFrame | OpFrame;
+/** Ends the answer to a fetch: with a `v`, the ops since it came first, each in its own frame. */
+interface FetchAckFrame {
+  a: "f";
+  c: string;
+  d: string;
+  data?: unknown;
+}
 
-/** What identifies an op that was sent, to send it again as the same one. */
+type Frame = InitFrame | HandshakeAckFrame | SubscribeAckFrame | OpFrame | FetchAckFrame;
+
+/** Who committed the op that took version `v`, as the server's op log tells it. */
+export interface LogEntry {
+  v: number;
+  src: string | undefined;
+  seq: number | undefined;
+}
+
+/** What identifies an op we sent: enough to find it in the log, or to send it again. */
 export interface SentOp {
+  v: number;
   seq: number;
   /** The session it was first sent in; unset only if the server never gave us one. */
   src: string | undefined;
 }
+
+/** Live answers a fetch well within this (docs/findings.md, "Write verification"). */
+const FETCH_TIMEOUT_MS = 3_000;
+
+/** How long one unanswered fetch stops the asking, as each would slow a write. */
+const FETCH_PAUSE_MS = 5 * 60_000;
+
+/**
+ * When to ask again, by `performance.now`. A fact about the server, not about a trip or a pool,
+ * so one for the whole process.
+ */
+let askAgainAt = 0;
+
+/** For tests, each of which has a server of its own. */
+export function askForLogsAgain(): void {
+  askAgainAt = 0;
+}
+
+/** A fetch given up for our own reasons has none, and says nothing about whether fetches work. */
+type FetchOutcome = "answered" | "unanswered" | "throttled";
 
 export interface ShareDBClientEvents {
   /** A remote op (not one we submitted) was received. */
@@ -76,6 +112,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   private lastSentOp: SentOp | undefined;
   private snapshot?: TripPlan;
   private _version = 0;
+  private _latest = 0;
   /** Our copy of the document is known to have missed something. */
   private diverged = false;
   private subscribed = false;
@@ -84,6 +121,13 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         resolve: (ack: SubscribeAckFrame) => void;
         reject: (err: Error) => void;
         timer: NodeJS.Timeout;
+      }
+    | undefined;
+  private pendingFetch:
+    | {
+        from: number;
+        log: Map<number, LogEntry>;
+        finish: (outcome?: FetchOutcome) => void;
       }
     | undefined;
   private readonly pendingOps = new Map<
@@ -112,8 +156,12 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     return this._version;
   }
 
-  get lastSent(): SentOp | undefined {
-    return this.lastSentOp;
+  /**
+   * The newest version any snapshot or op has shown to exist, which is past `version` once
+   * something has been missed.
+   */
+  get latestVersion(): number {
+    return this._latest;
   }
 
   get isSubscribed(): boolean {
@@ -125,7 +173,12 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
    * Held back while a write is in flight, since dropping this client would fail the write.
    */
   get needsRefetch(): boolean {
-    return this.diverged && this.pendingOps.size === 0;
+    return this.diverged && this.pendingOps.size === 0 && !this.pendingFetch;
+  }
+
+  /** The op most recently handed to the socket, whether or not it was ever answered. */
+  get lastSent(): SentOp | undefined {
+    return this.lastSentOp;
   }
 
   private url(): string {
@@ -218,6 +271,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         const wasSubscribed = this.subscribed;
         this.handshakeComplete = false;
         this.subscribed = false;
+        // A closed socket says nothing about whether fetches are answered
+        this.pendingFetch?.finish();
         this.failAllPending(new WanderlogError("WebSocket closed", "ws_closed"));
         this.emit("closed", code);
         // A socket that never finished its handshake has already rejected its
@@ -255,6 +310,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     const old = this.ws;
     if (!old) return;
     this.ws = undefined;
+    this.pendingFetch?.finish();
     old.removeAllListeners();
     // ws emits "error" when terminating a socket that is still connecting;
     // without a listener that becomes an uncaught exception.
@@ -274,12 +330,22 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     // this branch they fall through silently and the submit dies as an opaque
     // 10s timeout. No seq means we can't attribute it — fail everything.
     const bare = frame as { a?: string; code?: unknown };
+    // Ahead of the error handling below: a server that refuses a fetch must not fail writes
+    if (frame.a === "f") {
+      // One that carries a snapshot ignored our `v`, so its log cannot be had this way
+      const usable = !frame.error && !("data" in frame);
+      this.pendingFetch?.finish(usable ? "answered" : "unanswered");
+      return;
+    }
+
     if (bare.a === undefined && typeof bare.code === "number") {
       const limited = bare.code === 4001;
       const err = new WanderlogError(
         `Wanderlog rejected the request (${String(bare.code)})${limited ? ": too many requests" : ""}`,
         limited ? "rate_limited" : "ws_rejected",
       );
+      // Throttling says nothing about whether fetches are answered
+      if (limited) this.pendingFetch?.finish("throttled");
       if (this.handshakeComplete) this.failAllPending(err);
       else connectReject(err);
       return;
@@ -341,6 +407,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         if (data) {
           this.snapshot = data.data;
           this._version = data.v;
+          this._latest = Math.max(this._latest, data.v);
           this.diverged = false;
         }
         this.subscribePending = undefined;
@@ -356,15 +423,18 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   }
 
   private handleOpFrame(frame: OpFrame): void {
-    const { seq } = frame;
+    const { v, src, seq } = frame;
+    this._latest = Math.max(this._latest, v + 1);
+    if (this.pendingFetch && v >= this.pendingFetch.from) {
+      this.pendingFetch.log.set(v, { v, src, seq });
+    }
     // A frame without a seq becomes NaN, under which no pending op is filed
     const sent = this.pendingOps.get(Number(seq));
-    const ours =
-      frame.src === this.sessionId || (sent?.src !== undefined && frame.src === sent.src);
+    const ours = src === this.sessionId || (sent?.src !== undefined && src === sent.src);
     const pending = ours ? sent : undefined;
 
-    if (seq !== undefined && pending) {
-      this.pendingOps.delete(seq);
+    if (pending) {
+      this.pendingOps.delete(Number(seq));
       clearTimeout(pending.timer);
       // Applied at another version than we wrote it for: the server moved it past other
       // edits, so what we sent is no longer what the document holds. An op sent twice can also
@@ -402,6 +472,9 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   }
 
   private failAllPending(err: Error): void {
+    // Given up on without its own answer, which may still come on this socket
+    const abandoned = this.pendingFetch !== undefined;
+    this.pendingFetch?.finish("unanswered");
     const subscribe = this.subscribePending;
     if (subscribe) {
       this.subscribePending = undefined;
@@ -413,6 +486,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       pending.reject(err);
       this.pendingOps.delete(seq);
     }
+    // So that it cannot pass for the answer to a later fetch
+    if (abandoned) this.close();
   }
 
   private scheduleReconnect(resubscribe: boolean): void {
@@ -526,7 +601,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     }
 
     const seq = resendOf?.seq ?? (this.seqCounter += 1);
-    this.lastSentOp = { seq, src: resendOf?.src ?? this.sessionId };
+    this.lastSentOp = { v: atVersion, seq, src: resendOf?.src ?? this.sessionId };
     const frame = {
       a: "op",
       c: "TripPlans",
@@ -558,9 +633,41 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     });
   }
 
+  /**
+   * The server's log from version `from` up to now. Undefined when it cannot be had, which
+   * says nothing about what the log holds.
+   */
+  async fetchLog(from: number): Promise<LogEntry[] | "throttled" | undefined> {
+    if (performance.now() < askAgainAt || !this.subscribed) return undefined;
+    return new Promise((resolve) => {
+      const log = new Map<number, LogEntry>();
+      const finish = (outcome?: FetchOutcome) => {
+        clearTimeout(timer);
+        this.pendingFetch = undefined;
+        if (outcome === "unanswered") askAgainAt = performance.now() + FETCH_PAUSE_MS;
+        if (outcome === "throttled") resolve("throttled");
+        // A broadcast can arrive ahead of the answer, so the versions are not in order
+        else
+          resolve(outcome === "answered" ? [...log.values()].sort((a, b) => a.v - b.v) : undefined);
+      };
+      const timer = setTimeout(() => {
+        finish("unanswered");
+        // Its answer may still come, and must not pass for a later fetch's
+        this.close();
+      }, FETCH_TIMEOUT_MS);
+      this.pendingFetch = { from, log, finish };
+      try {
+        this.send({ a: "f", c: "TripPlans", d: this.tripKey, v: from });
+      } catch {
+        finish();
+      }
+    });
+  }
+
   close(): void {
     this.closedByUser = true;
     this.subscribed = false;
+    this.pendingFetch?.finish();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;

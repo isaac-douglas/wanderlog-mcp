@@ -4,6 +4,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, afterEach, expect, vi } from "vitest";
 import { createContext, type AppContext } from "../../src/context.ts";
 import { buildServer } from "../../src/server.ts";
+import { askForLogsAgain } from "../../src/transport/sharedb.ts";
 import type { Geo, TripPlan } from "../../src/types.ts";
 import { FakeWanderlog, SESSION_SECRET } from "./fake-wanderlog.js";
 import type { Component } from "./json0-document.js";
@@ -38,6 +39,19 @@ export interface World {
 const open: ((knownBug: boolean) => Promise<void>)[] = [];
 /** Failures that must not be mistaken for the failure an `it.fails` test expects. */
 const leaks: string[] = [];
+
+/** The timer as it was, for a stub that has to start a real one. */
+export const realSetTimeout = globalThis.setTimeout;
+
+/** The waits before another look at Wanderlog's copy of a trip, which may be lagging. */
+export const LAG_WAITS_MS: readonly number[] = [250, 750];
+
+export function skipLagWaits(): void {
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(
+    (fn: () => void, ms?: number, ...args: []) =>
+      realSetTimeout(fn, LAG_WAITS_MS.includes(ms ?? 0) ? 0 : ms, ...args),
+  );
+}
 
 // `it.fails` swallows anything thrown by the test or its afterEach, so for those tests the
 // refusal and fault bookkeeping is skipped (it would only echo the bug, and would keep the
@@ -98,6 +112,7 @@ function withEnv<T>(env: Record<string, string>, run: () => T): T {
 export async function startWorld(
   ...trips: (TripPlan | { trip: TripPlan; geos?: Geo[]; friend?: boolean })[]
 ): Promise<World> {
+  askForLogsAgain();
   const fake = await FakeWanderlog.start();
   for (const entry of trips) {
     if ("trip" in entry) fake.addTrip(entry.trip, entry);
