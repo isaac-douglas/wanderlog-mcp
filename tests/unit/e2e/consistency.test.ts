@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { startWorld, until } from "../../support/harness.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { startWorld, until, realSetTimeout, skipLagWaits } from "../../support/harness.ts";
 import {
   addedNote,
   blockAt,
@@ -13,6 +13,8 @@ import {
 import { submitOp } from "../../../src/tools/shared.ts";
 import { isChecklistBlock, type TripPlan } from "../../../src/types.ts";
 import { must } from "../../support/must.ts";
+
+beforeEach(skipLagWaits);
 
 const trip_key = KEY;
 const notePath = (section: number, block: number) => [
@@ -56,11 +58,10 @@ async function expectReadable(w: W) {
 /** Collapses the client's backoff sleeps and records the delays it asked for. */
 function skipBackoff(backoffs = [2_000, 4_000, 8_000]): number[] {
   const delays: number[] = [];
-  const real = globalThis.setTimeout;
   vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
     const backoff = backoffs.includes(must(ms));
     if (backoff) delays.push(must(ms));
-    return real(fn, backoff ? 0 : ms);
+    return realSetTimeout(fn, backoff ? 0 : ms);
   });
   return delays;
 }
@@ -216,17 +217,16 @@ describe("dropped connections", () => {
   });
 
   it.each([
-    ["before the op lands", false, []],
-    ["after the op lands but before the ack", true, ["Maybe"]],
-  ])("cut %s: reports an error and then shows the truth", async (_when, applied, stored) => {
+    ["before the op lands", false, 2],
+    ["after the op lands but before the ack", true, 1],
+  ])("cut %s: finds out, and writes it exactly once", async (_when, applied, sends) => {
     const w = await world();
     w.fake.dropOnNextOp({ applied });
 
-    const result = await addNote(w, "Maybe");
+    expect(await addNote(w, "Maybe")).toEqual(added("Maybe"));
 
-    expect(result).toEqual({ isError: true, text: "WebSocket closed" });
-    w.expectTrip(untouched, day2Notes(...stored));
-    expect((await readTrip(w)).includes("📝 Maybe")).toBe(applied);
+    w.expectTrip(untouched, day2Notes("Maybe"));
+    expect(w.fake.ops).toHaveLength(sends);
     await w.expectInSync(KEY);
   });
 });
@@ -364,12 +364,11 @@ describe("concurrent writes", () => {
   it("resends a rate-limited op at the version it was written for", async () => {
     const w = await world();
     await readTrip(w);
-    const real = globalThis.setTimeout;
     vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
-      if (ms !== 2_000) return real(fn, ms);
+      if (ms !== 2_000) return realSetTimeout(fn, ms);
       w.fake.editAsOtherClient(KEY, insertNote(S.places, "Theirs"));
       void w.fake.flush().then(fn);
-      return real(() => undefined, 0);
+      return realSetTimeout(() => undefined, 0);
     });
     w.fake.rateLimitNextOps(1);
 
@@ -386,7 +385,12 @@ describe("concurrent writes", () => {
 
 describe("rejected writes", () => {
   // The server's own words are not repeated, only its error code
-  const rejected = { isError: true, text: "Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)" };
+  const look =
+    "\n\nCheck the trip with wanderlog_get_trip before trying again, in case the change was made all the same.";
+  const rejected = {
+    isError: true,
+    text: `Wanderlog rejected the edit (ERR_OT_OP_NOT_APPLIED)${look}`,
+  };
 
   it("leaves no phantom state after the server rejects an op", async () => {
     const w = await world();
@@ -412,7 +416,10 @@ describe("rejected writes", () => {
     await expectReadable(w);
   });
 
-  const conflict = { isError: true, text: "Wanderlog rejected the edit (ERR_UNKNOWN_ERROR)" };
+  const conflict = {
+    isError: true,
+    text: `Wanderlog rejected the edit (ERR_UNKNOWN_ERROR)${look}`,
+  };
 
   it("reports a simultaneous-commit conflict that did not apply", async () => {
     const w = await world();
@@ -425,17 +432,16 @@ describe("rejected writes", () => {
   });
 
   it.each([
-    ["had not applied", false, []],
-    ["had applied", true, ["Silent"]],
-  ])("shows the truth after an op that was never answered %s", async (_when, applied, stored) => {
+    ["had not applied", false, 2],
+    ["had applied", true, 1],
+  ])("writes exactly once an op that was never answered %s", async (_when, applied, sends) => {
     const w = await world();
     await readTrip(w);
-    const real = globalThis.setTimeout;
     let expire: (() => void) | undefined;
     vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
       // Holds back the client's ack timeout so the test can fire it.
-      if (ms === 10_000) expire = fn;
-      return real(fn, ms);
+      if (ms === 10_000) expire ??= fn;
+      return realSetTimeout(fn, ms);
     });
     w.fake.ignoreNextOp({ applied });
 
@@ -443,9 +449,9 @@ describe("rejected writes", () => {
     await until(() => w.fake.ops.length === 1);
     must(expire)();
 
-    expect(await pending).toEqual({ isError: true, text: "Submit op timeout" });
-    w.expectTrip(untouched, day2Notes(...stored));
-    expect((await readTrip(w)).includes("📝 Silent")).toBe(applied);
+    expect(await pending).toEqual(added("Silent"));
+    w.expectTrip(untouched, day2Notes("Silent"));
+    expect(w.fake.ops).toHaveLength(sends);
     await w.expectInSync(KEY);
   });
 
@@ -453,22 +459,27 @@ describe("rejected writes", () => {
   it("reads the truth after a conflict that had applied", async () => {
     const w = await world();
     w.fake.conflictNextOp({ applied: true });
-    expect(await addNote(w, "Landed")).toEqual(conflict);
+    expect(await addNote(w, "Landed")).toEqual(added("Landed"));
 
     expect(await readTrip(w)).toContain("📝 Landed");
+    expect(w.fake.ops).toHaveLength(1);
   });
 
   const theirs = insertNote(S.food, "Theirs");
   const withTheirs = (t: TripPlan) => void list(t, S.food).push(noteBlock(900, "Theirs\n"));
 
-  it("keeps the winner's edit after losing a simultaneous commit", async () => {
+  it("writes again after losing a simultaneous commit, keeping the winner's edit", async () => {
     const w = await world();
     w.fake.conflictNextOp({ applied: false, winner: theirs });
 
-    expect(await addNote(w, "Lost")).toEqual(conflict);
+    expect(await addNote(w, "Lost")).toEqual(added("Lost"));
 
-    w.expectTrip(untouched, withTheirs);
-    await expectReadable(w);
+    w.expectTrip(untouched, (t) => {
+      withTheirs(t);
+      day2Notes("Lost")(t);
+    });
+    expect(w.fake.ops).toHaveLength(2);
+    await w.expectInSync(KEY);
   });
 
   it("reads both edits after a conflict that applied during a race", async () => {
@@ -482,55 +493,56 @@ describe("rejected writes", () => {
     expect(read).toContain("📝 Landed");
   });
 
-  // Neither is detectable from the ack; what must hold is that a fresh subscribe recovers.
-  it.each<[string, (w: W) => void, string[]]>([
-    [
-      "lost",
-      (w) => {
-        w.fake.loseNextOp();
-      },
-      [],
-    ],
-    [
-      "stored twice",
-      (w) => {
-        w.fake.storeNextOpTwice();
-      },
-      ["Acked", "Acked"],
-    ],
-  ])("shows the server's truth after reconnecting when an acked write was %s", async (...row) => {
-    const [, arrange, stored] = row;
+  it("writes again an acked write that the server lost", async () => {
     const w = await world();
-    arrange(w);
+    w.fake.loseNextOp();
+
     expect(await addNote(w, "Acked")).toEqual(added("Acked"));
-    // Not expectTrip: the server storing a write twice duplicates its id.
-    expect(list(w.fake.trip(KEY), S.day2)).toEqual(stored.map(addedNote));
 
-    await w.dropConnections();
-
-    expect((await readTrip(w)).split("📝 Acked").length - 1).toBe(stored.length);
+    w.expectTrip(untouched, day2Notes("Acked"));
+    expect(w.fake.ops).toHaveLength(2);
     await w.expectInSync(KEY);
   });
 
-  // BUG: add-place.ts submits insert, note and times separately; a failure after the first
-  // leaves a bare place behind while telling the model that the whole call failed.
-  it.fails.each<[string, (w: W) => void]>([
-    [
-      "cut off",
-      (w) => {
-        w.fake.dropOnNextOp({ applied: false });
-      },
-    ],
-    [
-      "rejected",
-      (w) => {
-        w.fake.rejectNextOp();
-      },
-    ],
-  ])("add_place with its second op %s writes all of the place or none", async (_how, fault) => {
+  // With nothing amiss in the log there is no reason to read the trip itself
+  it("shows the server's truth after reconnecting when an acked write was stored twice", async () => {
+    const w = await world();
+    w.fake.storeNextOpTwice();
+    expect(await addNote(w, "Acked")).toEqual(added("Acked"));
+    // Not expectTrip: the server storing a write twice duplicates its id.
+    expect(list(w.fake.trip(KEY), S.day2)).toEqual(["Acked", "Acked"].map(addedNote));
+
+    await w.dropConnections();
+
+    expect((await readTrip(w)).split("📝 Acked")).toHaveLength(3);
+    await w.expectInSync(KEY);
+  });
+
+  it("adds a whole place when the connection is cut at its second op", async () => {
     const w = await world();
     w.fake.beforeNextOp(() => undefined);
-    fault(w);
+    w.fake.dropOnNextOp({ applied: false });
+
+    const result = await w.call("wanderlog_add_place", {
+      trip_key,
+      place: "market",
+      day: "day 2",
+      note: "Go hungry",
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    const note = { ops: [{ insert: "Go hungry\n" }] };
+    w.expectTrip(untouched, (t) => {
+      list(t, S.day2).push(newPlaceBlock("Time Out Market", { text: note }));
+    });
+  });
+
+  // BUG: add-place.ts submits insert, note and times separately; a refusal after the first
+  // leaves a bare place behind
+  it.fails("add_place with its second op rejected writes all of the place or none", async () => {
+    const w = await world();
+    w.fake.beforeNextOp(() => undefined);
+    w.fake.rejectNextOp();
 
     const result = await w.call("wanderlog_add_place", {
       trip_key,
@@ -721,16 +733,15 @@ describe("frames that arrive together or out of turn", () => {
   it("writes after a read that found a gap during a rate-limit wait", async () => {
     const w = await world();
     await readTrip(w);
-    const real = globalThis.setTimeout;
     vi.spyOn(globalThis, "setTimeout").mockImplementation((fn: () => void, ms?: number) => {
-      if (ms !== 2_000) return real(fn, ms);
+      if (ms !== 2_000) return realSetTimeout(fn, ms);
       w.fake.editAsOtherClient(KEY, insertNote(S.food, "Unheard"), 0);
       w.fake.editAsOtherClient(KEY, insertNote(S.sights, "Heard"));
       void w.fake
         .flush()
         .then(() => readTrip(w))
         .then(fn);
-      return real(() => undefined, 0);
+      return realSetTimeout(() => undefined, 0);
     });
     w.fake.rateLimitNextOps(1);
 
@@ -849,6 +860,33 @@ describe("a server that has not caught up with its own ack", () => {
     expect(w.fake.version(KEY)).toBe(3);
   });
 
+  it("does not take another editor's op with the same seq for the ack of a resend", async () => {
+    const w = await world();
+    await readTrip(w);
+    const client = w.ctx.pool.get(KEY);
+    let release: (() => void) | undefined;
+    // The other editor's ops carry seq 1, as our first does
+    w.fake.beforeNextOp(() => {
+      w.fake.editAsOtherClient(KEY, insertNote(S.day2, "Theirs"));
+      return new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    });
+    let settled = false;
+    const sent = client
+      .submit(insertNote(S.places, "Ours"), 1, { v: 1, seq: 1, src: "an-earlier-session" })
+      .then(() => {
+        settled = true;
+      });
+    await until(() => release !== undefined);
+    await w.fake.flush();
+
+    expect(settled).toBe(false);
+    release?.();
+    await sent;
+    expect(client.version).toBe(w.fake.version(KEY));
+  });
+
   it("takes the ack of an op resent from a later session", async () => {
     const w = await world();
     await readTrip(w);
@@ -900,6 +938,31 @@ describe("a snapshot older than a version already heard of", () => {
     );
   });
 
+  it.each<[string, (w: W) => Promise<unknown>]>([
+    ["a snapshot we loaded", () => Promise.resolve()],
+    // Never delivered, so the next one shows we have missed something
+    [
+      "an edit that only showed a gap",
+      async (w) => {
+        await w.remoteEdit(KEY, insertNote(S.places, "Unheard"), 0);
+        await w.remoteEdit(KEY, insertNote(S.places, "Heard"));
+      },
+    ],
+  ])("counts %s as heard of", async (_case, arrange) => {
+    const w = await world();
+    w.fake.editAsOtherClient(KEY, insertNote(S.places, "Before we looked"));
+    await readTrip(w);
+    await arrange(w);
+    w.ctx.tripCache.invalidate(KEY);
+    skipBackoff([250, 750]);
+    w.fake.staleNextSnapshots(1);
+
+    await w.ctx.tripCache.get(KEY);
+
+    await w.expectInSync(KEY);
+    expect(w.fake.staleServed).toBe(1);
+  });
+
   it("counts an edit from someone else as heard of", async () => {
     const w = await world();
     await readTrip(w);
@@ -912,5 +975,45 @@ describe("a snapshot older than a version already heard of", () => {
 
     await w.expectInSync(KEY);
     expect(w.fake.staleServed).toBe(1);
+  });
+});
+
+describe("a write of several batches", () => {
+  it("keeps its client when a gap and a read come between two of them", async () => {
+    const w = await world();
+    await readTrip(w);
+
+    await submitOp(w.ctx, KEY, async (_entry, submit) => {
+      await submit(insertNote(S.places, "First"));
+      await w.remoteEdit(KEY, insertNote(S.day2, "Unheard"), 0);
+      await w.remoteEdit(KEY, insertNote(S.day2, "Heard"));
+      await w.ctx.tripCache.get(KEY);
+      await submit(insertNote(S.places, "Second"));
+    });
+
+    expect(w.fake.ops).toHaveLength(2);
+    await w.expectInSync(KEY);
+
+    // Once the call is over, a gap is repaired as usual
+    await w.remoteEdit(KEY, insertNote(S.day2, "Also unheard"), 0);
+    await w.remoteEdit(KEY, insertNote(S.day2, "Also heard"));
+    await w.ctx.tripCache.get(KEY);
+    await w.expectInSync(KEY);
+  });
+
+  it("passes on an error that is not Wanderlog's as it is, though part was saved", async () => {
+    const w = await world();
+    await readTrip(w);
+    const bug = new Error("a bug of ours");
+
+    const call = submitOp(w.ctx, KEY, async (_entry, submit) => {
+      await submit(insertNote(S.places, "First"));
+      vi.spyOn(w.ctx.tripCache, "applyLocalOp").mockImplementation(() => {
+        throw bug;
+      });
+      await submit(insertNote(S.places, "Second"));
+    });
+
+    await expect(call).rejects.toBe(bug);
   });
 });

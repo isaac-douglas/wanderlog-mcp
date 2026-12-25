@@ -16,12 +16,17 @@ class FakeShareDBClient extends EventEmitter {
   public submitCalled = 0;
   public closeCalled = 0;
   public closeDuringSubscribe = false;
+  public needsRefetch = false;
 
   constructor(
     public version: number,
     private readonly title: string,
   ) {
     super();
+  }
+
+  get latestVersion() {
+    return this.version;
   }
 
   subscribe() {
@@ -195,7 +200,8 @@ describe("TripCache subscription lifecycle", () => {
         (entry.client as unknown as FakeShareDBClient).disconnect(1000);
         return submit(ops);
       }),
-    ).rejects.toMatchObject({ code: "not_subscribed" });
+      // The title it would replace reads differently on the new connection, so it is not sent
+    ).rejects.toMatchObject({ code: "not_saved" });
 
     await submitOp(ctx, "tripA", (entry, submit) =>
       submit([
@@ -210,6 +216,29 @@ describe("TripCache subscription lifecycle", () => {
     const freshClient = must(must(pool.created.get("tripA"))[1]);
     expect(freshClient.submitCalled).toBe(1);
     expect((await cache.get("tripA")).title).toBe("recovered mutation");
+  });
+
+  // Its client has a gap, which only the write itself may act on
+  it("leaves a write under way its client, and replaces it for the next reader", async () => {
+    const { cache, pool } = makeCache();
+    const ctx = { pool: pool as unknown as ShareDBPool, tripCache: cache } as AppContext;
+
+    await submitOp(ctx, "tripA", async (entry) => {
+      (entry.client as unknown as FakeShareDBClient).needsRefetch = true;
+      expect((await cache.get("tripA")).title).toBe("tripA snapshot 1");
+    });
+
+    expect((await cache.get("tripA")).title).toBe("tripA snapshot 2");
+    expect(pool.created.get("tripA")).toHaveLength(2);
+  });
+
+  it("tells whoever still holds a dropped entry that it is out of date", async () => {
+    const { cache } = makeCache();
+    const entry = await cache.getEntry("tripA");
+
+    cache.invalidate("tripA");
+
+    expect(entry.outOfDate).toBe(true);
   });
 
   it("replaces an unsubscribed entry even when no close event was observed", async () => {
@@ -483,5 +512,19 @@ describe("TripCache work that arrives late", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("TripCache.applyLocalOp", () => {
+  // Another edit arrived right behind our ack, so ours is no longer the next one
+  it("leaves a copy that is already at the new version, and marks it out of date", async () => {
+    const { cache } = makeCache();
+    const entry = await cache.getEntry("tripA");
+    const before = entry.snapshot;
+
+    cache.applyLocalOp("tripA", [{ p: ["title"], od: before.title, oi: "Ours" }], entry.version);
+
+    expect(entry.outOfDate).toBe(true);
+    expect(entry.snapshot).toBe(before);
   });
 });

@@ -2,7 +2,6 @@ import type { AppContext } from "../context.js";
 import type { CacheEntry } from "../cache/trip-cache.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import type { SentOp, ShareDBClient } from "../transport/sharedb.js";
 import { type DaySection, resolveDay } from "../resolvers/day.js";
 import { defined } from "../guards.js";
 import { type DeltaOp, LINE_FORMATS, markdownToDelta } from "../rich-text.js";
@@ -19,6 +18,7 @@ import type {
   TripPlan,
 } from "../types.js";
 import { isPlaceBlock } from "../types.js";
+import { checkedSubmit } from "./write-check.js";
 
 /**
  * Per-trip mutex — serializes submits against the same trip so concurrent
@@ -49,11 +49,16 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
  *
  * Rules:
  * - Per-trip mutex: concurrent calls on the same trip serialize automatically.
- * - When `submit` returns, the stable entry holds the server's document: our batch applied to
- *   it, or a new snapshot if anything else was committed around the batch.
+ * - When `submit` returns, the change is in the trip and the stable entry holds the server's
+ *   document. `entry.othersChanged` says that is a new snapshot with others' changes in it,
+ *   already checked against what the batch meant to do: a tool's own check must stand aside.
+ * - `submit` retries a write only once it is found to be missing (see write-check.ts), and
+ *   throws, saying what is known, when the change cannot be confirmed.
  * - Server rejections, ambiguous submit failures and local apply failures invalidate the cache:
  *   Wanderlog can report an op as rejected and have applied it.
- * - Failures before the op was processed and callback errors leave the cache intact.
+ * - A callback that throws after a submit succeeded invalidates it too: whatever it noticed, the
+ *   cached copy is not to be trusted.
+ * - Failures before the op was processed, and callback errors before any write, leave it intact.
  */
 export async function submitOp<T>(
   ctx: AppContext,
@@ -62,101 +67,40 @@ export async function submitOp<T>(
 ): Promise<T> {
   return withSubmitLock(tripKey, async () => {
     const entry = await ctx.tripCache.getEntry(tripKey);
-    let client = ctx.pool.get(tripKey);
+    // Once for the call: a tool checks its result after all its steps
+    entry.othersChanged = false;
+    const link = { client: ctx.pool.get(tripKey) };
+    const sent: { landed?: boolean } = {};
     const submit = async (ops: Json0Op[]): Promise<void> => {
       try {
-        if (!client.isSubscribed) {
-          throw new WanderlogError(`Trip ${tripKey} is not subscribed`, "not_subscribed");
-        }
-        await submitWithRateLimitRetry(client, ops);
+        await checkedSubmit(ctx, tripKey, entry, link, ops);
+        sent.landed = true;
       } catch (err) {
-        if (!isNeverProcessed(err)) {
-          ctx.tripCache.invalidate(tripKey);
-        }
-        throw err;
+        throw sent.landed ? partlySaved(err) : err;
       }
-
-      try {
-        ctx.tripCache.applyLocalOp(tripKey, ops, client.version);
-      } catch (err) {
-        ctx.tripCache.invalidate(tripKey);
-        throw err;
-      }
-      if (!entry.outOfDate) return;
-
-      const refresh = () => ctx.tripCache.refresh(tripKey, entry);
-      try {
-        await refresh().catch(refresh);
-      } catch {
-        // The cause may carry transport details; all the caller needs is that the write landed
-        throw new WanderlogError(
-          "Wanderlog accepted a change, but the trip could not be re-read afterwards, so any later steps of this request may not have been made.",
-          "reread_failed",
-          "Check the trip with wanderlog_get_trip, and redo only what is missing.",
-        );
-      }
-      client = entry.client;
     };
 
     // Held for the whole call, rate-limit waits included, when no op is pending
     entry.writing = true;
     try {
       return await mutate(entry, submit);
+    } catch (err) {
+      if (sent.landed) ctx.tripCache.invalidate(tripKey);
+      throw err;
     } finally {
       entry.writing = false;
     }
   });
 }
 
-const NEVER_PROCESSED_CODES = new Set(["empty_op", "rate_limited", "ws_not_open"]);
-
-function isNeverProcessed(err: unknown): boolean {
-  return err instanceof WanderlogError && NEVER_PROCESSED_CODES.has(err.code);
-}
-
-const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
-const VERSION_AHEAD_RETRY_MS = 750;
-
-// A rate-limited op (code 4001) is rejected before the server processes it —
-// it never acks and never applies — so resubmitting the same ops at the same
-// version is safe. Every retry goes out under the first send's `src` and `seq`, so
-// that a server which did apply it says so rather than applying it again. Burst mutations (e.g. an LLM building a full itinerary)
-// hit the limit routinely; waiting out the window beats surfacing an error.
-async function submitWithRateLimitRetry(
-  client: Pick<ShareDBClient, "version" | "submit" | "lastSent">,
-  ops: Json0Op[],
-): Promise<void> {
-  // Edits that arrive during a backoff move the client on, but not the paths in these ops
-  const writtenFor = client.version;
-  let attempt = 0;
-  let caughtUp = false;
-  let resend: SentOp | undefined;
-  for (;;) {
-    try {
-      await client.submit(ops, writtenFor, resend);
-      return;
-    } catch (err) {
-      const code = err instanceof WanderlogError ? err.code : undefined;
-      resend = client.lastSent;
-      // The server gave us this version, so whatever it checked against was behind, and a
-      // moment later it may not be. ShareDB applies nothing before refusing this way
-      if (code === "version_ahead" && !caughtUp) {
-        caughtUp = true;
-        await new Promise((r) => setTimeout(r, VERSION_AHEAD_RETRY_MS));
-      } else if (code === "rate_limited" && attempt < RATE_LIMIT_RETRY_DELAYS_MS.length) {
-        await new Promise((r) => setTimeout(r, RATE_LIMIT_RETRY_DELAYS_MS[attempt]));
-        attempt += 1;
-      } else if (code === "version_ahead") {
-        throw new WanderlogError(
-          (err as WanderlogError).message,
-          code,
-          "Check the trip with wanderlog_get_trip, and try again if the change is not there.",
-        );
-      } else {
-        throw err;
-      }
-    }
-  }
+/** An earlier batch of the same call is in the trip, so the call as a whole must not be redone. */
+function partlySaved(err: unknown): unknown {
+  if (!(err instanceof WanderlogError)) return err;
+  return new WanderlogError(
+    `Only part of the change was saved: ${err.message}`,
+    err.code,
+    "Check the trip with wanderlog_get_trip before trying again, so the saved part is not made twice.",
+  );
 }
 
 /** Wanderlog block IDs are 9-digit numeric. Sections use the same format. */

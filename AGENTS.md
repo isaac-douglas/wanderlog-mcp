@@ -30,13 +30,13 @@ If a change would require breaking one, stop and ask the user. A note marks wher
    - A failed probe is retried on every later tool call until one succeeds, and only success is cached; concurrent calls share one probe. A check that finds the login expired makes the next tool call probe again. "Could not reach Wanderlog" and "login refused" are told apart.
    - With a missing or malformed `WANDERLOG_COOKIE`, `src/index.ts` stays up and lists the tools, and each call says what is wrong. `src/http.ts` authenticates each request instead.
 5. Cookie value must never appear in tool responses, logs, or error messages. So never pass on the text of a `fetch`, `ws` or JSON parse error, or of a server error frame: they can quote it. Use fixed wording plus `codeSuffix` (`errors.ts`), and attach no raw error as `cause`. `probe.mjs` is the exception for frames: showing what the server sends, error frames included, is its purpose.
-   - Trip and view keys stay out of error text too, as logs can be public: `RestClient` names a request as method and path, with `{key}` for the key and no query. The deliberate exceptions name the trip the caller asked for: "Trip '…' not found", "Guide '…' not found" and "Wanderlog refused to delete trip '…'". The live-test cleanup catches all three and logs counts only. Outside `RestClient`, two subscription errors (`cache/trip-cache.ts`, `tools/shared.ts`) name the caller's trip too.
+   - Trip and view keys stay out of error text too, as logs can be public: `RestClient` names a request as method and path, with `{key}` for the key and no query. The deliberate exceptions name the trip the caller asked for: "Trip '…' not found", "Guide '…' not found" and "Wanderlog refused to delete trip '…'". The live-test cleanup catches all three and logs counts only. Outside `RestClient`, one subscription error (`cache/trip-cache.ts`) names the caller's trip too.
 6. Section indices are not stable across edits. Always resolve by `date`/`heading`/`type` from a fresh snapshot.
 7. Natural language in, natural language out: the LLM shouldn't need to touch ShareDB paths or `ChIJ...` place_ids.
-8. **All mutations go through `submitOp` in `src/tools/shared.ts`.** That helper holds the per-trip mutex, wraps the submit in try/catch, and invalidates the cache on failure. Do NOT call `ShareDBClient.submit()` directly from a tool: it bypasses parallel-safety and cache-consistency guarantees.
+8. **All mutations go through `submitOp` in `src/tools/shared.ts`.** That helper holds the per-trip mutex, checks that each write landed (`write-check.ts`), and invalidates the cache on failure. Do NOT call `ShareDBClient.submit()` directly from a tool: it bypasses parallel-safety and cache-consistency guarantees.
    - Creating or deleting a trip and setting the currency preference are REST calls, not ops.
 9. Failed submits must invalidate the cache (`tripCache.invalidate(tripKey)`) so the next read refetches a fresh snapshot.
-   - Note: `submitOp` keeps the cache for `empty_op`, `rate_limited` and `ws_not_open`, which mean the server never processed the op. A rejection (`ws_op_rejected`) drops it: Wanderlog has applied ops it reported as rejected. A callback that throws after a successful submit does not drop it.
+   - Note: `submitOp` keeps the cache for `empty_op`, `rate_limited` and `ws_not_open`, which mean the server never processed the op. A rejection (`ws_op_rejected`) drops it: Wanderlog has applied ops it reported as rejected. A callback that throws after a successful submit drops it.
 10. Error frames in `ShareDBClient.handleFrame` must be matched by `seq` first; only fall back to `failAllPending` when the error can't be attributed. One op's error must not kill unrelated in-flight ops.
     - Note: bare `{code}` frames (no `a`) fail all pending ops without checking `seq`.
 
@@ -50,14 +50,14 @@ If a change would require breaking one, stop and ask the user. A note marks wher
 | Resolvers, formatters | `src/resolvers/`, `src/formatters/`          | Natural-language refs to days/places/flights; trip to text                                                                                |
 | Lifecycle             | `src/lifecycle.ts`                           | What shutting down waits for                                                                                                              |
 | Cache                 | `src/cache/trip-cache.ts`                    | One live snapshot per trip, updated by ops                                                                                                |
-| OT                    | `src/ot/apply.ts`, `src/rich-text.ts`        | Apply JSON0 ops (and rich-text Deltas) locally                                                                                            |
+| OT                    | `src/ot/`, `src/rich-text.ts`                | Apply JSON0 ops locally; judge whether they landed                                                                                        |
 | Transport             | `src/transport/rest.ts`, `sharedb.ts`        | REST calls; one WebSocket per trip                                                                                                        |
 
 - **Read:** tool → `tripCache.read` (warm snapshot; else subscribe, falling back to REST after 5 s) → formatter. Only `get_trip` does this: the other read tools use `tripCache.get`, and `search_places` and all writes use `getEntry`; both wait for the subscription.
 - **HTTP mode:** a browser `Origin` other than localhost or one in `WANDERLOG_ALLOWED_ORIGINS` is refused; `WANDERLOG_ALLOWED_HOSTS`, when set, limits `Host` on `/mcp`; `HOST` sets the bind address. A session is one `connect.sid` value, of which only that cookie is sent on; at most 3 per user and 100 in all, the longest idle retired first, never one with a request or call in progress (else 503). A refused cookie is remembered for 60 s. Errors never carry a stack.
 - **REST limits:** every request has a time limit (20 s, hotel search 45 s). Only a GET is ever sent twice (429 or 503, at most twice more, `Retry-After` honoured up to 10 s). The MCP request's cancellation (`cancellation.ts`) stops reads, never a write already sent, nor a read other calls share (`shared: true`). A new `RestClient` POST that changes nothing needs `readOnly: true`.
 - **Shutdown:** the stdio server ends when stdin ends or closes, stdout breaks or it is signalled. It first waits, up to 10 s, for calls to tools without `readOnlyHint` (and, when stdin closed, up to 2 s for reads); HTTP mode waits for the writes on a signal. A write tool that drops its cache must also do so when a failure leaves the outcome unknown, and not when Wanderlog clearly refused (dropping fails writes under way on the trip).
-- **Write:** tool → `submitOp` (per-trip lock, cache entry) → resolve targets in `entry.snapshot` → build JSON0 ops → `submit` (waits for ack, retries rate limits) → `tripCache.applyLocalOp`. Other clients' ops arrive as `remoteOp` events and are applied to the snapshot.
+- **Write:** tool → `submitOp` (per-trip lock, cache entry) → resolve targets in `entry.snapshot` → build JSON0 ops → `submit` (waits for ack, retries rate limits) → `tripCache.applyLocalOp` → fetch of the op log. On any sign of trouble the trip is read again and judged by `ot/verify.ts`; a write is sent again only if confirmed missing, with the same ids. A tool's own check after `submit` must stand aside when `entry.othersChanged`. Other clients' ops arrive as `remoteOp` events and are applied to the snapshot.
 - **Versions** (as ShareDB's client, `lib/client/doc.js`): a remote op below our version is dropped, one above it is a gap. After a gap, a frame with no `op` (create, delete), or an ack at another version than the op was written for, the trip is subscribed afresh: inside `submit` for the writer (tried twice), otherwise on the next use (never during a `submitOp` call, rate-limit waits included). `ws` hands over every frame of a packet at once, so whatever a frame establishes is set in `handleFrame`, not after an `await`.
 
 ### Adding a tool
@@ -84,6 +84,7 @@ Tool descriptions, parameter docs and error messages are prompts for other agent
 - The WebSocket **accepts** a made-up cookie at upgrade, and a subscribe then returned the whole document of our own throwaway trip: for that trip the key alone was enough to read it. Treat trip keys as secrets.
 - A new trip has two default lists, the second headed `""`. The server updates `placeCount` itself; our cached trip does not follow (1 on the server, 0 cached after `add_place`).
 - A transformed rich-text op arrives as `{o: {ops: [...]}}`, not a bare array. Read rich text, stored or in a payload, through `deltaOps` (`src/rich-text.ts`), and write edits with `richTextEdit`.
+- ShareDB's fetch (`a: "f"`) returns the op log, each entry with `src`, `seq` and `v`, and a repeated `(src, seq)` is stored once (live probe, docs/findings.md, "Write verification").
 
 **Reported or assumed, not confirmed by us:**
 
@@ -91,7 +92,7 @@ Tool descriptions, parameter docs and error messages are prompts for other agent
 - New trips have an empty budget and journal.
 - Website UI edits and a socket drop mid-write have not been tested.
 
-`tests/support/fake-wanderlog.ts` models the above and is deliberately **stricter** than live: it rejects a wrong `od`/`ld`, an `oi` over an existing key without `od`, a text delta past the end, and any frame sent before `init`. Update its header comment when you learn something new.
+`tests/support/fake-wanderlog.ts` models the above and is deliberately **stricter** than live: it rejects a wrong `od`/`ld`, an `oi` over an existing key without `od`, a text delta past the end, and any frame sent before `init`. Update its header comment when you learn something new. `tests/unit/e2e/real-sharedb.test.ts` runs the same client against the real ShareDB server library (`tests/support/real-sharedb.ts`), for what the protocol itself does.
 
 Also:
 

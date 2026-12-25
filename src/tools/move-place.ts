@@ -135,9 +135,10 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
         ),
       );
       if (
-        matches.length !== 1 ||
-        matches[0]?.section.id !== target.section.id ||
-        !isDeepStrictEqual(matches[0].block, sourceBlock)
+        !entry.othersChanged &&
+        (matches.length !== 1 ||
+          matches[0]?.section.id !== target.section.id ||
+          !isDeepStrictEqual(matches[0].block, sourceBlock))
       ) {
         throw new WanderlogError(
           "Moved place could not be verified with all metadata intact",

@@ -87,7 +87,7 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
       const finalCustom = entry.snapshot.itinerary.sections.filter((_section, index) =>
         isMovable(entry.snapshot, index),
       );
-      if (finalCustom[args.position - 1]?.id !== source.section.id) {
+      if (!entry.othersChanged && finalCustom[args.position - 1]?.id !== source.section.id) {
         throw new WanderlogError(
           "Reordered custom list is not at the requested position",
           "stale_target",

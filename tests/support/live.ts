@@ -242,7 +242,8 @@ function guardContext(ctx: AppContext, created: Set<string>): Set<string> {
     if (!guarded.has(client)) {
       guarded.add(client);
       const submit = client.submit.bind(client);
-      client.submit = (ops) => (owned.has(key) ? submit(ops) : Promise.reject(refuse("edit")));
+      client.submit = (...args) =>
+        owned.has(key) ? submit(...args) : Promise.reject(refuse("edit"));
     }
     return client;
   };
