@@ -12,7 +12,7 @@ import {
   resolveSectionRef,
   type SectionMatch,
 } from "./shared.js";
-import { defined } from "../guards.js";
+import { defined, titleText, oneLine } from "../guards.js";
 
 export type OrganizationTarget = SectionMatch & { label: string };
 
@@ -38,7 +38,7 @@ export function resolveOrganizationTarget(
   const resolved = resolveSectionRef(trip, ref);
   if (resolved.kind === "none") {
     throw new WanderlogValidationError(
-      `Section "${ref}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
+      `Section "${ref}" not found in trip "${titleText(trip.title)}". Use wanderlog_get_trip to see available sections.`,
     );
   }
   if (resolved.kind === "ambiguous") {
@@ -58,7 +58,7 @@ export function resolveOrganizationTarget(
   }
   return {
     ...resolved.match,
-    label: `section "${resolved.match.section.heading || "(untitled)"}"`,
+    label: `section "${oneLine(resolved.match.section.heading || "(untitled)")}"`,
   };
 }
 

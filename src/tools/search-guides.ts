@@ -235,7 +235,7 @@ function formatGuide(g: GuideSummary): string {
   if (g.profile_picture_url) lines.push(`Author picture: ${g.profile_picture_url}`);
   if (g.header_image_url) lines.push(`Header picture: ${g.header_image_url}`);
   // Each line whole, so that nothing Wanderlog sent can start another
-  return [g.title, ...lines.map((line) => `   ${oneLine(line)}`)].join("\n");
+  return [oneLine(g.title), ...lines.map((line) => `   ${oneLine(line)}`)].join("\n");
 }
 
 function formatGuides(result: GuidesResult): string {

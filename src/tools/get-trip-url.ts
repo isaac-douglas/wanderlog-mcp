@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { TripPlan } from "../types.js";
 import { errorResult, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { nonEmpty } from "../guards.js";
+import { nonEmpty, titleText } from "../guards.js";
 
 export const getTripUrlInputSchema = {
   trip_key: z.string().min(1).describe("The trip key from wanderlog_list_trips."),
@@ -32,11 +32,16 @@ type Mode = "edit" | "view" | "suggest";
  * stands in for another kind, nor does a blank one count.
  */
 export function pickKey(trip: TripPlan, mode: Mode): string | undefined {
-  const edit = nonEmpty(trip.editKey?.trim()) ?? trip.key;
+  const edit = editKeyOf(trip) ?? trip.key;
   if (mode === "edit") return edit;
-  const key = nonEmpty((mode === "view" ? trip.viewKey : trip.suggestKey)?.trim());
-  return key === edit || key === trip.key ? undefined : key;
+  const suggest = nonEmpty(trip.suggestKey?.trim());
+  const key = mode === "view" ? nonEmpty(trip.viewKey?.trim()) : suggest;
+  // A key that can also suggest is not view-only
+  const more = key === edit || key === trip.key || (mode === "view" && key === suggest);
+  return more ? undefined : key;
 }
+
+const editKeyOf = (trip: TripPlan) => nonEmpty(trip.editKey?.trim());
 
 export function buildTripUrl(
   trip: TripPlan,
@@ -53,17 +58,26 @@ const NOTES: Record<Mode, string> = {
   suggest: "Suggest-mode link: whoever has it can propose changes.",
 };
 
+/** For a trip that came without an edit key, such as a friend's may. */
+const UNKNOWN_NOTE =
+  "Wanderlog did not say what this link allows. It may let anyone who has it change the trip.";
+
 export async function getTripUrl(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     const trip = await ctx.tripCache.get(args.trip_key);
     const mode = args.mode ?? "view";
     const url = buildTripUrl(trip, mode, ctx.config.baseUrl);
+    const known = editKeyOf(trip) !== undefined;
     if (!url) {
       const name = mode === "view" ? "view-only" : "suggest-mode";
+      const other = known
+        ? 'The edit link (mode "edit") lets'
+        : 'The link from mode "edit" may let';
       return errorResult(
-        `Wanderlog sent no ${name} link for "${trip.title}". The edit link (mode "edit") lets anyone who has it change the trip: ask the user before using that one.`,
+        `Wanderlog sent no ${name} link for "${titleText(trip.title)}". ${other} anyone who has it change the trip: ask the user before using that one.`,
       );
     }
-    return textResult(`${url}\n(${NOTES[mode]})`);
+    const note = mode === "edit" && !known ? UNKNOWN_NOTE : NOTES[mode];
+    return textResult(`${url}\n(${note})`);
   });
 }

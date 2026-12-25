@@ -4,6 +4,7 @@ import { WanderlogValidationError } from "../errors.js";
 import type { PlaceSuggestion } from "../types.js";
 import { findTripCenter } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText, oneLine } from "../guards.js";
 
 export const searchPlacesInputSchema = {
   trip_key: z
@@ -60,7 +61,7 @@ export async function searchPlaces(ctx: AppContext, args: Args): Promise<ToolRes
 
     if (predictions.length === 0) {
       return textResult(
-        `No results for "${args.query}" near ${trip.title}. Try broadening the query.`,
+        `No results for "${args.query}" near ${titleText(trip.title)}. Try broadening the query.`,
       );
     }
 
@@ -74,16 +75,16 @@ function formatPredictions(predictions: PlaceSuggestion[], format: "concise" | "
   if (format === "concise") {
     return top
       .map((p, i) => {
-        const main = p.structured_formatting?.main_text ?? p.description;
-        const sub = p.structured_formatting?.secondary_text ?? "";
+        const main = oneLine(p.structured_formatting?.main_text ?? p.description);
+        const sub = oneLine(p.structured_formatting?.secondary_text ?? "");
         return `${String(i + 1)}. ${main}${sub ? ` — ${sub}` : ""}`;
       })
       .join("\n");
   }
   return top
     .map((p, i) => {
-      const main = p.structured_formatting?.main_text ?? p.description;
-      const sub = p.structured_formatting?.secondary_text ?? "";
+      const main = oneLine(p.structured_formatting?.main_text ?? p.description);
+      const sub = oneLine(p.structured_formatting?.secondary_text ?? "");
       return `${String(i + 1)}. ${main}${sub ? ` — ${sub}` : ""}\n   place_id: ${p.place_id}`;
     })
     .join("\n");

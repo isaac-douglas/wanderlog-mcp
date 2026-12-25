@@ -3,6 +3,7 @@ import type { AppContext } from "../context.js";
 import { findExpenseMatches, formatExpense } from "./expenses-shared.js";
 import { requireDate } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const listExpensesInputSchema = {
   trip_key: z.string().min(1).describe("The trip whose expenses to list."),
@@ -62,8 +63,8 @@ export async function listExpenses(ctx: AppContext, args: Args): Promise<ToolRes
       const filtered =
         [args.description, args.date, args.currency].some(Boolean) || args.amount !== undefined;
       const text = filtered
-        ? `No expenses match those filters in "${trip.title}".`
-        : `No expenses logged in "${trip.title}" yet. Add one with wanderlog_add_expense.`;
+        ? `No expenses match those filters in "${titleText(trip.title)}".`
+        : `No expenses logged in "${titleText(trip.title)}" yet. Add one with wanderlog_add_expense.`;
       return textResult(text);
     }
 
@@ -71,6 +72,6 @@ export async function listExpenses(ctx: AppContext, args: Args): Promise<ToolRes
       .map((m, i) => `  ${String(i + 1)}. ${formatExpense(m.expense)}`)
       .join("\n");
     const noun = matches.length === 1 ? "expense" : "expenses";
-    return textResult(`${String(matches.length)} ${noun} in "${trip.title}":\n${lines}`);
+    return textResult(`${String(matches.length)} ${noun} in "${titleText(trip.title)}":\n${lines}`);
   });
 }

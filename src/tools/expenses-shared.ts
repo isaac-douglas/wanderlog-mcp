@@ -1,5 +1,5 @@
 import type { Expense, TripPlan } from "../types.js";
-import { nonEmpty } from "../guards.js";
+import { nonEmpty, oneLine, holding, cannotPick, defined } from "../guards.js";
 
 /** A located expense: the live array index plus the expense object itself. */
 export interface ExpenseMatch {
@@ -35,11 +35,7 @@ export function findExpenseMatches(trip: TripPlan, filters: ExpenseFilters): Exp
   const description = filters.description?.toLowerCase();
   const currency = filters.currency?.toUpperCase();
 
-  return getExpenses(trip).filter(({ expense }) => {
-    if (description) {
-      const desc = (expense.description ?? "").toLowerCase();
-      if (!desc.includes(description)) return false;
-    }
+  const rest = getExpenses(trip).filter(({ expense }) => {
     if (filters.date && expense.date !== filters.date) return false;
     if (filters.amount !== undefined && expense.amount?.amount !== filters.amount) {
       return false;
@@ -49,6 +45,8 @@ export function findExpenseMatches(trip: TripPlan, filters: ExpenseFilters): Exp
     }
     return true;
   });
+  if (!description) return rest;
+  return holding(rest, description, ({ expense }) => (expense.description ?? "").toLowerCase());
 }
 
 /**
@@ -68,8 +66,25 @@ export function formatCandidateList(matches: ExpenseMatch[], limit = 10): string
 export function formatExpense(expense: Expense): string {
   const currency = expense.amount?.currencyCode ?? "?";
   const amount = expense.amount?.amount ?? "?";
-  const description = nonEmpty(expense.description?.trim()) ?? "(no description)";
+  const description = nonEmpty(oneLine(expense.description ?? "")) ?? "(no description)";
   const meta = [expense.category, expense.date].filter(Boolean).join(", ");
   const suffix = meta ? ` (${meta})` : "";
   return `${currency} ${String(amount)} — ${description}${suffix}`;
+}
+
+/** What to add to a list of expenses of which one cannot be picked by any filter. */
+export function cannotPickExpense(matches: ExpenseMatch[]): string {
+  const filters = ({ expense }: ExpenseMatch) => [
+    expense.date,
+    expense.amount?.amount,
+    expense.amount?.currencyCode,
+  ];
+  return cannotPick(
+    matches,
+    ({ expense }) => defined(expense.description).toLowerCase(),
+    (wanted, other) => {
+      const others = filters(other);
+      return filters(wanted).some((value, i) => Boolean(value) && value !== others[i]);
+    },
+  );
 }

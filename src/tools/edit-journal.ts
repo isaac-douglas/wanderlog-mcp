@@ -4,10 +4,15 @@ import type { AppContext } from "../context.js";
 import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { JournalStop } from "../types.js";
-import { findStopMatches, formatStop, formatStopCandidateList } from "./journal-shared.js";
+import {
+  findStopMatches,
+  formatStop,
+  formatStopCandidateList,
+  cannotPickStop,
+} from "./journal-shared.js";
 import { missingContainer, submitOp, requireDate, requireTime } from "./shared.js";
 import { errorResult, runTool, quoted, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 export const editJournalInputSchema = {
   trip_key: z.string().min(1).describe("The trip whose journal to edit."),
@@ -155,7 +160,7 @@ export async function editJournal(ctx: AppContext, args: Args): Promise<ToolResu
         if (matches.length > 1) {
           return {
             response: errorResult(
-              `"${args.title}" matches ${String(matches.length)} journal stops:\n${formatStopCandidateList(matches)}\n\nRe-call with a more specific title, or add a date filter to pick one.`,
+              `"${args.title}" matches ${String(matches.length)} journal stops:\n${formatStopCandidateList(matches)}\n\nRe-call with a more specific title, or add a date filter to pick one.${cannotPickStop(matches)}`,
             ),
           };
         }
@@ -177,11 +182,13 @@ export async function editJournal(ctx: AppContext, args: Args): Promise<ToolResu
 
       if (ops.length === 0) {
         return {
-          response: textResult(`No changes — those values already match in "${trip.title}".`),
+          response: textResult(
+            `No changes — those values already match in "${titleText(trip.title)}".`,
+          ),
         };
       }
       await submit(ops);
-      return { stopLabel, changes, tripTitle: trip.title };
+      return { stopLabel, changes, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
     const target = result.stopLabel ? `stop ${result.stopLabel}` : "journal";

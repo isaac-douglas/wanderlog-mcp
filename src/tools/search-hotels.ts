@@ -16,9 +16,8 @@ import type { RestClient } from "../transport/rest.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { configuredCurrency, requireDate } from "./shared.js";
 import { counted } from "../formatters/trip-summary.js";
-import { nonEmpty, oneLine } from "../guards.js";
+import { nonEmpty, oneLine, defined } from "../guards.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SORT_VALUES = ["ratings", "price_low_to_high", "price_high_to_low", "deals"] as const;
@@ -438,7 +437,8 @@ export async function findHotels(
   changed?: (currency: string, confirmed: boolean) => void,
 ): Promise<HotelSearchResult> {
   const norm = validateArgs(args);
-  const fallback = norm.currency ?? configuredCurrency(ctx);
+  // Passing `currency` would change the account, so it is not offered as the remedy
+  const fallback = norm.currency ?? configuredCurrency(ctx, "Correct that setting.");
   const { geo, alternative_geos } = await resolveGeo(ctx, norm);
   // WHY: currencyPreference is stored on the SHARED server-side Wanderlog
   // session (POST /api/sessionStore), so setting it mutates global state for

@@ -15,6 +15,7 @@ import {
 import { checkMayLeave, checkStandsOnce } from "./move-block.js";
 import { describeSection, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const movePlaceInputSchema = z.object({
   trip_key: z.string().min(1).describe("The trip containing the place to move."),
@@ -108,7 +109,7 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
           sourceLabel: describeSection(source.section),
           targetLabel: target.label,
           position,
-          tripTitle: trip.title,
+          tripTitle: titleText(trip.title),
           unchanged: true,
         };
       }
@@ -159,7 +160,7 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
         sourceLabel: describeSection(source.section),
         targetLabel: target.label,
         position,
-        tripTitle: trip.title,
+        tripTitle: titleText(trip.title),
         unchanged: false,
       };
     });

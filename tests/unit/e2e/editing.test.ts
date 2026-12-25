@@ -542,7 +542,7 @@ const twoCastles = () => {
 const expenseChoices =
   '"seafood" matches 2 expenses:\n  1. EUR 30 — Seafood dinner (food, 2026-05-03)\n  2. EUR 30 — Seafood lunch (food, 2026-05-03)\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.';
 const stopChoices =
-  '"Castle" matches 2 journal stops:\n  1. Castle — 2026-05-03 10:00 — "Great views"\n  2. Castle — 2026-05-03 10:00 — "Great views"\n\nRe-call with a more specific title, or add a date filter to pick one.';
+  '"Castle" matches 2 journal stops:\n  1. Castle — 2026-05-03 10:00 — "Great views"\n  2. Castle — 2026-05-03 10:00 — "Great views"\n\nRe-call with a more specific title, or add a date filter to pick one. Some of these read too much alike to be picked here: change those on wanderlog.com.';
 const castleChoices =
   'Multiple places match "Castle":\n  1. Castle (Places to visit)\n  2. Castle (day 2026-05-04)';
 

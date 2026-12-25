@@ -21,7 +21,7 @@ import {
 import { ordinalLabel, retryAdvice } from "../resolvers/retry.js";
 import { deltaPlainText } from "../rich-text.js";
 import type { Block, TripPlan } from "../types.js";
-import { defined, nonEmpty } from "../guards.js";
+import { defined, nonEmpty, titleText, oneLine } from "../guards.js";
 import { isChecklistBlock, isPlaceBlock, isTransitBlock } from "../types.js";
 import { headingLabel } from "./shared.js";
 import { quoted } from "./tool-result.js";
@@ -50,7 +50,7 @@ export function blockName(block: Block): string {
 
 /** The shorter name, which refusals and annotate_place replies use. */
 export function shortName(block: Block): string {
-  if (isPlaceBlock(block)) return block.place.name;
+  if (isPlaceBlock(block)) return oneLine(block.place.name);
   const worded = wordName(block);
   if (worded) return worded;
   if (block.type === "flight") {
@@ -60,7 +60,7 @@ export function shortName(block: Block): string {
     return airline || number ? `${airline ?? ""}${String(number ?? "")} flight` : "flight";
   }
   if (isTransitBlock(block)) {
-    return block.carrier ? `${block.carrier} ${block.type}` : block.type;
+    return block.carrier ? oneLine(`${block.carrier} ${block.type}`) : block.type;
   }
   return block.type === "rentalCar" ? "rental car" : `${block.type} block`;
 }
@@ -300,7 +300,7 @@ export function findItem(
       );
     }
     throw new WanderlogValidationError(
-      `No itinerary block matching "${ref}" was found in "${trip.title}".`,
+      `No itinerary block matching "${ref}" was found in "${titleText(trip.title)}".`,
       `Use wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.${kind ? "" : otherwise}`,
     );
   }

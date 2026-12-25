@@ -4,6 +4,7 @@ import { WanderlogError, WanderlogNetworkError, WanderlogValidationError } from 
 import { requireDate } from "./shared.js";
 import { counted } from "../formatters/trip-summary.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const createTripInputSchema = {
   destination: z
@@ -93,7 +94,7 @@ export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResul
         (new Date(args.end_date).getTime() - new Date(args.start_date).getTime()) / 86_400_000,
       ) + 1;
     const text = [
-      `Created "${result.title}" for ${locationLabel}. Dates: ${args.start_date} → ${args.end_date} (${counted(days, "day")}). Key: ${result.key}`,
+      `Created "${titleText(result.title)}" for ${locationLabel}. Dates: ${args.start_date} → ${args.end_date} (${counted(days, "day")}). Key: ${result.key}`,
       ``,
       `It has no places yet. Add only what the user asks for.`,
     ].join("\n");

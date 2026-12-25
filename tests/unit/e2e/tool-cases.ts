@@ -88,8 +88,7 @@ const NOTES = "📝 Notes\n  • 📝 Carry cash for trams\n\n";
 const FLIGHT = "  • ✈ TP 202 · ? (EWR) → ? (LIS) · 2026-05-03 08:00 → 2026-05-03 20:00";
 const MAY4 = "📅 Mon May 4\n  (no plans)";
 const END = "📅 Tue May 5\n  (no plans)";
-const MARKET =
-  "  • 12:00–13:30 Time Out Market · ★4.5 (0 reviews) · Time Out Market Street, Lisbon";
+const MARKET = "  • 12:00–13:30 Time Out Market · ★4.5 · Time Out Market Street, Lisbon";
 
 const trip_key = KEY;
 const id = anyId;

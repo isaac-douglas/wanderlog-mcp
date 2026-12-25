@@ -3,6 +3,7 @@ import type { AppContext } from "../context.js";
 import { findStopMatches, formatStop } from "./journal-shared.js";
 import { requireDate } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const listJournalInputSchema = {
   trip_key: z.string().min(1).describe("The trip whose journal to list."),
@@ -44,8 +45,8 @@ export async function listJournal(ctx: AppContext, args: Args): Promise<ToolResu
     if (matches.length === 0) {
       const filtered = [args.title, args.date].some(Boolean);
       const text = filtered
-        ? `No journal stops match those filters in "${trip.title}".`
-        : `"${trip.title}" has no journal stops yet. Add one with wanderlog_add_journal.`;
+        ? `No journal stops match those filters in "${titleText(trip.title)}".`
+        : `"${titleText(trip.title)}" has no journal stops yet. Add one with wanderlog_add_journal.`;
       return textResult(text);
     }
 
@@ -53,7 +54,7 @@ export async function listJournal(ctx: AppContext, args: Args): Promise<ToolResu
     const noun = matches.length === 1 ? "stop" : "stops";
     const summaryLine = summary ? `\n\nJournal summary: "${summary}"` : "";
     return textResult(
-      `${String(matches.length)} journal ${noun} in "${trip.title}":\n${lines}${summaryLine}`,
+      `${String(matches.length)} journal ${noun} in "${titleText(trip.title)}":\n${lines}${summaryLine}`,
     );
   });
 }

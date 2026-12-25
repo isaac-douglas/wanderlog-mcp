@@ -697,6 +697,17 @@ export class FakeWanderlog {
     return this.authValid && req.headers.cookie === `connect.sid=${SESSION_SECRET}`;
   }
 
+  private viewedBy(path: string): object | undefined {
+    const key = /^\/api\/tripPlans\/([^/]+)$/.exec(path)?.[1];
+    const trip = [...this.trips.values()].find((t) => t.doc.viewKey === key);
+    if (key === undefined || !trip) return undefined;
+    const shown: Partial<TripPlan> = structuredClone(trip.doc);
+    delete shown.key;
+    delete shown.editKey;
+    delete shown.suggestKey;
+    return shown;
+  }
+
   private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     let raw = "";
     for await (const chunk of req) raw += String(chunk);
@@ -716,6 +727,15 @@ export class FakeWanderlog {
     const refused = (error: string) => {
       respond(200, { success: false, error });
     };
+    // Assumed, not confirmed: a stranger can read a trip by its view key, without its other keys
+    const viewed =
+      req.headers.cookie === undefined && request.method === "GET"
+        ? this.viewedBy(request.path)
+        : undefined;
+    if (viewed) {
+      respond(200, { success: true, tripPlan: viewed });
+      return;
+    }
     if (!this.isAuthorized(req)) {
       // expireAuth() is a login that lapses mid-test; any other bad cookie is a test's mistake
       if (this.authValid) this.problems.push(`bad cookie ${request.method} ${request.path}`);
@@ -868,6 +888,7 @@ export class FakeWanderlog {
     const trip: TripPlan = {
       id: 9000 + n,
       key: `newtripkey${String(n)}`,
+      editKey: `newtripkey${String(n)}`,
       viewKey: `newviewkey${String(n)}`,
       title: args.title ?? `Trip to ${String(geo?.name)}`,
       userId: this.user.id,

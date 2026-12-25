@@ -11,6 +11,7 @@ import {
 } from "./shared.js";
 import { runTool, quoted, type ToolResult } from "./tool-result.js";
 import { Added } from "./added.js";
+import { oneLine, titleText } from "../guards.js";
 
 export const addCarRentalInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the rental car to."),
@@ -98,10 +99,10 @@ export async function addCarRental(ctx: AppContext, args: Args): Promise<ToolRes
       });
       const op = sectionInsertOp(lockedEntry.snapshot, "rentalCars", block);
       await additions.submit(lockedEntry, submit, [op]);
-      return lockedEntry.snapshot.title;
+      return titleText(lockedEntry.snapshot.title);
     });
 
-    const text = `Added rental car to "${tripTitle}" · pick-up ${pickPlace.name} ${args.pickup_date} ${args.pickup_time} → drop-off ${dropPlace.name} ${args.dropoff_date} ${args.dropoff_time}.`;
+    const text = `Added rental car to "${tripTitle}" · pick-up ${oneLine(pickPlace.name)} ${args.pickup_date} ${args.pickup_time} → drop-off ${oneLine(dropPlace.name)} ${args.dropoff_date} ${args.dropoff_time}.`;
     return additions.reply(
       "the rental car",
       args.notes ? `${text} Notes: "${quoted(args.notes)}"` : text,
