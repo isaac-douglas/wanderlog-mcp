@@ -802,7 +802,7 @@ describe("account-wide behaviour", () => {
       check_out: "2026-05-04",
     });
 
-    expect(JSON.parse(reply)).toMatchObject({ complete: true, total_results: 0, currency: "USD" });
+    expect(reply).toBe("Lisbon, Portugal (geo_id 55) · 2026-05-03 → 2026-05-04\n0 of 0 offers");
     expect(w.fake.requestsTo("/api/lodging/searchLodgings")).toHaveLength(2);
     expect(w.fake.requestsTo("/api/sessionStore")).toEqual([]);
   });
