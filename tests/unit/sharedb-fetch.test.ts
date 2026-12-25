@@ -105,13 +105,15 @@ describe("ShareDBClient.fetchLog", () => {
     expect(fake.fetchCount).toBe(1);
   });
 
-  /** Lets `ms` pass on the clock the pause is measured by. */
+  /**
+   * Stops the clock the pause is measured by, and lets `ms` pass on it. With real time added,
+   * no test could ask at the very moment the pause ends.
+   */
   function clock(): (ms: number) => void {
-    const real = performance.now.bind(performance);
-    let ahead = 0;
-    vi.spyOn(performance, "now").mockImplementation(() => real() + ahead);
+    let now = performance.now();
+    vi.spyOn(performance, "now").mockImplementation(() => now);
     return (ms) => {
-      ahead += ms;
+      now += ms;
     };
   }
 
@@ -135,6 +137,33 @@ describe("ShareDBClient.fetchLog", () => {
       expect(fake.fetchCount).toBe(2);
     },
   );
+
+  // A timer left behind would drop the socket 3 seconds after a fetch that was answered
+  it("stops waiting once it has its answer", async () => {
+    const client = await subscribed();
+    await client.submit(rename("Mine"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await expect(client.fetchLog(1)).resolves.toHaveLength(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves out an op from before the version asked for, though it comes while waiting", async () => {
+    const client = await subscribed();
+    await client.submit(rename("Mine"));
+    const release = fake.holdNextFetch();
+    const fetching = client.fetchLog(2);
+    const internals = client as unknown as { ws: { emit: (e: string, d: Buffer) => void } };
+
+    const late = { a: "op", v: 0, src: "other-client", seq: 1, op: [] };
+    internals.ws.emit("message", Buffer.from(JSON.stringify(late)));
+    release();
+
+    await expect(fetching).resolves.toEqual([]);
+  });
 
   // So that an answer that comes after all cannot pass for the next one
   it("drops the socket whose answer it stopped waiting for", async () => {
