@@ -36,6 +36,8 @@ describe("resolveOrganizationTarget", () => {
   it("labels a list with no heading", () => {
     const trip = lisbonTrip();
     must(trip.itinerary.sections[S.places]).heading = "";
+    // Without a heading it is the default only as the trip's one list
+    trip.itinerary.sections.splice(S.food, 2);
 
     expect(resolveOrganizationTarget(trip, { section: "places" }).label).toBe(
       'section "(untitled)"',

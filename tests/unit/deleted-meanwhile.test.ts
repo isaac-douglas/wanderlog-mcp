@@ -80,7 +80,7 @@ describe.each([1, 0])("with %i broadcast of their edit", (sent) => {
       "update_trip_dates",
       day,
       [{ p: at(S.day1, "blocks", 0), li: bakery }],
-      "Someone added Manteigaria to day 2026-05-03 at the same moment, so it was deleted too.",
+      "2026-05-03\nSomeone added Manteigaria to day 2026-05-03 at the same moment, so it was deleted too.",
     ],
   ])("%s says what else it deleted: %#", async (tool, args, theirs, said) => {
     deliveries = sent;

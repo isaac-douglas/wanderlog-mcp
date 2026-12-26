@@ -18,7 +18,7 @@ Fixed on baseline: #6 (add/edit flight; shows "? (KBV)"), #7, #16, #19, #20. Not
 
 Still open:
 
-- #2 a trip whose default list was renamed has no "Places to visit": adds go to its untitled list, and the reply says "the (untitled) list". Two lists sharing a heading cannot be told apart by any tool
+- #2 nothing known marks which list was the default once it is renamed, so adds that name no list take an unnamed one only if it is the trip's one list, and are refused otherwise (`findPlacesToVisitSection`). Look in a live trip for a field that tells it apart. Two lists sharing a heading cannot be told apart by any tool
 - search_hotels: a vendor deal whose amount is null counts as the cheapest (`pickPrimaryDeal`), and its null is what the offer shows
 - edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
 - edit_note line breaks all end like the first changed line, so replacing across a list of mixed kinds (bulleted, then numbered) gives later new lines the first kind (rich-text.ts `replaceInDelta`)

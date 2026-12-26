@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { deletedToo } from "../../src/tools/deleted-too.js";
 import { replay } from "../../src/tools/write-check.js";
 import type { Section, TripPlan } from "../../src/types.ts";
@@ -66,5 +66,27 @@ describe("replay of the log ahead of a write", () => {
     const op = { p: ["itinerary", "sections", 9, "blocks", 0], ld: {} };
 
     expect(replay(before, [{ v: 1, src: "a", seq: 1, op: [op] }])).toBeUndefined();
+  });
+});
+
+describe("deletedToo after a done delete", () => {
+  it("leaves the sentence out, and logs, rather than fail", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    expect(deletedToo(list([]), {} as TripPlan)).toBe("");
+    expect(log.mock.calls).toEqual([["[wanderdog] could not tell what else a delete took"]]);
+    log.mockRestore();
+  });
+
+  it("says nothing of what is still in the trip", () => {
+    const now = trip(list([note(1, "moved"), note(2, "gone")]));
+    const after = trip({ ...list([note(1, "moved")]), id: 2 });
+
+    expect(deletedToo(list([]), now, after)).toContain('added a note "gone" to');
+    expect(deletedToo(list([note(1, "was")]), trip(list([note(1, "moved")])), after)).toBe("");
+  });
+
+  it("calls a note without words blank", () => {
+    expect(deletedToo(list([]), trip(list([note(1, " ")])))).toContain("added a blank note to");
   });
 });

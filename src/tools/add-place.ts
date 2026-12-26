@@ -12,6 +12,7 @@ import {
   findBlockById,
   findDaySectionByDate,
   findPlacesToVisitSection,
+  noPlacesList,
   listLabel,
   requireSectionByRef,
   findTripCenter,
@@ -184,13 +185,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       }
       if (targets.length === 0) {
         const places = findPlacesToVisitSection(trip);
-        if (!places) {
-          throw new WanderlogError(
-            "Trip has no 'Places to visit' list",
-            "no_places_section",
-            "This is unexpected — Wanderlog usually creates one automatically. Try adding to a specific day instead.",
-          );
-        }
+        if (!places) throw noPlacesList(trip);
         const label = listLabel(places.section, "places to visit");
         targets.push({ sectionId: places.section.id, label });
       }

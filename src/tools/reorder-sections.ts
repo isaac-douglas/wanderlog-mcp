@@ -90,9 +90,10 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
         await submit(ops);
       }
 
-      const finalCustom = entry.snapshot.itinerary.sections.filter((_section, index) =>
-        isMovable(entry.snapshot, index),
-      );
+      // The lists counted before the move: one put before the hidden unnamed list takes its
+      // place as the protected one, and would be left out if they were told apart again
+      const counted = new Set(customSections.map((item) => item.section.id));
+      const finalCustom = entry.snapshot.itinerary.sections.filter(({ id }) => counted.has(id));
       if (!entry.othersChanged && finalCustom[args.position - 1]?.id !== source.section.id) {
         throw new WanderlogError(
           "Reordered custom list is not at the requested position",
