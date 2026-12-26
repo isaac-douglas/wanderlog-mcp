@@ -1,10 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError, WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
+import {
+  WanderlogError,
+  WanderlogNotFoundError,
+  WanderlogValidationError,
+  OWN_PLACES,
+} from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { describeBlock } from "../resolvers/booking.js";
-import { refuseNoName, resolvePlaceRef } from "../resolvers/place-ref.js";
+import { refuseUnclearPlace, resolvePlaceRef } from "../resolvers/place-ref.js";
 import { countMatches, retryAdvice } from "../resolvers/retry.js";
 import { isPlaceBlock } from "../types.js";
 import {
@@ -58,9 +63,10 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
   return runTool(async () => {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
-      refuseNoName(trip, args.place_ref);
+      refuseUnclearPlace(trip, args.place_ref);
       const resolved = resolvePlaceRef(trip, args.place_ref);
-      if (resolved.kind === "none") throw new WanderlogNotFoundError("Place", args.place_ref);
+      if (resolved.kind === "none")
+        throw new WanderlogNotFoundError("Place", args.place_ref, OWN_PLACES);
       if (resolved.kind === "ambiguous") {
         const { notes, advice } = retryAdvice(trip, resolved.candidates, args.place_ref, (ref) =>
           resolvePlaceRef(trip, ref),

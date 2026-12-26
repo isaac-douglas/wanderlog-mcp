@@ -428,7 +428,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     fails: {
       args: { trip_key, amount: 1, description: "x", place: "Louvre" },
       reply:
-        'No place matching "Louvre" found in "Lisbon Getaway"\n\nAdd the place to the trip first with wanderlog_add_place, or omit \'place\' to log an unlinked expense.\n\nNext steps:\n• Call wanderlog_get_trip with trip_key "lisbontripkey" to see existing places.',
+        'No place matching "Louvre" found in "Lisbon Getaway"\n\nIt may be in the trip under another spelling: read the names with wanderlog_get_trip and call again with one of them. Or omit \'place\' to log an unlinked expense.\n\nNext steps:\n• Call wanderlog_get_trip with trip_key "lisbontripkey" to see existing places.',
     },
   },
 
@@ -491,7 +491,7 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     fails: {
       args: { trip_key, place_ref: "Louvre" },
       reply:
-        "Place 'Louvre' not found\n\nTry a more specific name or use wanderlog_search_places to find the exact place.\n\nNext steps:\n• Call wanderlog_search_places with a broader query to see candidates.\n• Retry this tool with a more specific place name (include the city or neighborhood).",
+        "Place 'Louvre' not found\n\nIt may be in the trip under another spelling: read the names with wanderlog_get_trip and call again with one of them.\n\nNext steps:\n• Call wanderlog_get_trip to see the trip's places.",
     },
   },
 

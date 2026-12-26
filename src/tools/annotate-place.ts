@@ -4,7 +4,7 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { describeBlock, twinNote } from "../resolvers/booking.js";
 import { retryAdvice } from "../resolvers/retry.js";
-import { refuseNoName, resolvePlaceRef } from "../resolvers/place-ref.js";
+import { refuseUnclearPlace, resolvePlaceRef } from "../resolvers/place-ref.js";
 import {
   deltaPlainText,
   markdownToDelta,
@@ -114,7 +114,7 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
     }
 
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
-      refuseNoName(entry.snapshot, args.place);
+      refuseUnclearPlace(entry.snapshot, args.place);
       const resolved = resolvePlaceRef(entry.snapshot, args.place);
       if (resolved.kind === "none") {
         throw new WanderlogError(

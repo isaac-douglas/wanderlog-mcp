@@ -5,6 +5,7 @@
 import { WanderlogValidationError } from "../errors.js";
 import {
   datesMeant,
+  fold,
   holdsWords,
   inBookingOrder,
   normalize,
@@ -18,6 +19,7 @@ import {
   type PlaceRefResult,
   findPlaceRefs,
   findUncounted,
+  refuseInsideAWord,
   refuseNoName,
 } from "../resolvers/place-ref.js";
 import { blockName, flat, wordName, words } from "../resolvers/block-name.js";
@@ -63,7 +65,7 @@ function byText(trip: TripPlan, ref: string, kind: string | undefined): PlaceRef
   return trip.itinerary.sections.flatMap((section, sectionIndex) =>
     section.blocks.flatMap((block, blockIndex) =>
       (kind === undefined || block.type === kind) &&
-      words(block).some((each) => inWords(flat(each).toLowerCase()))
+      words(block).some((each) => inWords(flat(each)))
         ? [{ section, sectionIndex, block, blockIndex }]
         : [],
     ),
@@ -110,10 +112,13 @@ function candidatesFor(trip: TripPlan, ref: string) {
   const none: PlaceRefMatch[] = [];
   const read = { kind, position, name, bare, booked: true, anywhere: none, written: none };
   if (!kind) {
+    // Before notes are tried, which a word inside a place's name would otherwise reach
+    refuseInsideAWord(trip, ref.trim());
     // "Second Cup" may be a name, which the resolver weighs against the second cup
     const isName = trip.itinerary.sections.some((s) =>
       s.blocks.some(
-        (b) => isPlaceBlock(b) && holdsWords(normalize(b.place.name), normalize(phrase)),
+        (b) =>
+          isPlaceBlock(b) && holdsWords(normalize(fold(b.place.name)), normalize(fold(phrase))),
       ),
     );
     if (position !== undefined && isName) {

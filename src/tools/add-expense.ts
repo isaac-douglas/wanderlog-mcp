@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
+import { OWN_PLACES, WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { describeBlock } from "../resolvers/booking.js";
 import { retryAdvice } from "../resolvers/retry.js";
-import { refuseNoName, resolvePlaceRef } from "../resolvers/place-ref.js";
+import { refuseUnclearPlace, resolvePlaceRef } from "../resolvers/place-ref.js";
 import {
   findBlockById,
   appendOp,
@@ -95,7 +95,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
       let associatedDate: string | null = null;
       let linkedTo: string | undefined;
       if (args.place) {
-        refuseNoName(trip, args.place);
+        refuseUnclearPlace(trip, args.place);
         const resolved = resolvePlaceRef(trip, args.place);
         if (resolved.kind === "ambiguous") {
           const { notes, advice } = retryAdvice(trip, resolved.candidates, args.place, (ref) =>
@@ -119,7 +119,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
             `No place matching "${args.place}" found in "${titleText(trip.title)}"`,
             "place_ref_not_found",
             {
-              hint: "Add the place to the trip first with wanderlog_add_place, or omit 'place' to log an unlinked expense.",
+              hint: `${String(OWN_PLACES.hint)} Or omit 'place' to log an unlinked expense.`,
               followUps: [
                 `Call wanderlog_get_trip with trip_key "${args.trip_key}" to see existing places.`,
               ],

@@ -49,11 +49,15 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 
 ## Part of a name counts from the start of a word (2026-12-26)
 
-A reference that is part of a name matches only where a word starts: "mile" finds Milestone Cafe, "one" does not (`startsAWord`). "the last one on day 2" took that cafe, and removed it. Notes and checklists named by their words follow the same rule; `edit_note`, `remove_note` and checklist items still match any substring. In scripts written without spaces (Han, kana, Thai, Lao, Khmer, Myanmar) a word may start anywhere.
+A reference that is part of a name matches only where a word starts: "mile" finds Milestone Cafe, "one" does not (`startingAWord`). "the last one on day 2" took that cafe, and removed it. A word also starts at a capital after a small letter (CentralWorld, IconSiam), between letters and digits (Pier39), between Latin and another script, and at any character of Han, kana, Thai, Lao, Khmer, Myanmar or Hangul. Notes and checklists named by their words follow the same rule; `edit_note`, `remove_note` and checklist items still match any substring.
 
-Compared over 200,000 random trips whose names included words inside other words: whole words and word beginnings found what they had before, apart from no longer also taking a word that only held them inside ("port" in "airport", "1st" in "21st", "one" in "milestone"). What is lost is the second half of a compound ("market" for Supermarket), which now says it was not found.
+When no name matches from a word start but a place's name holds the whole phrase inside a word ("market" for Supermarket Pingo), tools that take a place reference change nothing and list the place, also when a note says "market". Its full name, or "note: market", goes on. "first aid" still reaches a note that says it, though "aid" is inside Adelaide. Kind words ("bus", "car") are left out of this rule, as are `edit_flight` and `add_journal`, whose `place` still matches any substring.
 
-"one", "item", "place", "thing", "stop" and "entry" name nothing by themselves, with or without an order or a day, unless a place is called just that.
+Only when nothing matches as written, place names are compared without the accents of Latin and Greek letters, apostrophes, dashes and periods ("pho" for Phở, "7eleven" for 7-Eleven), and more than one fit is ambiguous. Marks of other scripts are kept. Carriers and airports of bookings are still compared as written.
+
+"one", "item", "place", "thing", "stop" and "entry" name nothing by themselves, with or without an order or a day, unless a place is called just that, with or without "the" ("the last stop" finds Last Stop).
+
+Assumption to confirm: the not-found reply for an unknown place advises reading the trip's names, on the guess that the usual cause is another spelling and not a place that was never added.
 
 ## ShareDB versions (sharedb 9.0.0 client, `lib/client/doc.js`)
 
