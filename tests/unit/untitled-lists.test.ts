@@ -81,15 +81,15 @@ describe.each(TAKERS)("%s", (tool, argument, more) => {
     const result = await call(trip, tool, { ...more, [argument]: "(untitled)" });
 
     expect(result.isError, result.text).toBe(true);
+    expect(result.text).toContain('"(untitled)" is ambiguous: 2 lists are shown that way.');
     expect(result.text).toContain("name one of them on wanderlog.com");
     expect(result.ops).toEqual([]);
   });
 });
 
-it('"(untitled)" is never a day or a booking section', () => {
+it('"(untitled)" is never a day, a booking section or the Notes block', () => {
   const trip = lisbonTrip();
   for (const section of trip.itinerary.sections) section.heading = "";
-  must(trip.itinerary.sections[S.notes]).heading = "Notes";
   must(trip.itinerary.sections[S.places]).heading = "Places to visit";
   must(trip.itinerary.sections[S.sights]).heading = "Sights";
 
@@ -146,6 +146,14 @@ describe("what set_checklist_item suggests for narrowing", () => {
     ["two lists without a heading", [S.food, S.sights], { [S.sights]: "" }, false],
     ["lists of one heading", [S.food, S.sights], { [S.food]: "Wines", [S.sights]: "Wines" }, false],
     ["days alone", [S.day2, S.day3], {}, false],
+    ["days with headings of their own", [S.day2, S.day3], { [S.day2]: "Sintra" }, false],
+    [
+      "the Notes block without a heading",
+      [S.notes, S.day2],
+      { [S.notes]: "", [S.food]: "Food" },
+      false,
+    ],
+    ["a list whose heading names another", [S.sights, S.day2], { [S.sights]: "places" }, false],
   ])("names section only for %s", async (_what, sections, headings, suggested) => {
     const text = await narrow(listed(sections, headings));
 
