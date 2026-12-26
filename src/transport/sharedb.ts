@@ -246,7 +246,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         } catch {
           return;
         }
-        if (!msg || typeof msg !== "object") return;
+        // `null` would throw below; any other value that is no frame is ignored there
+        if (!msg) return;
         if ((msg as { a?: string }).a === "init" && !this.handshakeComplete) {
           // Wanderlog silently drops an `hs` that arrives before the server's
           // `init`, so the handshake is only sent in response to it (as the
@@ -264,7 +265,6 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       });
 
       ws.on("close", (code: number) => {
-        clearTimeout(handshakeTimeout);
         fail(
           new WanderlogError("WebSocket closed before ShareDB handshake completed", "ws_closed"),
         );
@@ -284,7 +284,6 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       });
 
       ws.on("unexpected-response", (_req, res) => {
-        clearTimeout(handshakeTimeout);
         if (res.statusCode === 401 || res.statusCode === 403) {
           fail(new WanderlogAuthError());
         } else {
@@ -298,7 +297,6 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       });
 
       ws.on("error", (err: Error) => {
-        clearTimeout(handshakeTimeout);
         fail(socketError(err));
       });
     });
@@ -668,10 +666,8 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     this.closedByUser = true;
     this.subscribed = false;
     this.pendingFetch?.finish();
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = undefined;
-    }
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
     this.failAllPending(new WanderlogError("Client closed", "ws_closed"));
     this.ws?.close();
   }

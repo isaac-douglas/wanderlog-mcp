@@ -1,4 +1,5 @@
-// Time limits, cancellation and retries of REST requests. Only reads are ever sent twice.
+// Time limits, cancellation and retries of REST requests. Only reads are ever sent twice: a GET,
+// and the hotel search after a gateway error.
 import { getEventListeners } from "node:events";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -199,7 +200,9 @@ describe.each([429, 503])("after a %i", (status) => {
     expect([sent(), seen.done]).toEqual([1, true]);
   });
 
-  it.each([...writes, ["a search by POST", () => client.searchLodgings(lodging)] satisfies Call])(
+  // The hotel search only reads, and is sent again after a 503 (below), not after a 429
+  const search: Call = ["a search by POST", () => client.searchLodgings(lodging)];
+  it.each(status === 429 ? [...writes, search] : writes)(
     "never sends %s twice",
     async (_name, call) => {
       fetchSpy.mockImplementation(answers(status));
@@ -209,6 +212,141 @@ describe.each([429, 503])("after a %i", (status) => {
       expect([sent(), seen.done]).toEqual([1, true]);
     },
   );
+});
+
+describe.each([502, 503, 504])("a hotel search answered %i", (status) => {
+  const found = () =>
+    Promise.resolve(reply({ success: true, data: { isComplete: true, offers: [] } }));
+  const serverError = {
+    code: "upstream_error",
+    message: `Wanderlog server error ${String(status)} on POST /api/lodging/searchLodgings`,
+  };
+
+  it("is sent once more after 1 s", async () => {
+    fetchSpy.mockImplementationOnce(answers(status)).mockImplementation(found);
+    const seen = watch(client.searchLodgings(lodging));
+
+    await pass(999);
+    expect(sent()).toBe(1);
+    await pass(1);
+
+    expect([sent(), seen.value]).toEqual([2, { isComplete: true, offers: [] }]);
+    expect(fetchSpy.mock.calls[1]?.slice(0, 1)).toEqual(fetchSpy.mock.calls[0]?.slice(0, 1));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("fails as before when the second answer is no better, having been sent twice", async () => {
+    fetchSpy.mockImplementation(answers(status));
+    const seen = watch(client.searchLodgings(lodging));
+    await pass(60_000);
+
+    expect(seen.error).toMatchObject(serverError);
+    expect(seen.error?.toUserMessage()).toContain("This is a Wanderlog server issue");
+    expect(sent()).toBe(2);
+  });
+
+  it("waits as long as a short Retry-After asks", async () => {
+    fetchSpy
+      .mockImplementationOnce(answers(status, { "Retry-After": "10" }))
+      .mockImplementation(found);
+    const seen = watch(client.searchLodgings(lodging));
+
+    await pass(9_999);
+    expect(sent()).toBe(1);
+    await pass(1);
+
+    expect([sent(), seen.done]).toEqual([2, true]);
+  });
+
+  it("is not sent again when asked to wait longer than 10 s", async () => {
+    fetchSpy.mockImplementation(answers(status, { "Retry-After": "11" }));
+    const seen = watch(client.searchLodgings(lodging));
+    await pass(0);
+
+    expect(seen.error).toMatchObject(serverError);
+    expect(sent()).toBe(1);
+  });
+
+  it("gives the second try only what is left of the 45 s, then reports the first answer", async () => {
+    fetchSpy
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => {
+              resolve(reply({}, status));
+            }, 30_000),
+          ),
+      )
+      .mockImplementation(hangs);
+    const seen = watch(client.searchLodgings(lodging));
+
+    await pass(44_999);
+    expect([sent(), seen.done]).toEqual([2, false]);
+    await pass(1);
+
+    expect(seen.error).toMatchObject(serverError);
+  });
+
+  // 1 s of wait does not fit into what is left
+  it("is not sent again when the time limit leaves no room", async () => {
+    fetchSpy.mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(() => {
+            resolve(reply({}, status));
+          }, 44_000),
+        ),
+    );
+    const seen = watch(client.searchLodgings(lodging));
+    await pass(44_000);
+
+    expect(seen.error).toMatchObject(serverError);
+    expect(sent()).toBe(1);
+  });
+
+  it("is not sent again once cancelled during the wait", async () => {
+    fetchSpy.mockImplementation(answers(status));
+    const caller = new AbortController();
+    const seen = watch(requestSignal.run(caller.signal, () => client.searchLodgings(lodging)));
+    await pass(500);
+
+    caller.abort();
+    await pass(0);
+
+    expect([sent(), seen.error?.code]).toEqual([1, "cancelled"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("says the second try was cancelled, not that the server failed", async () => {
+    fetchSpy.mockImplementationOnce(answers(status)).mockImplementation(hangs);
+    const caller = new AbortController();
+    const seen = watch(requestSignal.run(caller.signal, () => client.searchLodgings(lodging)));
+    await pass(1_000);
+
+    caller.abort();
+    await pass(0);
+
+    expect([sent(), seen.error?.code]).toEqual([2, "cancelled"]);
+  });
+
+  it.each<Call>([
+    ...writes,
+    ["a place's photo look-up", () => client.getPlacePhotos({ place_id: "p" } as PlaceData)],
+  ])("leaves %s sent once", async (_name, call) => {
+    fetchSpy.mockImplementation(answers(status));
+    const seen = watch(call());
+    await pass(60_000);
+
+    expect([sent(), seen.done]).toEqual([1, true]);
+  });
+});
+
+it("does not send a search again after any other status", async () => {
+  fetchSpy.mockImplementation(answers(500));
+  const seen = watch(client.searchLodgings(lodging));
+  await pass(60_000);
+
+  expect([sent(), seen.done]).toEqual([1, true]);
 });
 
 describe("what a rate limit says", () => {
