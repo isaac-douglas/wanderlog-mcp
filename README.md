@@ -33,6 +33,18 @@ Calls that worked in 0.3 and now fail or do something else, each with what to do
 - The HTTP server answers 403 to a web page on another host: list its origin in `WANDERLOG_ALLOWED_ORIGINS` (comma-separated).
 - The HTTP server now listens on the address in `HOST`, which it ignored: unset `HOST`, or set it to `0.0.0.0`, to listen on every interface as before.
 
+## What's New in v0.4.0
+
+- `wanderlog_add_flight`, `wanderlog_edit_flight`, `wanderlog_add_transit` and `wanderlog_add_car_rental` — add flights, ferries, buses, trains and rental cars, and change a flight that's already there.
+- `wanderlog_search_hotels` — compare offers for your dates from Airbnb, Expedia, Google and Kayak.
+- Expenses and journal — list, edit and remove budget expenses (which no longer need a linked place), and list, add, edit and remove journal stops.
+- Organizing — create, rename and delete custom lists, move places, notes, checklists and reservations, reorder places and lists, and `wanderlog_sort_day` to put a day's timed stops in order.
+- Notes and checklists — formatting is read and written as Markdown, items can be added, ticked or removed, and a list or day can have its own note.
+- `wanderlog_delete_trip` and `wanderlog_get_trip_forwarding_email` — delete a trip you own (its exact title confirms it), or get the address to forward reservation emails to.
+- Writes are checked against Wanderlog before they're reported as made, and the reply says so when that can't be confirmed.
+- Safer by default — `wanderlog_get_trip_url` gives the view-only link unless you ask to edit, and a reference that can mean several bookings or places changes nothing.
+- Some calls that worked in 0.3 now fail or behave differently: see [Upgrading from 0.3](#upgrading-from-03). New features and fixes are listed in the [release notes](https://github.com/isaac-douglas/wanderlog-mcp/releases).
+
 ## What's New in v0.3.1
 
 - Wanderlog rate-limits rapid edits — burst mutations (an LLM building a full itinerary) now retry automatically with backoff instead of failing with an opaque "Submit op timeout".
