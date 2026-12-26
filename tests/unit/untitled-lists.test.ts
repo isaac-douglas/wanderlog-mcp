@@ -68,7 +68,7 @@ describe.each(TAKERS)("%s", (tool, argument, more) => {
     expect(result.ops).not.toEqual([]);
   });
 
-  it.each<[string, (trip: TripPlan) => void]>([
+  it.each<[string, (trip: TripPlan) => void, string]>([
     [
       "two lists without a heading",
       (t) => {
@@ -76,20 +76,23 @@ describe.each(TAKERS)("%s", (tool, argument, more) => {
         sights.heading = " ";
         sights.blocks = [{ id: 955, type: "note", text: { ops: [{ insert: "x\n" }] } }] as never;
       },
+      "2 lists have no name.",
     ],
     [
       'a list headed "(untitled)" beside one without',
       (t) => (must(t.itinerary.sections[S.sights]).heading = "(Untitled)"),
+      '2 lists are shown as "(untitled)".',
     ],
-  ])("changes nothing with %s", async (_what, change) => {
+  ])("changes nothing with %s", async (_what, change, what) => {
     const trip = untitledFood();
     change(trip);
 
     const result = await call(trip, tool, { ...more, [argument]: "(untitled)" });
 
     expect(result.isError, result.text).toBe(true);
-    expect(result.text).toMatch(/2 lists (have no name|are shown as "\(untitled\)")\./);
-    expect(result.text).toContain("name the one they mean on wanderlog.com");
+    expect(result.text).toContain(
+      `${what} Ask the user to name the one they mean on wanderlog.com, then use that name.\n\nNothing was changed.`,
+    );
     expect(result.ops).toEqual([]);
   });
 });
@@ -279,6 +282,7 @@ describe('"(untitled)" as a new heading', () => {
 
     expect(result.isError, result.text).toBe(true);
     expect(result.text).toContain("is how a list without a name is shown");
+    expect(result.text).toContain("Choose another heading.");
     expect(result.ops).toEqual([]);
   });
 });

@@ -167,8 +167,10 @@ export async function checkedSubmit(
     if (seen.behind) throw unconfirmed();
     // What others wrote ahead of ours, on top of what we saw, for a delete to say what it took
     const [landed] = mine;
-    const ahead = landed ? (log ?? []).filter((logged) => logged.v < landed.v) : [];
-    if (ahead.length > 0) entry.justBefore = replay(before, ahead);
+    if (landed && log) {
+      const ahead = log.filter((logged) => logged.v < landed.v);
+      entry.justBefore = replay(before, ahead);
+    }
     if (verdict === "present") return;
     // Acked, and since changed again by someone else: theirs to decide, not ours to repair
     if (verdict === "unclear") {
@@ -200,7 +202,7 @@ export async function checkedSubmit(
 }
 
 /** `trip` with the logged ops applied, or undefined where they do not apply. */
-function replay(trip: TripPlan, log: LogEntry[]): TripPlan | undefined {
+export function replay(trip: TripPlan, log: LogEntry[]): TripPlan | undefined {
   try {
     return log.reduce((each, { op }) => applyOp(each, op ?? []), trip);
   } catch {
