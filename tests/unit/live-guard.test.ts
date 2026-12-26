@@ -346,6 +346,24 @@ describe("trip ownership", () => {
     await session.close();
   });
 
+  it("lets the code under test set the currency only where a test says so", async () => {
+    const session = await openLiveSession();
+    const set = (currency: string) => session.ctx.rest.setCurrencyPreference(currency);
+
+    await expect(session.lettingCurrencyChanges(() => set("GBP"))).resolves.toEqual({
+      result: undefined,
+      sent: ["GBP"],
+    });
+    await expect(set("USD")).rejects.toThrow("settings");
+    await expect(
+      session.lettingCurrencyChanges(() => Promise.reject(new Error("search failed"))),
+    ).rejects.toThrow("search failed");
+    await expect(set("USD")).rejects.toThrow("settings");
+
+    expect(fake.currencyPreference).toBe("GBP");
+    await session.close();
+  });
+
   it("does not try to delete a trip the test already deleted", async () => {
     const session = await openLiveSession();
     const key = await session.createTrip(newTrip);

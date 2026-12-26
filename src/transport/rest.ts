@@ -27,6 +27,8 @@ interface RequestOptions {
   missing?: () => WanderlogError;
   /** A POST that changes nothing. */
   readOnly?: boolean;
+  /** Send a POST that changes nothing once more after a 502, 503 or 504. */
+  resendOnGatewayError?: boolean;
   /** Others may be waiting for the answer, so one caller's cancelling must not stop it. */
   shared?: boolean;
   timeLimitMs?: number;
@@ -37,6 +39,9 @@ const TIME_LIMIT_MS = 20_000;
 const SEARCH_TIME_LIMIT_MS = 45_000;
 /** The waits before a GET is sent again after a 429 or 503 that names none. */
 const RETRY_DELAYS_MS = [1_000, 2_000];
+/** The wait before such a POST is sent again, when the reply names none. */
+const GATEWAY_RETRY_MS = 1_000;
+const GATEWAY_ERRORS = new Set([502, 503, 504]);
 /** Asked to wait longer than this, the caller is told instead. */
 const MAX_RETRY_WAIT_MS = 10_000;
 
@@ -192,6 +197,10 @@ export class RestClient {
     const named = endpoint(method, path);
     const write = method !== "GET" && opts.readOnly !== true;
     const cancel = opts.shared ? undefined : requestSignal.getStore();
+    const limit = opts.timeLimitMs ?? TIME_LIMIT_MS;
+    const started = Date.now();
+    /** The gateway error a POST is being sent again after. */
+    let failed: Reply | undefined;
 
     for (let attempt = 0; ; attempt++) {
       if (cancel?.aborted) {
@@ -200,13 +209,32 @@ export class RestClient {
           "cancelled",
         );
       }
-      const { status, retryAfter, text } = await this.exchange(method, path, opts, cancel);
+      let answer: Reply;
+      try {
+        // A second send has what is left of the one limit, not a new one
+        const left = failed ? limit - (Date.now() - started) : limit;
+        answer = await this.exchange(method, path, opts, cancel, left);
+      } catch (err) {
+        // A second send that gets no answer leaves the first one standing
+        if (!failed || !(err instanceof WanderlogNetworkError)) throw err;
+        answer = failed;
+      }
+      const { status, retryAfter, text } = answer;
       const asked = retryAfterMs(retryAfter);
       const delay = RETRY_DELAYS_MS[attempt];
       // Only a GET is ever sent twice: whether a write took effect cannot be told from here
       if (method === "GET" && (status === 429 || status === 503) && delay !== undefined) {
         const wait = asked ?? delay;
         if (wait <= MAX_RETRY_WAIT_MS) {
+          await pause(wait, cancel);
+          continue;
+        }
+      }
+
+      if (opts.resendOnGatewayError && !failed && GATEWAY_ERRORS.has(status)) {
+        const wait = asked ?? GATEWAY_RETRY_MS;
+        if (wait <= MAX_RETRY_WAIT_MS && wait < limit - (Date.now() - started)) {
+          failed = answer;
           await pause(wait, cancel);
           continue;
         }
@@ -261,9 +289,9 @@ export class RestClient {
     path: string,
     opts: RequestOptions,
     cancel: AbortSignal | undefined,
+    limit: number,
   ): Promise<Reply> {
     const write = method !== "GET" && opts.readOnly !== true;
-    const limit = opts.timeLimitMs ?? TIME_LIMIT_MS;
     const deadline = new AbortController();
     const timer = setTimeout(() => {
       deadline.abort();
@@ -559,7 +587,7 @@ export class RestClient {
     const env = await this.request<{ data?: LodgingSearchResponse }>(
       "POST",
       "/api/lodging/searchLodgings",
-      { body, readOnly: true, timeLimitMs: SEARCH_TIME_LIMIT_MS },
+      { body, readOnly: true, resendOnGatewayError: true, timeLimitMs: SEARCH_TIME_LIMIT_MS },
     );
     return env.data ?? { isComplete: true, offers: [] };
   }
@@ -593,9 +621,10 @@ export class RestClient {
     return env.data;
   }
 
-  async setCurrencyPreference(currency: string): Promise<void> {
+  async setCurrencyPreference(currency: string, timeLimitMs = TIME_LIMIT_MS): Promise<void> {
     await this.request("POST", "/api/sessionStore", {
       body: { key: "currencyPreference", value: currency },
+      timeLimitMs,
     });
   }
 
