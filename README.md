@@ -13,6 +13,26 @@ Instead of clicking through the Wanderlog UI to plan a trip, you just ask:
 
 The agent calls the tools, interleaves places and notes for each day, adds hotel blocks, ferries, buses, trains, rental cars, and checklists, and you end up with a fully populated Wanderlog trip in a few minutes.
 
+## Upgrading from 0.3
+
+Calls that worked in 0.3 and now fail or do something else, each with what to do instead. To upgrade, install a release as in [Step 2](#step-2--configure-your-mcp-client): `npx wanderlog-mcp` keeps giving the upstream package, not this one.
+
+- `wanderlog_get_trip_url` without `mode` gives the view-only link, not the edit link: pass `mode: "edit"` for a link that lets others change the trip.
+- `wanderlog_search_guides` replies in text, not JSON, and `wanderlog_get_guide` no longer prints a `Key:` line: take each `guide_key` from its line of the search reply.
+- `wanderlog_remove_place`, `wanderlog_annotate_place` and `wanderlog_add_expense` change nothing when a reference can mean several things ("the hotel" in a trip with two, or part of a name that a booking also has): use the full name, add "on day 2", or say "1st hotel".
+- "1st hotel" or "2nd flight" counts bookings by date, not by their place in the list: check the dates, or name the booking.
+- "May 4" is refused where a trip longer than a year has two: give the day as YYYY-MM-DD.
+- `wanderlog_edit_note` refuses `old_text` that occurs twice in one note, where it changed the first: quote more of the text around the one you mean.
+- Note and checklist-item text is now read as Markdown (bold, italics, links, lists): put a backslash before a marker you want kept as typed, such as `\*` or `1\.`.
+- `wanderlog_annotate_place` replaces a place's note, where it added the new text in front of the old: include any old text you want to keep.
+- `wanderlog_add_note` refuses `day: ""`: omit `day` to add to "Places to visit".
+- Part of a place's name counts only from the start of a word: "mile" finds Milestone Cafe, "one" does not. Use the start of a word, or the full name.
+- "one", "item", "place", "thing", "stop" and "entry" name nothing, even with "last" or a day, unless a place is called that: give the place's name.
+- `24:00` is refused: for midnight use `00:00`, not `24:00`.
+- A `start_time` equal to the `end_time` is refused: give only `start_time`.
+- The HTTP server answers 403 to a web page on another host: list its origin in `WANDERLOG_ALLOWED_ORIGINS` (comma-separated).
+- The HTTP server now listens on the address in `HOST`, which it ignored: unset `HOST`, or set it to `0.0.0.0`, to listen on every interface as before.
+
 ## What's New in v0.3.1
 
 - Wanderlog rate-limits rapid edits — burst mutations (an LLM building a full itinerary) now retry automatically with backoff instead of failing with an opaque "Submit op timeout".
