@@ -3,17 +3,26 @@ name: Release
 on:
   push:
     branches: [main]
+  # Finishes a release whose tag and draft exist but whose later jobs failed
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the draft release to finish, such as v1.2.3
+        required: true
+        type: string
 
 permissions: {}
 
 jobs:
   checks:
+    if: github.event_name == 'push'
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
 
   release-please:
     needs: checks
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     concurrency:
       group: release-please
@@ -40,26 +49,62 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
+  # A dispatch goes on only for a draft release whose tagged commit is on main.
+  # It writes nothing: GitHub shows drafts only to a token that can write
+  draft:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag_name: ${{ steps.draft.outputs.tag_name }}
+      sha: ${{ steps.draft.outputs.sha }}
+    steps:
+      - id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || fail "Run this workflow from main"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Not a version tag"
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          [ "$draft" = true ] || fail "The release is already published"
+          sha=$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)
+          on_main=$(gh api "repos/$GH_REPO/compare/main...$sha" --jq .status)
+          [[ "$on_main" == behind || "$on_main" == identical ]] || fail "The tagged commit is not on main"
+          echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   # The tagged commit can be one whose own run failed or was cancelled, so it
   # passes every check, mutation included, before anything is published
+  # One of release-please and draft is always skipped, so this job and those
+  # after it name the result they need
   tag-checks:
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
+    needs: [release-please, draft]
+    if: >-
+      !cancelled() &&
+      ((needs.release-please.result == 'success' && needs.release-please.outputs.release_created == 'true') ||
+      needs.draft.result == 'success')
     uses: ./.github/workflows/ci.yml
     with:
-      ref: ${{ needs.release-please.outputs.tag_name }}
+      # A dispatch passes the commit ID: the tag cannot move under the run, and
+      # ci.yml's concurrency groups stay apart from those of a push run
+      ref: ${{ needs.draft.outputs.sha || needs.release-please.outputs.tag_name }}
     permissions:
       contents: read
 
   package:
-    needs: [release-please, tag-checks]
+    needs: [release-please, draft, tag-checks]
+    if: ${{ !cancelled() && needs.tag-checks.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          ref: ${{ needs.draft.outputs.sha || needs.release-please.outputs.tag_name }}
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -74,10 +119,11 @@ jobs:
           path: release/*.tgz
           if-no-files-found: error
 
-  # The release stays a draft until this job; only it can write, and it runs no
+  # The release stays a draft until this job; it can write, and it runs no
   # code from the repository or its dependencies
   publish:
-    needs: [release-please, package]
+    needs: [release-please, draft, package]
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -89,7 +135,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.release-please.outputs.tag_name }}
+          TAG: ${{ needs.draft.outputs.tag_name || needs.release-please.outputs.tag_name }}
         run: |
           cp ./*.tgz wanderlog-mcp.tgz
           gh release upload "$TAG" ./*.tgz --clobber

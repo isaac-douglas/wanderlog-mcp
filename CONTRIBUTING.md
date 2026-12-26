@@ -65,6 +65,8 @@ Releases are GitHub Releases; nothing is published to npm.
 2. Merging that pull request tags the version and creates a draft release.
 3. The workflow re-runs all checks on the tag, builds and smoke-tests the tarball, attaches it as `wanderlog-mcp-VERSION.tgz` (and `wanderlog-mcp.tgz`), and publishes the release.
 
+If the tag and draft release exist but a later step failed, fix the cause on `main`, then run `gh workflow run release.yml -f tag=vX.Y.Z` (or Actions, Release, Run workflow): it repeats step 3 with `main`'s workflows on the tag's code.
+
 See `.github/workflows/release.yml`.
 
 ## Syncing with upstream

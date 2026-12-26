@@ -252,3 +252,7 @@ A new trip's view key is view-only for a signed-out stranger: the trip could be 
 ## What a delete can say it took (2026-12-26)
 
 `delete_section` and `update_trip_dates` report what someone else put into the list or day just before the delete landed, from the op log read after it (tested offline only). They cannot report an edit that arrives after the delete: ShareDB transforms it to nothing, so the log does not say where it was going. Nor anything when the log cannot be read, or lacks versions.
+
+## `npm audit signatures` on npm 10 (2026-12-26)
+
+The Node 22 job of the v0.4.0 release checks (npm 10.9.9) failed three times out of three, from 11:01 UTC, with `EMISSINGSIGNATUREKEY @oxc-resolver/binding-linux-x64-gnu@11.25.0 has attestations but no corresponding public key(s) can be found`. The same job had passed at 10:46, and Node 24 and 26 (npm 11.21.3) verified the same 477 packages from the same lock file meanwhile. npm/cli issue 10300 (open) reports this error; users there suspect incomplete attestation responses cached by the registry's CDN, which is not confirmed. So CI runs the check on npm 11 and newer only.
