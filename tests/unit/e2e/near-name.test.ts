@@ -193,9 +193,14 @@ describe("folding and word starts, letter by letter", () => {
     [nfd("caféWorld"), "world"],
     [nfd("Pié39"), "39"],
     [nfd("Майcafe"), "cafe"],
+    ["Барcafe", "cafe"],
     [nfd("caféкафе"), "кафе"],
   ])("starts a word within %j at %j", (text, ref) => {
     expect(startingAWord(ref)(text)).toBe(true);
+  });
+
+  it("reads a run of spaces and dashes in a text as one space", () => {
+    expect(startingAWord("senso ji")("Senso - Ji")).toBe(true);
   });
 
   it("starts none between two small Latin letters", () => {
