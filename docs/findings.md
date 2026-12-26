@@ -10,6 +10,10 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 4. Remaining gaps (#2).
 5. MCP: `structuredContent`, then SDK v2 last.
 
+## Release notes
+
+release-please leaves a commit without a conventional prefix out of the notes. 18 non-merge commits from v0.3.1 to f7f783d had none. Seven of them changed something users notice (the rest are CI, lint, formatting and small internal changes), and the commit that added this section names those in its message, one `feat:` or `fix:` entry each, with the original hash.
+
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
 
 Observed on a throwaway trip; causes are inferred. Paths are under src/.
