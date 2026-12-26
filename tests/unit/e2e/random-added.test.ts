@@ -168,7 +168,6 @@ async function run(seed: number) {
   if (!reply.isError) await w.expectInSync(KEY);
   // A call may send fewer ops than were queued for
   (w.fake as unknown as { opFaults: unknown[] }).opFaults.length = 0;
-  // Thousands of seeds would otherwise use up the machine's ports
   await w.close();
 }
 

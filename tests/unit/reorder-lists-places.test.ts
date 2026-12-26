@@ -374,7 +374,7 @@ describe("reorder_sections replies", () => {
       if (section.heading === "Sights") section.heading = "";
     }
 
-    expect((await move(" ", 3, trip)).result).toEqual(placed("(untitled)", 3));
+    expect((await move("(untitled)", 3, trip)).result).toEqual(placed("(untitled)", 3));
   });
 
   const twoFoods = () => {

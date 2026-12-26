@@ -15,6 +15,8 @@ export interface ToolResult {
 }
 
 export interface World {
+  /** Ends this world and checks it, for a test that starts many: else the test's end does. */
+  close(): Promise<void>;
   fake: FakeWanderlog;
   ctx: AppContext;
   client: Client;
@@ -32,8 +34,6 @@ export interface World {
    * undeclared one, on a declared one that never happened, and on unused injected faults.
    */
   expectProblem(pattern: RegExp): void;
-  /** Tears this world down now, for a test that makes too many to leave them all open. */
-  close(): Promise<void>;
   /** For deliberately broken calls whose refusals are not what is under test. */
   expectAnyProblem(): void;
 }
@@ -141,7 +141,7 @@ export async function startWorld(
 
   const declared: RegExp[] = [];
   let anything = false;
-  const teardown = async (knownBug: boolean) => {
+  const shut = async (knownBug: boolean) => {
     ctx.tripCache.clear();
     ctx.pool.closeAll();
     await client.close();
@@ -156,15 +156,17 @@ export async function startWorld(
       unusedFaults: fake.pendingFaults,
     }).toEqual({ undeclared: [], neverHappened: [], unusedFaults: [] });
   };
-  open.push(teardown);
+  open.push(shut);
 
   return {
     fake,
     ctx,
     client,
     async close() {
-      open.splice(open.indexOf(teardown), 1);
-      await teardown(false);
+      const at = open.indexOf(shut);
+      if (at < 0) return;
+      open.splice(at, 1);
+      await shut(false);
     },
     async call(tool, args = {}) {
       const result = await client.callTool({ name: tool, arguments: args });

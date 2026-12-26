@@ -62,8 +62,8 @@ describe("ShareDBClient.fetchLog", () => {
     const mine = must(client.lastSent);
     expect(mine).toMatchObject({ v: 1, seq: 1 });
     expect(log).toEqual([
-      { v: 1, src: mine.src, seq: 1 },
-      { v: 2, src: "other-client", seq: 1 },
+      { v: 1, src: mine.src, seq: 1, op: expect.any(Array) as unknown },
+      { v: 2, src: "other-client", seq: 1, op: expect.any(Array) as unknown },
     ]);
     await expect(client.fetchLog(3)).resolves.toEqual([]);
   });

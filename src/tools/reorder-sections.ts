@@ -4,13 +4,19 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { validatePosition } from "./organization-shared.js";
-import { isCustomSection, resolveSectionRef, submitOp, headingLabel } from "./shared.js";
+import {
+  isCustomSection,
+  resolveSectionRef,
+  submitOp,
+  headingLabel,
+  BLANK_SECTION,
+} from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { defined, titleText } from "../guards.js";
 
 export const reorderSectionsInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the custom list to reorder."),
-  section: z.string().min(1).describe("Unique heading of the custom list to move."),
+  section: z.string().min(1, BLANK_SECTION).describe("Unique heading of the custom list to move."),
   position: z.number().int().positive().describe("New 1-based position among custom lists only."),
 };
 

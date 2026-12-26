@@ -18,6 +18,7 @@ import {
   requireUserId,
   submitOp,
   validateTimeInputs,
+  BLANK_OPTIONAL_SECTION,
 } from "./shared.js";
 import { quoted, runTool, type ToolResult } from "./tool-result.js";
 import { Added } from "./added.js";
@@ -56,6 +57,7 @@ export const addPlaceInputSchema = {
     ),
   section: z
     .string()
+    .min(1, BLANK_OPTIONAL_SECTION)
     .optional()
     .describe(
       "Optional custom section to also add the place to, identified by its heading (e.g. 'Food & Drink', 'Must-See Spots'). Can be combined with 'day' to insert the place into both locations in a single call.",
@@ -175,9 +177,9 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         }
         targets.push({ sectionId: found.section.id, label: `day ${daySection.date}` });
       }
-      if (args.section) {
+      if (args.section !== undefined) {
         const found = requireSectionByRef(trip, args.section);
-        const label = listLabel(found.section, `section "${args.section}"`);
+        const label = listLabel(found.section, `section "${found.section.heading}"`);
         targets.push({ sectionId: found.section.id, label });
       }
       if (targets.length === 0) {

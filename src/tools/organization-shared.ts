@@ -35,7 +35,7 @@ export function resolveOrganizationTarget(
   }
 
   const ref = defined(args.section);
-  const resolved = resolveSectionRef(trip, ref);
+  const resolved = resolveSectionRef(trip, ref, true);
   if (resolved.kind === "none") {
     throw new WanderlogValidationError(
       `Section "${ref}" not found in trip "${titleText(trip.title)}". Use wanderlog_get_trip to see available sections.`,
