@@ -28,7 +28,10 @@ interface Definition {
 const DEFINITIONS: Definition[] = [
   {
     tool: "search_hotels",
-    rules: ["Give exactly one of destination or geo_id", "it is not put back"],
+    rules: [
+      "Give exactly one of destination or geo_id",
+      "switched for the search and then set back",
+    ],
     required: ["check_in", "check_out"],
     params: {
       destination: [name, "Where to search"],
@@ -59,7 +62,7 @@ const DEFINITIONS: Definition[] = [
         { default: 10, type: "integer", minimum: 1, maximum: 50 },
         "Maximum number of offers",
       ],
-      currency: [{ type: "string", minLength: 3, maxLength: 3 }, "is not put back"],
+      currency: [{ type: "string", minLength: 3, maxLength: 3 }, "and set back"],
       price_range: [
         {
           type: "array",

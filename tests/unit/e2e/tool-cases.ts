@@ -184,20 +184,20 @@ export const TOOL_CASES: Record<string, ToolCase> = {
       "1 of 1 offer",
       "",
       "1. Avenida Palace · rated 9.1 (200 reviews) · at 38.71,-9.14",
-      "   - expedia EUR 120 (free cancellation): https://book.example/avenida",
+      "   - expedia GBP 120 (free cancellation): https://book.example/avenida",
       "",
       "Filters for these results (offers with each):",
       "  hotel_classes: 4 (1)",
       "  amenities: wifi (1)",
       "  sources: expedia (1)",
-      "  price_range, in EUR: 120 or more (1)",
-      "",
-      "This search set the currency preference of your Wanderlog login to GBP. It was not put back.",
+      "  price_range, in GBP: 120 or more (1)",
     ].join("\n"),
     check: (w) => {
       expect(w.fake.requestsTo("/api/sessionStore").map((r) => r.body)).toEqual([
         { key: "currencyPreference", value: "GBP" },
+        { key: "currencyPreference", value: "EUR" },
       ]);
+      expect(w.fake.currencyPreference).toBe("EUR");
       expect(must(w.fake.requestsTo("/api/lodging/searchLodgings")[0]).body).toMatchObject({
         geoId: 55,
         bounds: LISBON.bounds,

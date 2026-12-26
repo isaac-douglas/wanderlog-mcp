@@ -87,6 +87,7 @@ describe("time limit", () => {
     ["a read", () => client.listTrips(), 20],
     ["a hotel search", () => client.searchLodgings(lodging), 45],
     ["a write", () => client.createTrip(newTrip), 20],
+    ["a currency set within 5 s", () => client.setCurrencyPreference("EUR", 5_000), 5],
   ])("gives %s up after %i s", async (_what, call, seconds) => {
     fetchSpy.mockImplementation(hangs);
     const seen = watch(call());

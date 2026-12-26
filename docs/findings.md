@@ -208,6 +208,12 @@ Revisit if a program or an MCP Apps view needs them: search_hotels and search_gu
 
 ## search_hotels and the currency preference (2026-12-25)
 
-`currency` is applied by `POST /api/sessionStore {key: "currencyPreference"}`, which outlasts the search. No request that reads the old value is known, so it is not put back; the description and the reply say so. If that POST itself times out or fails in Wanderlog, it may still have taken effect, and the reply says the preference may have been changed. Not confirmed live: whether the website shows the changed preference, and whether a search without it returns prices in the preference (if so, a search made first would reveal the old value, and it could be restored). Probe (g) asks the last of these; it changes the test account's preference, so it runs only with the probe.
+A hotel search's prices come in the account's saved currency preference, which `POST /api/sessionStore {key: "currencyPreference"}` sets and no known request reads. Confirmed live by probe (g), run 51866768981. So when `currency` is passed, `search_hotels` first searches without setting anything, the price band left out as it is meant in the wanted currency:
 
-A lodging search can fail for a moment: run 51842957743 got one 502 from `POST /api/lodging/searchLodgings`, and a rerun passed. The POST only reads, so it is sent once more after a 502, 503 or 504 (after 1 s, or a `Retry-After` of up to 10 s), both sends and the wait within its 45 s. The currency POST above is never sent twice.
+- Prices already in that currency: nothing is changed (with a price band, the search is repeated with it).
+- Prices in one other currency: the preference is switched, the search made, and the old one set back, also after a failure or a cancelled call. The way back is tried three times (5 s each, 0.5 s and 1 s apart); if all fail, the reply and the log say what is left.
+- No price, or several currencies: the old one can't be told, so it stays changed and the reply says so. Filters that match nothing end up here.
+
+Hotel searches of one account take turns within a process. What is left open: another process or the website using the account during a switch sees the temporary currency; a server killed during a switch leaves it (shutdown waits 10 s for the call); and a search that reports the wrong currency would have the wrong one set back. Not confirmed live: whether the website shows the preference.
+
+A lodging search can fail for a moment: run 51842957743 got one 502 from `POST /api/lodging/searchLodgings`, and a rerun passed. The POST only reads, so it is sent once more after a 502, 503 or 504 (after 1 s, or a `Retry-After` of up to 10 s), both sends and the wait within its 45 s. `RestClient` never resends the currency POST itself; only `search_hotels` repeats it, to set the old value back.

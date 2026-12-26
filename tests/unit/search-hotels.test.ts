@@ -1,5 +1,7 @@
 import { WanderlogAuthError, WanderlogError, WanderlogNetworkError } from "../../src/errors.ts";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { requestSignal } from "../../src/cancellation.ts";
+import { settlesAtOnce } from "../support/settles-at-once.ts";
 import {
   aggregateFacets,
   buildSearchBody,
@@ -7,8 +9,9 @@ import {
   projectOffer,
   findHotels,
   searchHotels,
+  type SearchHotelsArgs,
 } from "../../src/tools/search-hotels.ts";
-import type { LodgingOffer } from "../../src/types.ts";
+import type { LodgingOffer, LodgingSearchResponse } from "../../src/types.ts";
 import type { AppContext } from "../../src/context.ts";
 import { must } from "../support/must.ts";
 import { failure, reply, success } from "../support/tool-context.ts";
@@ -1238,8 +1241,14 @@ describe("search_hotels as the assistant reads it", () => {
     vi.useRealTimers();
   });
 
+  const nothing = () => Promise.resolve({ isComplete: true, offers: [] });
+
   it("says the currency was set even when the search then fails", async () => {
-    const failing = ctx({ searchLodgings: () => Promise.reject(new Error("socket hang up")) });
+    let calls = 0;
+    const failing = ctx({
+      searchLodgings: () =>
+        ++calls === 1 ? nothing() : Promise.reject(new Error("socket hang up")),
+    });
 
     expect(reply(await searchHotels(failing, { ...ARGS, currency: "EUR" }))).toEqual(
       failure(`Unexpected error: socket hang up\n\n${SET}`),
@@ -1251,7 +1260,10 @@ describe("search_hotels as the assistant reads it", () => {
     ["turned it away unread", new WanderlogError("Slow down", "rate_limited")],
     ["wants a new login", new WanderlogAuthError()],
   ])("claims no change when Wanderlog %s", async (_how, error) => {
-    const refused = ctx({ setCurrencyPreference: () => Promise.reject(error) });
+    const refused = ctx({
+      searchLodgings: nothing,
+      setCurrencyPreference: () => Promise.reject(error),
+    });
 
     expect(reply(await searchHotels(refused, { ...ARGS, currency: "EUR" }))).toEqual(
       failure(error.toUserMessage()),
@@ -1266,7 +1278,10 @@ describe("search_hotels as the assistant reads it", () => {
     ["its server failed", new WanderlogError("500", "upstream_error")],
     ["something unforeseen broke", new Error("socket hang up")],
   ])("says the currency may have changed when %s", async (_how, error) => {
-    const failing = ctx({ setCurrencyPreference: () => Promise.reject(error) });
+    const failing = ctx({
+      searchLodgings: nothing,
+      setCurrencyPreference: () => Promise.reject(error),
+    });
 
     const result = reply(await searchHotels(failing, { ...ARGS, currency: "EUR" }));
 
@@ -1357,5 +1372,345 @@ describe("search_hotels as the assistant reads it", () => {
     Object.assign(searched.config, { defaultCurrency: "rupees" });
 
     expect(reply(await searchHotels(searched, { ...ARGS, currency: "EUR" })).isError).toBe(false);
+  });
+});
+
+describe("search_hotels in a currency the account is not set to", () => {
+  const ARGS = { geo_id: 80, ...STAY };
+  const priced = (...currencies: string[]): LodgingSearchResponse => ({
+    isComplete: true,
+    offers: currencies.map((currencyCode, i) => ({
+      lodging: {
+        id: { type: "google", lodgingId: String(i) },
+        name: `Hotel ${String(i)}`,
+        location: { latitude: 0, longitude: 0 },
+      },
+      priceRate: { amount: 10, currencyCode, site: "google", bookingUrl: "u" },
+    })),
+  });
+
+  interface Options {
+    preference?: string;
+    userId?: number;
+    /** Answers instead of the account's preference; undefined leaves it to that. */
+    search?: (n: number) => Promise<LodgingSearchResponse> | undefined;
+    /** Fails the nth change of preference, after it took effect when `took` says so. */
+    set?: (n: number) => Error | undefined;
+    took?: boolean;
+    log?: string[];
+  }
+
+  /** An account whose hotel prices come in its saved preference, as live. */
+  function account(options: Options = {}) {
+    const log = options.log ?? [];
+    const state = { preference: options.preference ?? "USD" };
+    const bodies: Parameters<AppContext["rest"]["searchLodgings"]>[0][] = [];
+    const limits: (number | undefined)[] = [];
+    const signals: (AbortSignal | undefined)[] = [];
+    let searches = 0;
+    let sets = 0;
+    const ctx = fakeCtx({
+      getGeo: () => Promise.resolve({ id: 80, name: "Pattaya", bounds: [1, 2, 3, 4] }),
+      searchLodgings: async (body) => {
+        const n = ++searches;
+        bodies.push(body);
+        log.push(`search in ${state.preference}`);
+        await Promise.resolve();
+        return options.search?.(n) ?? priced(state.preference);
+      },
+      setCurrencyPreference: async (currency: string, limit?: number) => {
+        const n = ++sets;
+        limits.push(limit);
+        signals.push(requestSignal.getStore());
+        log.push(`set ${currency}`);
+        await Promise.resolve();
+        const error = options.set?.(n);
+        if (!error || options.took) state.preference = currency;
+        if (error) throw error;
+      },
+    });
+    Object.assign(ctx, { config: {}, userId: options.userId ?? 1 });
+    return { ctx, log, state, bodies, limits, signals };
+  }
+
+  const empty = () => Promise.resolve(priced());
+  const SWITCHED = ["search in USD", "set GBP", "search in GBP", "set USD"];
+  const lost = () => new WanderlogError("500", "upstream_error");
+  const NOT_BACK =
+    "The currency preference of your Wanderlog login is now GBP and was USD: it was switched for this search and could not be set back.";
+
+  async function searched(ctx: AppContext, args: Partial<SearchHotelsArgs> = {}) {
+    const done = searchHotels(ctx, { ...ARGS, currency: "GBP", ...args });
+    await vi.runAllTimersAsync();
+    return reply(await done);
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each(["USD", "usd"])("changes nothing when the prices already come in %s", async (asked) => {
+    const { ctx, log } = account();
+
+    const result = await searched(ctx, { currency: asked });
+
+    expect(log).toEqual(["search in USD"]);
+    expect(result.text).toContain("google USD 10");
+    expect(result.text).not.toContain("preference");
+  });
+
+  it("switches for the search and sets the old currency back, saying nothing", async () => {
+    const { ctx, log, state, limits } = account();
+
+    const result = await searched(ctx, { currency: "gbp" });
+
+    expect(log).toEqual(SWITCHED);
+    expect(state.preference).toBe("USD");
+    expect(result.text).toContain("google GBP 10");
+    expect(result.text).not.toContain("preference");
+    // The way back has its own, shorter limit
+    expect(limits).toEqual([undefined, 5_000]);
+  });
+
+  it("sets it back when the search fails", async () => {
+    const { ctx, log } = account({
+      search: (n) => (n === 2 ? Promise.reject(new Error("socket hang up")) : undefined),
+    });
+
+    const result = await searched(ctx);
+
+    expect(log).toEqual(SWITCHED);
+    expect(result).toEqual(failure("Unexpected error: socket hang up"));
+  });
+
+  it("sets it back when the call is cancelled, outside the cancelled signal", async () => {
+    const call = new AbortController();
+    const { ctx, log, signals } = account({
+      search: (n) => {
+        if (n !== 2) return undefined;
+        call.abort();
+        return Promise.reject(new WanderlogError("cancelled", "cancelled"));
+      },
+    });
+
+    await requestSignal.run(call.signal, () => searched(ctx));
+
+    expect(log).toEqual(SWITCHED);
+    expect(signals).toEqual([call.signal, undefined]);
+  });
+
+  it("sets it back when the switch went unanswered", async () => {
+    const { ctx, log, state } = account({ set: (n) => (n === 1 ? lost() : undefined), took: true });
+
+    const result = await searched(ctx);
+
+    expect(log).toEqual(["search in USD", "set GBP", "set USD"]);
+    expect(state.preference).toBe("USD");
+    expect(result).toEqual(failure(lost().toUserMessage()));
+  });
+
+  it("leaves it alone when the switch was refused", async () => {
+    const refused = new WanderlogError("Wanderlog refused it", "refused");
+    const { ctx, log } = account({ set: () => refused });
+
+    const result = await searched(ctx);
+
+    expect(log).toEqual(["search in USD", "set GBP"]);
+    expect(result).toEqual(failure(refused.toUserMessage()));
+  });
+
+  it("tries the way back again after 500 ms and then 1 s", async () => {
+    const { ctx, log, state } = account({ set: (n) => (n === 2 || n === 3 ? lost() : undefined) });
+
+    const done = searchHotels(ctx, { ...ARGS, currency: "GBP" });
+    await vi.advanceTimersByTimeAsync(499);
+    expect(log).toEqual(SWITCHED);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(log).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(log).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(1);
+    const result = reply(await done);
+
+    expect(log).toEqual([...SWITCHED, "set USD", "set USD"]);
+    expect(state.preference).toBe("USD");
+    expect(result.text).not.toContain("preference");
+  });
+
+  it("says which currency the account is left in after three failures", async () => {
+    const { ctx, log } = account({ set: (n) => (n > 1 ? lost() : undefined) });
+
+    const result = await searched(ctx);
+
+    expect(log).toEqual([...SWITCHED, "set USD", "set USD"]);
+    expect(result.isError).toBe(false);
+    expect(result.text.endsWith(`\n\n${NOT_BACK}`)).toBe(true);
+    expect(console.error).toHaveBeenCalledWith(
+      "[wanderdog] the currency preference could not be set back from GBP to USD",
+    );
+  });
+
+  it("says so after a failed search too", async () => {
+    const { ctx } = account({
+      set: (n) => (n > 1 ? lost() : undefined),
+      search: (n) => (n === 2 ? Promise.reject(new Error("socket hang up")) : undefined),
+    });
+
+    expect(await searched(ctx)).toEqual(failure(`Unexpected error: socket hang up\n\n${NOT_BACK}`));
+  });
+
+  it("does not claim the switch when neither it nor the way back was answered", async () => {
+    const { ctx } = account({ set: () => lost() });
+
+    const result = await searched(ctx);
+
+    expect(result.text).toBe(
+      `${lost().toUserMessage()}\n\nThe currency preference of your Wanderlog login may now be GBP; it was USD, and could not be set back.`,
+    );
+  });
+
+  it.each([
+    ["no price was shown", priced()],
+    ["prices came in several currencies", priced("USD", "THB")],
+    ["the currency shown is no code", priced("US$")],
+    ["the currency shown only starts as a code", priced("USDT")],
+    ["the currency shown only ends as a code", priced("xUSD")],
+  ])("keeps the new currency when %s", async (_case, first) => {
+    const { ctx, log } = account({
+      search: (n) => (n === 1 ? Promise.resolve(first) : undefined),
+    });
+
+    const result = await searched(ctx);
+
+    expect(log).toEqual(["search in USD", "set GBP", "search in GBP"]);
+    expect(result.text).toContain(
+      "This search set the currency preference of your Wanderlog login to GBP. It was not put back.",
+    );
+  });
+
+  it("goes by the prices, not by a rate that shows none", async () => {
+    const [offer] = priced("USD").offers;
+    const unpriced = { ...must(offer).priceRate, amount: null as never, currencyCode: "THB" };
+    const { ctx, log } = account({
+      search: (n) =>
+        n === 1
+          ? Promise.resolve({
+              isComplete: true,
+              offers: [{ ...must(offer), priceRates: [unpriced as never, must(offer?.priceRate)] }],
+            })
+          : undefined,
+    });
+
+    await searched(ctx);
+
+    expect(log).toEqual(SWITCHED);
+  });
+
+  it.each<[string, Options]>([
+    ["the old currency can't be told", { search: (n) => (n === 1 ? empty() : undefined) }],
+    ["the way back fails", { set: (n) => (n > 1 ? lost() : undefined) }],
+  ])("searches for a caller that asks to hear nothing, when %s", async (_case, options) => {
+    const { ctx } = account(options);
+
+    const done = findHotels(ctx, { ...ARGS, currency: "GBP" });
+    await vi.runAllTimersAsync();
+
+    expect((await done).currency).toBe("GBP");
+  });
+
+  it("looks for the currency without the price band, which is in the other one", async () => {
+    const { ctx, bodies } = account();
+
+    await searched(ctx, { price_range: [1, 2] });
+
+    expect(bodies.map((b) => b.filters?.priceRange)).toEqual([null, [1, 2]]);
+  });
+
+  it("searches again with the price band when the currency already fits", async () => {
+    const { ctx, bodies, log } = account();
+
+    await searched(ctx, { currency: "USD", price_range: [1, 2] });
+
+    expect(log).toEqual(["search in USD", "search in USD"]);
+    expect(bodies.map((b) => b.filters?.priceRange)).toEqual([null, [1, 2]]);
+  });
+
+  it("does not wait for the rest of a search once it shows another currency", async () => {
+    const { ctx, log } = account({
+      search: (n) =>
+        n === 1 ? Promise.resolve({ ...priced("USD"), isComplete: false }) : undefined,
+    });
+
+    await searched(ctx);
+
+    expect(log).toEqual(SWITCHED);
+  });
+
+  it.each([
+    ["shows the wanted currency", priced("GBP")],
+    ["shows no price yet", priced()],
+    ["shows several", priced("USD", "THB")],
+  ])("asks on while an incomplete search %s", async (_case, first) => {
+    const { ctx, log } = account({
+      preference: "GBP",
+      search: (n) => (n === 1 ? Promise.resolve({ ...first, isComplete: false }) : undefined),
+    });
+
+    await searched(ctx);
+
+    expect(log).toEqual(["search in GBP", "search in GBP"]);
+  });
+
+  it("lets searches on one account take turns, so none sets back another's choice", async () => {
+    const log: string[] = [];
+    const first = account({ log });
+
+    const done = Promise.all([
+      searchHotels(first.ctx, { ...ARGS, currency: "GBP" }),
+      searchHotels(first.ctx, { ...ARGS, currency: "EUR" }),
+      searchHotels(first.ctx, ARGS),
+    ]);
+    await vi.runAllTimersAsync();
+    await done;
+
+    expect(log).toEqual([
+      ...SWITCHED,
+      "search in USD",
+      "set EUR",
+      "search in EUR",
+      "set USD",
+      "search in USD",
+    ]);
+  });
+
+  it("goes on to the next search after one has failed, and holds no other account up", async () => {
+    const log: string[] = [];
+    let release = (): void => undefined;
+    const slow = account({
+      log,
+      userId: 2,
+      search: () =>
+        new Promise((_resolve, reject) => {
+          release = () => {
+            reject(new Error("socket hang up"));
+          };
+        }),
+    });
+    const other = account({ log, userId: 3 });
+
+    const failing = searchHotels(slow.ctx, ARGS);
+    const next = searchHotels(account({ log, userId: 2, preference: "THB" }).ctx, ARGS);
+    await settlesAtOnce(searchHotels(other.ctx, ARGS));
+    expect(log).toEqual(["search in USD", "search in USD"]);
+    release();
+    await settlesAtOnce(failing);
+    await settlesAtOnce(next);
+
+    expect(log).toEqual(["search in USD", "search in USD", "search in THB"]);
   });
 });
