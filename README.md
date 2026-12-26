@@ -43,7 +43,7 @@ Calls that worked in 0.3 and now fail or do something else, each with what to do
 - `wanderlog_delete_trip` and `wanderlog_get_trip_forwarding_email` — delete a trip you own (its exact title confirms it), or get the address to forward reservation emails to.
 - Writes are checked against Wanderlog before they're reported as made, and the reply says so when that can't be confirmed.
 - Safer by default — `wanderlog_get_trip_url` gives the view-only link unless you ask to edit, and a reference that can mean several bookings or places changes nothing.
-- Some calls that worked in 0.3 now fail or behave differently: see [Upgrading from 0.3](#upgrading-from-03). Every change is listed in [CHANGELOG.md](CHANGELOG.md).
+- Some calls that worked in 0.3 now fail or behave differently: see [Upgrading from 0.3](#upgrading-from-03). New features and fixes are listed in the [release notes](https://github.com/isaac-douglas/wanderlog-mcp/releases).
 
 ## What's New in v0.3.1
 
