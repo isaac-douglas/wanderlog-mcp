@@ -202,6 +202,9 @@ export const BLANK_OPTIONAL_SECTION = `Leave it out if you don't mean a list. ${
 /** What replies call a list without a heading, and so what a user writes for one. */
 const UNTITLED = "(untitled)";
 
+const isPlacesAlias = (ref: string) =>
+  ["places to visit", "places"].includes(oneLine(ref).toLowerCase());
+
 /**
  * Every section that `ref` names. The default list aliases name one by identity instead of
  * heading. "(untitled)" names the undated lists without a heading that hold something, as well
@@ -210,10 +213,10 @@ const UNTITLED = "(untitled)";
  */
 export function sectionsNamed(trip: TripPlan, ref: string): SectionMatch[] {
   const normalized = oneLine(ref).toLowerCase();
-  if (normalized === "places to visit" || normalized === "places") {
-    const found = findPlacesToVisitSection(trip);
-    return found ? [found] : [];
-  }
+  // Once it is renamed on wanderlog.com, a list really headed so comes before an unnamed one
+  const alias = isPlacesAlias(ref);
+  const byName = headedPlaces(defaultKind(trip));
+  if (alias && byName) return [byName];
 
   if (normalized === UNTITLED) return shownAsUntitled(trip);
 
@@ -224,7 +227,12 @@ export function sectionsNamed(trip: TripPlan, ref: string): SectionMatch[] {
   // Spacing is compared as replies show it, so two that read the same are both found. A
   // hyphen typed for an en or em dash finds the heading, after one with the same dashes
   const shown = headed((heading) => heading);
-  return shown.length > 0 ? shown : headed((heading) => heading.replace(DASHES, "-"));
+  const matches = shown.length > 0 ? shown : headed((heading) => heading.replace(DASHES, "-"));
+  if (!alias) return matches;
+  const lists = matches.filter(({ section }) => isList(section));
+  if (lists.length > 0) return lists;
+  const unnamed = findPlacesToVisitSection(trip);
+  return unnamed ? [unnamed] : [];
 }
 
 function shownAsUntitled(trip: TripPlan): SectionMatch[] {
@@ -255,7 +263,11 @@ export function resolveSectionRef(trip: TripPlan, ref: string, optional = false)
   }
   const candidates = sectionsNamed(trip, ref);
   const [first, ...others] = candidates;
-  if (!first) return { kind: "none" };
+  if (!first) {
+    const refusal = isPlacesAlias(ref) ? cannotTellPlaces(trip) : undefined;
+    if (refusal) throw refusal;
+    return { kind: "none" };
+  }
   if (others.length === 0) return { kind: "unique", match: first };
   if (oneLine(ref).toLowerCase() === UNTITLED) {
     const count = String(candidates.length);
@@ -298,7 +310,10 @@ export function isSystemSection(section: Section): boolean {
 export function isCustomSection(trip: TripPlan, index: number): boolean {
   const section = trip.itinerary.sections[index];
   if (!section || section.mode === "dayPlan" || isSystemSection(section)) return false;
-  return findPlacesToVisitSection(trip)?.index !== index;
+  // The list adds went to before it was renamed stays protected, whether or not adds still do
+  const lists = defaultKind(trip);
+  const byHeading = headedPlaces(lists) ?? lists.find((list) => list.section.heading === "");
+  return byHeading?.index !== index;
 }
 
 /**
@@ -399,22 +414,63 @@ export function buildPlaceBlock(
   return base as unknown as Block;
 }
 
-/**
- * Finds the "Places to visit" section (the default normal+placeList section
- * at the top of every trip). Returns its index in trip.itinerary.sections.
- */
-export function findPlacesToVisitSection(trip: TripPlan): {
-  index: number;
-  section: Section;
-} | null {
-  const lists = trip.itinerary.sections.flatMap((section, index) =>
+const defaultKind = (trip: TripPlan): SectionMatch[] =>
+  trip.itinerary.sections.flatMap((section, index) =>
     section.type === "normal" && section.mode === "placeList" ? [{ index, section }] : [],
   );
-  // A trip can hold an untitled list besides this one, on either side of it
+
+const headedPlaces = (lists: SectionMatch[]) =>
+  lists.find(({ section }) => section.heading === "Places to visit");
+
+/**
+ * Finds the "Places to visit" section (the default normal+placeList section at the top of
+ * every trip). Returns its index in trip.itinerary.sections.
+ *
+ * Once it is renamed on wanderlog.com nothing known marks which list it was. Then only a list
+ * without a heading is taken: the trip's one list, or the one of them that holds something. An
+ * empty one beside other lists may be the second default of a new trip, which get_trip hides.
+ */
+export function findPlacesToVisitSection(trip: TripPlan): SectionMatch | null {
+  const lists = defaultKind(trip);
+  const headed = headedPlaces(lists);
+  if (headed) return headed;
+  const [only, ...others] = lists.filter(
+    ({ section }) =>
+      oneLine(section.heading) === "" && (lists.length === 1 || contents(section).length > 0),
+  );
+  return only && others.length === 0 ? only : null;
+}
+
+/** Why nothing stands for "Places to visit", where the trip has lists it could be. */
+function cannotTellPlaces(trip: TripPlan): WanderlogError | undefined {
+  const lists = defaultKind(trip);
+  if (lists.length === 0) return undefined;
+  // Those a user can see or has named: an empty unnamed one is neither
+  const names = new Set(
+    lists.flatMap(({ section }) => {
+      const heading = oneLine(section.heading);
+      if (heading) return [`"${heading}"`];
+      return contents(section).length > 0 ? [`"${UNTITLED}"`] : [];
+    }),
+  );
+  return new WanderlogError(
+    `Trip has no list called "Places to visit", and which list stands for it can't be told. Nothing was changed.`,
+    "no_places_section",
+    names.size > 0
+      ? `Its lists: ${[...names].join(", ")}. Ask the user which one they mean, then name it, or a day where the tool takes one.`
+      : "None of its lists has a name. Add to a day, or ask the user to name a list on wanderlog.com.",
+  );
+}
+
+/** The refusal for a trip that cannot say where its places go. */
+export function noPlacesList(trip: TripPlan): WanderlogError {
   return (
-    lists.find(({ section }) => section.heading === "Places to visit") ??
-    lists.find(({ section }) => section.heading === "") ??
-    null
+    cannotTellPlaces(trip) ??
+    new WanderlogError(
+      "Trip has no 'Places to visit' list",
+      "no_places_section",
+      "This is unexpected — Wanderlog usually creates one automatically. Try adding to a specific day instead.",
+    )
   );
 }
 
@@ -486,13 +542,7 @@ export function findTargetSection(trip: TripPlan, day?: string): TargetSection {
     return { index: found.index, section: found.section, label: `day ${daySection.date}` };
   }
   const places = findPlacesToVisitSection(trip);
-  if (!places) {
-    throw new WanderlogError(
-      "Trip has no 'Places to visit' list",
-      "no_places_section",
-      "This is unexpected — Wanderlog usually creates one automatically. Try adding to a specific day instead.",
-    );
-  }
+  if (!places) throw noPlacesList(trip);
   const label = listLabel(places.section, "places to visit");
   return { index: places.index, section: places.section, label };
 }

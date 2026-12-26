@@ -253,8 +253,8 @@ export async function updateTripDates(ctx: AppContext, args: Args): Promise<Tool
         throw new WanderlogError("A removed day section is still present", "stale_target");
       }
       const also = diff.toRemove
-        .map(({ section }) => deletedToo(section, entry.justBefore))
-        .join("");
+        .map(({ section }) => deletedToo(section, entry.justBefore, entry.snapshot).trim())
+        .filter(Boolean);
       return { diff, also, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
@@ -271,6 +271,6 @@ export async function updateTripDates(ctx: AppContext, args: Args): Promise<Tool
         `  Removed ${String(result.diff.toRemove.length)} day(s): ${result.diff.toRemove.map((r) => r.date).join(", ")}`,
       );
     }
-    return textResult(summary.join("\n") + result.also);
+    return textResult([...summary, ...result.also].join("\n"));
   });
 }

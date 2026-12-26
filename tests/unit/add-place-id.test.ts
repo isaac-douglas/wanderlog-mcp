@@ -295,7 +295,7 @@ describe("addPlace through the server", () => {
 
     expect(await w.call("wanderlog_add_place", { trip_key: KEY, place: "market" })).toEqual(
       failed(
-        "Trip has no 'Places to visit' list\n\nThis is unexpected — Wanderlog usually creates one automatically. Try adding to a specific day instead.",
+        'Trip has no list called "Places to visit", and which list stands for it can\'t be told. Nothing was changed.\n\nIts lists: "Food", "Sights". Ask the user which one they mean, then name it, or a day where the tool takes one.',
       ),
     );
     expect(sentOps(w)).toEqual([]);

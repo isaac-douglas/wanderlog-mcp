@@ -93,7 +93,7 @@ export async function deleteSection(ctx: AppContext, args: Args): Promise<ToolRe
         label: headingLabel(section),
         tripTitle: titleText(trip.title),
         lost: held && `, with ${held}`,
-        also: deletedToo(section, entry.justBefore),
+        also: deletedToo(section, entry.justBefore, entry.snapshot),
       };
     });
     const text = `Deleted section "${result.label}" from "${result.tripTitle}"${result.lost}.${result.also}`;
