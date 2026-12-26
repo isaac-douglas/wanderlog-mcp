@@ -178,30 +178,58 @@ export type SectionRefResult =
 
 const DASHES = /[\u2010-\u2015\u2212]/g;
 
+export const BLANK_SECTION =
+  'A blank section name names no list. Write "(untitled)" for a list without a title.';
+
+/** What replies call a list without a heading, and so what a user writes for one. */
+const UNTITLED = "(untitled)";
+
 /**
- * Resolve a section heading without silently picking the first duplicate.
- * The default list aliases remain unambiguous because they resolve by section
- * identity instead of heading. All other headings return every match so
- * mutation tools can fail safely when a trip contains duplicate list names.
+ * Every section that `ref` names. The default list aliases name one by identity instead of
+ * heading. "(untitled)" names the undated lists without a heading, as well as any section
+ * really headed so.
  */
-export function resolveSectionRef(trip: TripPlan, ref: string): SectionRefResult {
+export function sectionsNamed(trip: TripPlan, ref: string): SectionMatch[] {
   const normalized = oneLine(ref).toLowerCase();
   if (normalized === "places to visit" || normalized === "places") {
     const found = findPlacesToVisitSection(trip);
-    return found ? { kind: "unique", match: found } : { kind: "none" };
+    return found ? [found] : [];
   }
 
   const headed = (fold: (heading: string) => string): SectionMatch[] =>
-    trip.itinerary.sections.flatMap((section, index) =>
-      fold(oneLine(section.heading).toLowerCase()) === fold(normalized) ? [{ index, section }] : [],
-    );
+    trip.itinerary.sections.flatMap((section, index) => {
+      const heading = oneLine(section.heading).toLowerCase();
+      const unnamed = heading === "" && normalized === UNTITLED && isList(section);
+      return unnamed || fold(heading) === fold(normalized) ? [{ index, section }] : [];
+    });
   // Spacing is compared as replies show it, so two that read the same are both found. A
   // hyphen typed for an en or em dash finds the heading, after one with the same dashes
   const shown = headed((heading) => heading);
-  const candidates = shown.length > 0 ? shown : headed((heading) => heading.replace(DASHES, "-"));
+  return shown.length > 0 ? shown : headed((heading) => heading.replace(DASHES, "-"));
+}
+
+/** Undated, and neither a booking section nor the Notes block at the top of a trip. */
+function isList(section: Section): boolean {
+  return section.mode !== "dayPlan" && section.type !== "textOnly" && !isSystemSection(section);
+}
+
+/**
+ * Resolve a section heading without silently picking the first duplicate, so that mutation
+ * tools can fail safely when a trip contains duplicate list names. A blank name is refused
+ * outright, as are several lists that "(untitled)" fits.
+ */
+export function resolveSectionRef(trip: TripPlan, ref: string): SectionRefResult {
+  if (oneLine(ref) === "") throw new WanderlogValidationError(BLANK_SECTION);
+  const candidates = sectionsNamed(trip, ref);
   const [first, ...others] = candidates;
   if (!first) return { kind: "none" };
   if (others.length === 0) return { kind: "unique", match: first };
+  if (oneLine(ref).toLowerCase() === UNTITLED) {
+    throw new WanderlogValidationError(
+      `"${ref}" is ambiguous: ${String(candidates.length)} lists are shown that way. Nothing was changed.`,
+      "Ask the user to name one of them on wanderlog.com, then retry.",
+    );
+  }
   return { kind: "ambiguous", candidates };
 }
 
@@ -428,7 +456,7 @@ export function findBlockTargetSection(
     const found = requireSectionByRef(trip, target.section);
     if (found.section.mode === "dayPlan") {
       throw new WanderlogValidationError(
-        `Section "${oneLine(found.section.heading || target.section)}" is a dated section. Use the "day" parameter to add a ${blockLabel} to an itinerary day.`,
+        `Section "${oneLine(found.section.heading)}" is a dated section. Use the "day" parameter to add a ${blockLabel} to an itinerary day.`,
       );
     }
     return {

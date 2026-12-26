@@ -1,0 +1,159 @@
+/**
+ * A list without a heading is shown as "(untitled)" and asked for by that name. A blank name
+ * asks for nothing, so that it can never delete or fill a list the user did not name.
+ */
+import { describe, expect, it } from "vitest";
+import { resolveSectionRef } from "../../src/tools/shared.js";
+import type { Section, TripPlan } from "../../src/types.ts";
+import { must } from "../support/must.ts";
+import { toolWorld } from "../support/tool-world.ts";
+import { KEY, lisbonTrip, S } from "../support/trips.ts";
+
+const WRITE = 'Write "(untitled)" for a list without a title.';
+
+/** Every tool that takes a list's name, with the argument that takes it. */
+const TAKERS: [tool: string, argument: string, more: Record<string, unknown>][] = [
+  ["delete_section", "section", {}],
+  ["update_section", "section", { heading: "Meals" }],
+  ["reorder_sections", "section", { position: 2 }],
+  ["reorder_places", "section", { place_ref: "Kiosk", position: 2 }],
+  ["move_place", "target_section", { place_ref: "Castle" }],
+  ["move_block", "target_section", { block: "Castle", position: 1 }],
+  ["add_note", "section", { text: "x" }],
+  ["add_checklist", "section", { items: ["x"] }],
+  ["add_place", "section", { place: "Time Out Market" }],
+  ["add_section", "after_section", { heading: "Later" }],
+  ["set_checklist_item", "section", { item: "Tickets" }],
+];
+
+/** The Food list has no heading, and holds what the tools need to find there. */
+function untitledFood(): TripPlan {
+  const trip = lisbonTrip();
+  const food = must(trip.itinerary.sections[S.food]);
+  food.heading = "";
+  const [castle] = must(trip.itinerary.sections[S.places]).blocks;
+  food.blocks = ["Kiosk", "Bakery"].map((name, i) => ({
+    ...castle,
+    id: 900 + i,
+    place: { name, place_id: name },
+  })) as unknown as Section["blocks"];
+  food.blocks.push({
+    id: 950,
+    type: "checklist",
+    title: "",
+    items: [{ id: 951, checked: false, text: { ops: [{ insert: "Tickets\n" }] } }],
+  } as unknown as Section["blocks"][number]);
+  return trip;
+}
+
+async function call(trip: TripPlan, tool: string, args: Record<string, unknown>) {
+  const w = await toolWorld(trip);
+  const result = await w.call(`wanderlog_${tool}`, { trip_key: KEY, ...args });
+  return { ...result, ops: w.fake.ops };
+}
+
+describe.each(TAKERS)("%s", (tool, argument, more) => {
+  it.each(["", " ", " \n "])("refuses a list named %j, saying what to write", async (name) => {
+    const result = await call(untitledFood(), tool, { ...more, [argument]: name });
+
+    expect(result.isError, result.text).toBe(true);
+    expect(result.text).toContain(WRITE);
+    expect(result.ops).toEqual([]);
+  });
+
+  it('finds the list without a heading by "(untitled)"', async () => {
+    const result = await call(untitledFood(), tool, { ...more, [argument]: "(Untitled)" });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(result.ops).not.toEqual([]);
+  });
+
+  it.each<[string, (trip: TripPlan) => void]>([
+    ["two lists without a heading", (t) => (must(t.itinerary.sections[S.sights]).heading = " ")],
+    [
+      'a list headed "(untitled)" beside one without',
+      (t) => (must(t.itinerary.sections[S.sights]).heading = "(Untitled)"),
+    ],
+  ])("changes nothing with %s", async (_what, change) => {
+    const trip = untitledFood();
+    change(trip);
+
+    const result = await call(trip, tool, { ...more, [argument]: "(untitled)" });
+
+    expect(result.isError, result.text).toBe(true);
+    expect(result.text).toContain("name one of them on wanderlog.com");
+    expect(result.ops).toEqual([]);
+  });
+});
+
+it('"(untitled)" is never a day or a booking section', () => {
+  const trip = lisbonTrip();
+  for (const section of trip.itinerary.sections) section.heading = "";
+  must(trip.itinerary.sections[S.notes]).heading = "Notes";
+  must(trip.itinerary.sections[S.places]).heading = "Places to visit";
+  must(trip.itinerary.sections[S.sights]).heading = "Sights";
+
+  expect(resolveSectionRef(trip, "(untitled)")).toMatchObject({
+    kind: "unique",
+    match: { index: S.food },
+  });
+  must(trip.itinerary.sections[S.food]).heading = "Food";
+  expect(resolveSectionRef(trip, "(untitled)")).toEqual({ kind: "none" });
+});
+
+it('a list really headed "(untitled)" is found by it where no list is unnamed', () => {
+  const trip = lisbonTrip();
+  must(trip.itinerary.sections[S.food]).heading = "(untitled)";
+
+  expect(resolveSectionRef(trip, "(untitled)")).toMatchObject({
+    kind: "unique",
+    match: { index: S.food },
+  });
+});
+
+it('update_section still clears a title with heading ""', async () => {
+  const result = await call(lisbonTrip(), "update_section", { section: "Food", heading: "" });
+
+  expect(result.isError, result.text).toBe(false);
+  expect(result.ops).toHaveLength(1);
+});
+
+describe("what set_checklist_item suggests for narrowing", () => {
+  /** A checklist with an item of one text in each of these sections. */
+  const listed = (sections: number[], headings: Record<number, string> = {}) => {
+    const trip = untitledFood();
+    must(trip.itinerary.sections[S.food]).blocks = [];
+    for (const [index, heading] of Object.entries(headings)) {
+      must(trip.itinerary.sections[Number(index)]).heading = heading;
+    }
+    sections.forEach((section, i) => {
+      must(trip.itinerary.sections[section]).blocks.push({
+        id: 960 + i,
+        type: "checklist",
+        title: `List ${String(i)}`,
+        items: [{ id: 970 + i, checked: false, text: { ops: [{ insert: "Wine\n" }] } }],
+      } as unknown as Section["blocks"][number]);
+    });
+    return trip;
+  };
+  const narrow = async (trip: TripPlan) =>
+    (await call(trip, "set_checklist_item", { item: "Wine" })).text;
+
+  it.each<[string, number[], Record<number, string>, boolean]>([
+    ["a list found by its heading", [S.sights, S.day2], {}, true],
+    ["the one list without a heading", [S.food, S.day2], {}, true],
+    ["one of two lists found by name", [S.sights, S.food], { [S.food]: "Sights " }, false],
+    ["two lists without a heading", [S.food, S.sights], { [S.sights]: "" }, false],
+    ["lists of one heading", [S.food, S.sights], { [S.food]: "Wines", [S.sights]: "Wines" }, false],
+    ["days alone", [S.day2, S.day3], {}, false],
+  ])("names section only for %s", async (_what, sections, headings, suggested) => {
+    const text = await narrow(listed(sections, headings));
+
+    expect(text).toContain("matches 2 checklist items");
+    expect(text).toContain(
+      suggested
+        ? "narrow with 'checklist', 'day' or 'section'."
+        : "narrow with 'checklist' or 'day'.",
+    );
+  });
+});

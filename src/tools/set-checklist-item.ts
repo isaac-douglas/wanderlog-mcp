@@ -10,12 +10,14 @@ import {
   findBlockById,
   findDaySectionByDate,
   resolveSectionRef,
+  sectionsNamed,
   submitOp,
+  BLANK_SECTION,
 } from "./shared.js";
 import { checklistText, SINCE_REMOVED } from "./items.js";
 import { extractDeltaText } from "./remove-note.js";
 import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined, titleText, holding, cannotPick } from "../guards.js";
+import { defined, titleText, holding, cannotPick, oneLine } from "../guards.js";
 
 export const setChecklistItemInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the checklist."),
@@ -43,7 +45,7 @@ export const setChecklistItemInputSchema = {
     ),
   section: z
     .string()
-    .min(1)
+    .min(1, BLANK_SECTION)
     .optional()
     .describe(
       "Optional undated section heading to search (e.g. 'Trip Preparations'). Matching is case-insensitive and takes precedence over 'day'.",
@@ -98,7 +100,7 @@ export function resolveSectionIndices(
   args: Pick<Args, "day" | "section">,
 ): number[] {
   const sections = trip.itinerary.sections;
-  if (args.section) {
+  if (args.section !== undefined) {
     const resolved = resolveSectionRef(trip, args.section);
     if (resolved.kind === "none") throw new WanderlogNotFoundError("Section", args.section);
     if (resolved.kind === "ambiguous") {
@@ -151,6 +153,14 @@ export function findChecklistItemTargets(
   return holding(listed, itemQuery, (t) => t.itemText.toLowerCase());
 }
 
+/** Whether 'section' can name the list a target is in. A day is narrowed to with 'day'. */
+function listNameable(trip: TripPlan, { sectionIndex }: ChecklistItemTarget): boolean {
+  const section = defined(trip.itinerary.sections[sectionIndex]);
+  if (section.mode === "dayPlan") return false;
+  const [only, ...others] = sectionsNamed(trip, oneLine(section.heading) || "(untitled)");
+  return only?.index === sectionIndex && others.length === 0;
+}
+
 function describeTarget(target: ChecklistItemTarget): string {
   const box = target.checked ? "[x]" : "[ ]";
   const list = target.checklistTitle ? `"${flat(target.checklistTitle)}" checklist` : "checklist";
@@ -181,9 +191,12 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
               ).length === 0) ||
             (wanted.location !== other.location && !wanted.location.includes("(untitled)")),
         );
+        const narrowers = targets.some((target) => listNameable(trip, target))
+          ? "'checklist', 'day' or 'section'"
+          : "'checklist' or 'day'";
         return {
           response: errorResult(
-            `"${args.item}" matches ${String(targets.length)} checklist items:\n${lines}${suffix}\n\nCall again with a more specific substring, or narrow with 'checklist', 'day' or 'section'.${stuck}`,
+            `"${args.item}" matches ${String(targets.length)} checklist items:\n${lines}${suffix}\n\nCall again with a more specific substring, or narrow with ${narrowers}.${stuck}`,
           ),
         };
       }

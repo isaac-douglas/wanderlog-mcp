@@ -352,7 +352,7 @@ const added = (heading: string) => newSection("normal", heading, "map-marker", "
 const SEE = "Use wanderlog_get_trip to see available sections.";
 
 /**
- * Lisbon whose only untitled section is the Sights list; " " refers to it. Undecided: a new
+ * Lisbon whose only untitled section is the Sights list; "(untitled)" refers to it. Undecided: a new
  * trip has a second default list headed "", and whether these tools should treat it as a
  * custom list is not settled. Tests using this record what they do today.
  */
@@ -483,7 +483,7 @@ describe("update_section", () => {
   });
 
   it("can name an untitled list", async () => {
-    const { result } = await rename(" ", "Museums", untitledSights());
+    const { result } = await rename("(untitled)", "Museums", untitledSights());
 
     expect(result).toEqual(
       success('Renamed section "(untitled)" → "Museums" in "Lisbon Getaway".'),
@@ -492,7 +492,7 @@ describe("update_section", () => {
 
   it.each([
     ["Food", "Food", lisbonTrip(), "Food"],
-    [" ", "", untitledSights(), "(untitled)"],
+    ["(untitled)", "", untitledSights(), "(untitled)"],
   ])("leaves %j alone when the heading is already %j", async (section, heading, trip, label) => {
     const { result, submitted } = await rename(section, heading, trip);
 
@@ -586,7 +586,7 @@ describe("delete_section", () => {
 
   it.each([
     ["Food", stockedFood(), S.food, "Food"],
-    [" ", untitledSights(), S.sights, "(untitled)"],
+    ["(untitled)", untitledSights(), S.sights, "(untitled)"],
   ])("deletes %j whole", async (section, trip, index, label) => {
     const { result, submitted } = await remove(section, trip);
 

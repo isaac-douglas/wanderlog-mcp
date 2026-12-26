@@ -8,6 +8,7 @@ import {
   submitOp,
   findPlacesToVisitSection,
   headingLabel,
+  BLANK_SECTION,
 } from "./shared.js";
 import { noteNow, SECTION_NOTE_HELP, sectionNoteOps } from "./section-note.js";
 import type { Section, TripPlan } from "../types.js";
@@ -18,7 +19,7 @@ export const updateSectionInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the section to update."),
   section: z
     .string()
-    .min(1)
+    .min(1, BLANK_SECTION)
     .describe(
       "The section to update, identified by its current heading (e.g. 'Food & Drink', 'Places to visit'). Use wanderlog_get_trip to see available sections.",
     ),

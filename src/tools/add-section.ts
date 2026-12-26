@@ -2,7 +2,13 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { buildSectionObject, resolveSectionRef, requireUserId, submitOp } from "./shared.js";
+import {
+  buildSectionObject,
+  resolveSectionRef,
+  requireUserId,
+  submitOp,
+  BLANK_SECTION,
+} from "./shared.js";
 import { runTool, type ToolResult } from "./tool-result.js";
 import { Added } from "./added.js";
 import { titleText, oneLine } from "../guards.js";
@@ -17,6 +23,7 @@ export const addSectionInputSchema = {
     ),
   after_section: z
     .string()
+    .min(1, BLANK_SECTION)
     .optional()
     .describe(
       "Insert the new section immediately after an existing section identified by its heading (e.g. 'Places to visit', 'Food & Drink'). Omit to append at the end of the trip.",
@@ -65,7 +72,7 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
         );
       }
       let insertIndex: number;
-      if (args.after_section) {
+      if (args.after_section !== undefined) {
         const resolved = resolveSectionRef(trip, args.after_section);
         if (resolved.kind === "none") {
           throw new WanderlogValidationError(
@@ -90,7 +97,8 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
     });
 
     const headingLabel = heading || "(untitled)";
-    const positionLabel = args.after_section ? `after "${args.after_section}"` : "at the end";
+    const positionLabel =
+      args.after_section !== undefined ? `after "${args.after_section}"` : "at the end";
     const text = `Added section "${headingLabel}" ${positionLabel} in "${tripTitle}".`;
     return additions.reply("the section", text);
   });

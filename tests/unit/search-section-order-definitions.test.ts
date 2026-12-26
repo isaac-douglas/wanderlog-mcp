@@ -169,7 +169,7 @@ const DEFINITIONS: Definition[] = [
     params: {
       trip_key: [name, "add the section to"],
       heading: [text, "Omit for an untitled section"],
-      after_section: [text, "Omit to append at the end"],
+      after_section: [name, "Omit to append at the end"],
     },
   },
   {

@@ -2,7 +2,13 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { isCustomSection, resolveSectionRef, submitOp, headingLabel } from "./shared.js";
+import {
+  isCustomSection,
+  resolveSectionRef,
+  submitOp,
+  headingLabel,
+  BLANK_SECTION,
+} from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { titleText } from "../guards.js";
 
@@ -10,7 +16,7 @@ export const deleteSectionInputSchema = {
   trip_key: z.string().min(1).describe("The trip to delete the section from."),
   section: z
     .string()
-    .min(1)
+    .min(1, BLANK_SECTION)
     .describe(
       "The section to delete, identified by its heading (e.g. 'Food & Drink'). Use wanderlog_get_trip to see available sections.",
     ),

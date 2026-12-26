@@ -13,7 +13,7 @@ import {
   validatePosition,
 } from "./organization-shared.js";
 import { checkMayLeave, checkStandsOnce } from "./move-block.js";
-import { describeSection, submitOp } from "./shared.js";
+import { describeSection, submitOp, BLANK_SECTION } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { titleText } from "../guards.js";
 
@@ -27,7 +27,7 @@ export const movePlaceInputSchema = z.object({
     ),
   target_section: z
     .string()
-    .min(1)
+    .min(1, BLANK_SECTION)
     .optional()
     .describe(
       "Destination undated list heading, such as 'Food & Drink' or 'Places to visit'. Provide exactly one of target_section and target_day.",

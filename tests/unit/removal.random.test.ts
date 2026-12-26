@@ -132,6 +132,7 @@ describe.each(REMOVERS)("%s by random names", (tool, argument, put, left, more) 
       const gone = [0, 1, 2].filter((i) => !left(w.fake.trip(KEY)).includes(FIRST + i));
       expect(gone, JSON.stringify({ names, wanted })).toEqual(fits.length === 1 ? fits : []);
       removed += gone.length;
+      await w.close();
     }
     // Or the rounds prove little
     expect(removed).toBeGreaterThan(5);

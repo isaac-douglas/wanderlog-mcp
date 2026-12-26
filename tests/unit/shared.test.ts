@@ -29,6 +29,7 @@ import {
   requireUserId,
   resolveEndpointPlace,
   resolveSectionRef,
+  BLANK_SECTION,
   sectionInsertOp,
   validateChronology,
   validateDateRange,
@@ -542,7 +543,7 @@ describe("target sections", () => {
     });
   });
 
-  it.each(["Nightlife", ""])("says when section %j does not exist", (name) => {
+  it.each(["Nightlife", "(untitled)"])("says when section %j does not exist", (name) => {
     const trip = tripOf(bare({ heading: "Food" }));
     expect(thrown(() => findBlockTargetSection(trip, { section: name }, "note"))).toEqual(
       invalid(
@@ -560,12 +561,10 @@ describe("target sections", () => {
     );
   });
 
-  it("refuses an unheaded dated section asked for by its empty heading", () => {
+  it.each(["", "  "])("refuses %j, which would name an unheaded dated section", (name) => {
     const trip = tripOf(bare({ mode: "dayPlan", date: "2026-05-03" }));
-    expect(thrown(() => findBlockTargetSection(trip, { section: "" }, "note"))).toEqual(
-      invalid(
-        'Section "" is a dated section. Use the "day" parameter to add a note to an itinerary day.',
-      ),
+    expect(thrown(() => findBlockTargetSection(trip, { section: name }, "note"))).toEqual(
+      invalid(BLANK_SECTION),
     );
   });
 });
