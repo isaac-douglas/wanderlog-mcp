@@ -1,8 +1,8 @@
-import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
+import { WanderlogNotFoundError, WanderlogValidationError, OWN_PLACES } from "../errors.js";
 import { describeBlock } from "../resolvers/booking.js";
 import { retryAdvice } from "../resolvers/retry.js";
 import { resolveDay } from "../resolvers/day.js";
-import { resolvePlaceRef, type PlaceRefMatch } from "../resolvers/place-ref.js";
+import { refuseUnclearPlace, resolvePlaceRef, type PlaceRefMatch } from "../resolvers/place-ref.js";
 import type { PlaceBlock, Section, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
 import {
@@ -71,12 +71,13 @@ export function resolvePlaceWithinSection(
     ...trip,
     itinerary: { ...trip.itinerary, sections: [sectionMatch.section] },
   };
-  const resolved = resolvePlaceRef(scopedTrip, placeRef);
-  if (resolved.kind === "none") throw new WanderlogNotFoundError("Place", placeRef);
+  refuseUnclearPlace(trip, placeRef);
+  // Days and names are read against the whole trip, then only this section's places count
+  const resolve = (ref: string) => resolvePlaceRef(scopedTrip, ref, trip);
+  const resolved = resolve(placeRef);
+  if (resolved.kind === "none") throw new WanderlogNotFoundError("Place", placeRef, OWN_PLACES);
   if (resolved.kind === "ambiguous") {
-    const { notes, advice } = retryAdvice(scopedTrip, resolved.candidates, placeRef, (ref) =>
-      resolvePlaceRef(scopedTrip, ref),
-    );
+    const { notes, advice } = retryAdvice(scopedTrip, resolved.candidates, placeRef, resolve);
     const names = resolved.candidates
       .map((candidate, index) => {
         const name = describeBlock(candidate.block);

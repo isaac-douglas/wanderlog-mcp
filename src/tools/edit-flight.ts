@@ -6,6 +6,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { describeFlight, twinNote } from "../resolvers/booking.js";
 import { retryAdvice } from "../resolvers/retry.js";
 import { resolveFlightRef } from "../resolvers/flight-ref.js";
+import { refuseNoName } from "../resolvers/place-ref.js";
 import type { AirportEndpoint, FlightBlock, TripPlan } from "../types.js";
 import { isFlightBlock } from "../types.js";
 import {
@@ -171,6 +172,7 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
 }
 
 function resolveUniqueFlight(trip: TripPlan, ref: string, tripKey: string) {
+  refuseNoName(trip, ref, isFlightBlock);
   const resolved = resolveFlightRef(trip, ref);
   if (resolved.kind === "none") {
     throw new WanderlogError(

@@ -53,8 +53,14 @@ export class WanderlogAuthError extends WanderlogError {
   }
 }
 
+/** The advice when a reference matches none of a trip's own places. */
+export const OWN_PLACES: ErrorOptions = {
+  hint: "It may be in the trip under another spelling: read the names with wanderlog_get_trip and call again with one of them.",
+  followUps: ["Call wanderlog_get_trip to see the trip's places."],
+};
+
 export class WanderlogNotFoundError extends WanderlogError {
-  constructor(resource: string, identifier?: string) {
+  constructor(resource: string, identifier?: string, advice?: ErrorOptions) {
     const id = identifier ? ` '${identifier}'` : "";
     const res = resource.toLowerCase();
     const options: ErrorOptions =
@@ -86,7 +92,7 @@ export class WanderlogNotFoundError extends WanderlogError {
                   followUps: ["Retry this tool with a destination name."],
                 }
               : {};
-    super(`${resource}${id} not found`, "not_found", options);
+    super(`${resource}${id} not found`, "not_found", advice ?? options);
     this.name = "WanderlogNotFoundError";
   }
 }

@@ -97,13 +97,14 @@ function readings(entries: Entry[], ref: string): Entry[] {
   const places = filed.filter((e) => e.name !== "");
   const whole = (text: string) => places.filter((p) => p.name === text);
   const asWords = (text: string) => places.filter((p) => ` ${p.name} `.includes(` ${text} `));
+  // Part of a name counts from the start of a word: "last" is not in "blast"
   const meant = (text: string) => {
     const kind = text.replace(/^(the|my) /, "");
     const isKind = KINDS.includes(kind);
     const booked = filed.filter((e) => e.kind === kind);
     if (isKind && booked.length > 0) return booked;
     if (whole(text).length > 0) return whole(text);
-    return isKind ? asWords(text) : places.filter((p) => p.name.includes(text));
+    return isKind ? asWords(text) : places.filter((p) => ` ${p.name}`.includes(` ${text}`));
   };
 
   if (whole(ref).length > 0) return whole(ref);
