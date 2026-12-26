@@ -232,10 +232,10 @@ export function buildUpdateDatesOps(
 }
 
 /**
- * What deleting a day would lose, its own note included. Takes less than a full
+ * What deleting a day or a list would lose, its own note included. Takes less than a full
  * Section: real day sections may arrive without blocks.
  */
-function contents(section: { blocks?: unknown[]; text?: unknown }): string[] {
+export function contents(section: { blocks?: unknown[]; text?: unknown }): string[] {
   const held: string[] = [];
   const blocks = section.blocks?.length ?? 0;
   if (blocks > 0) held.push(`${String(blocks)} block(s)`);

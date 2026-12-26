@@ -208,4 +208,8 @@ Revisit if a program or an MCP Apps view needs them: search_hotels and search_gu
 
 ## search_hotels and the currency preference (2026-12-25)
 
-`currency` is applied by `POST /api/sessionStore {key: "currencyPreference"}`, which outlasts the search. No request that reads the old value is known, so it is not put back; the description and the reply say so. If that POST itself times out or fails in Wanderlog, it may still have taken effect, and the reply says the preference may have been changed. Not confirmed live: whether the website shows the changed preference, and whether a search without it returns prices in the preference (if so, a search made first would reveal the old value, and it could be restored). Probe (g) asks the last of these; it changes the test account's preference, so it runs only with the probe.
+`currency` is applied by `POST /api/sessionStore {key: "currencyPreference"}`, which outlasts the search. No request that reads the old value is known, so it is not put back; the description and the reply say so. If that POST itself times out or fails in Wanderlog, it may still have taken effect, and the reply says the preference may have been changed. Confirmed live (run 51866768981, probe (g)): a search without `currency` returns prices in the account's preference (USD, then EUR once that was set, then USD again). So a search made first would reveal the old value, and it could be restored; the tool does not do this yet. Not confirmed live: whether the website shows the changed preference. Probe (g) changes the test account's preference, so it runs only with the probe.
+
+## View keys, confirmed live (run 51866768981)
+
+A new trip's view key is view-only for a signed-out stranger: the trip could be read by it, a write sent with it over the socket was not acknowledged, and the same write sent with the edit key was. Not covered: what the view key allows someone signed in to another account.

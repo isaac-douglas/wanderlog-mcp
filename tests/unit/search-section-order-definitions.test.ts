@@ -219,11 +219,16 @@ const DEFINITIONS: Definition[] = [
   },
   {
     tool: "delete_section",
-    rules: ["are permanently removed", "are protected and cannot be removed"],
+    rules: [
+      "are permanently removed",
+      "before passing force: true",
+      "are protected and cannot be removed",
+    ],
     required: ["trip_key", "section"],
     params: {
       trip_key: [name, "delete the section from"],
       section: [name, "by its heading"],
+      force: [{ type: "boolean", default: false }, "after the user agreed"],
     },
   },
   {

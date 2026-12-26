@@ -13,7 +13,7 @@ const WRITE = 'Write "(untitled)" for a list without a title.';
 
 /** Every tool that takes a list's name, with the argument that takes it. */
 const TAKERS: [tool: string, argument: string, more: Record<string, unknown>][] = [
-  ["delete_section", "section", {}],
+  ["delete_section", "section", { force: true }],
   ["update_section", "section", { heading: "Meals" }],
   ["reorder_sections", "section", { position: 2 }],
   ["reorder_places", "section", { place_ref: "Kiosk", position: 2 }],

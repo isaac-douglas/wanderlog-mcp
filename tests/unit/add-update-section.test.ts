@@ -578,20 +578,65 @@ describe("update_section", () => {
 });
 
 describe("delete_section", () => {
-  const remove = async (section: string, trip = lisbonTrip()) => {
+  const remove = async (section: string, trip = lisbonTrip(), force?: boolean) => {
     const world = toolContext(trip);
-    const result = await deleteSection(world.ctx, { trip_key: "T", section });
+    const result = await deleteSection(world.ctx, {
+      trip_key: "T",
+      section,
+      ...(force === undefined ? {} : { force }),
+    });
     return { ...world, result: reply(result) };
   };
 
-  it.each([
-    ["Food", stockedFood(), S.food, "Food"],
-    ["(untitled)", untitledSights(), S.sights, "(untitled)"],
-  ])("deletes %j whole", async (section, trip, index, label) => {
-    const { result, submitted } = await remove(section, trip);
+  const noted = (insert: unknown): TripPlan => {
+    const trip = lisbonTrip();
+    Object.assign(must(trip.itinerary.sections[S.food]), {
+      text: { ops: [{ insert }, { insert: "\n" }] },
+    });
+    return trip;
+  };
+  const both = (): TripPlan => {
+    const trip = stockedFood();
+    must(trip.itinerary.sections[S.food]).text = { ops: [{ insert: "Book ahead\n" }] };
+    return trip;
+  };
+
+  it.each<[string, () => TripPlan, number, string, boolean | undefined]>([
+    ["Food", lisbonTrip, S.food, "Food", undefined],
+    ["(untitled)", untitledSights, S.sights, "(untitled)", undefined],
+    ["Food", () => noted("  "), S.food, "Food", undefined],
+    ["Food", lisbonTrip, S.food, "Food", true],
+  ])("deletes the empty list %j (%#)", async (section, make, index, label, force) => {
+    const trip = make();
+    const { result, submitted } = await remove(section, trip, force);
 
     expect(result).toEqual(success(`Deleted section "${label}" from "Lisbon Getaway".`));
     expect(submitted).toEqual([[{ p: [...SECTIONS, index], ld: trip.itinerary.sections[index] }]]);
+  });
+
+  it.each<[string, () => TripPlan, string]>([
+    ["two blocks", stockedFood, "2 block(s)"],
+    ["a note of its own", () => noted("Book ahead"), 'its own note "Book ahead"'],
+    ["an image", () => noted({ image: "x" }), 'its own note ""'],
+    ["both", both, '2 block(s), its own note "Book ahead"'],
+  ])("deletes a list with %s only when forced, and says so", async (_what, make, held) => {
+    for (const force of [undefined, false]) {
+      const refused = await remove("Food", make(), force);
+
+      expect(refused.result).toEqual(
+        failure(
+          `Section "Food" of "Lisbon Getaway" holds ${held}, so it was not deleted.\n\nAsk the user before passing force: true, or move the items first.`,
+        ),
+      );
+      expect(refused.submitted).toEqual([]);
+    }
+    const trip = make();
+    const { result, submitted } = await remove("Food", trip, true);
+
+    expect(result).toEqual(success(`Deleted section "Food" from "Lisbon Getaway", with ${held}.`));
+    expect(submitted).toEqual([
+      [{ p: [...SECTIONS, S.food], ld: trip.itinerary.sections[S.food] }],
+    ]);
   });
 
   const protectedSection = (name: string) =>
