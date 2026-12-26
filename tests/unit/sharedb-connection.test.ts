@@ -127,6 +127,16 @@ describe("ShareDBClient connection lifecycle", () => {
     client.close();
   });
 
+  it("leaves no handshake timer behind when the socket closes first", async () => {
+    const client = new ShareDBClient(config, "tripA");
+    const connected = client.connect();
+
+    latestSocket().terminate();
+
+    await settlesAtOnce(expect(connected).rejects.toMatchObject({ code: "ws_closed" }));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("does not repeat the handshake on a second init", async () => {
     const client = await subscribedClient();
 
@@ -380,6 +390,20 @@ describe("ShareDBClient remote ops", () => {
     expect(listener).not.toHaveBeenCalled();
     expect(client.version).toBe(7);
     expect(client.needsRefetch).toBe(true);
+    client.close();
+  });
+
+  it("asks for no fresh snapshot before anything has arrived", () => {
+    expect(new ShareDBClient(config, "tripA").needsRefetch).toBe(false);
+  });
+
+  it("ignores a frame that is not an object", async () => {
+    const { client, listener } = await listening();
+
+    latestSocket().receive(null);
+    latestSocket().receive(browserOp(7));
+
+    expect(listener).toHaveBeenCalledTimes(1);
     client.close();
   });
 
