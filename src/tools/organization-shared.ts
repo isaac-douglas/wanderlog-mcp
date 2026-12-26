@@ -72,12 +72,12 @@ export function resolvePlaceWithinSection(
     itinerary: { ...trip.itinerary, sections: [sectionMatch.section] },
   };
   refuseNoName(trip, placeRef);
-  const resolved = resolvePlaceRef(scopedTrip, placeRef);
+  // Days and names are read against the whole trip, then only this section's places count
+  const resolve = (ref: string) => resolvePlaceRef(scopedTrip, ref, trip);
+  const resolved = resolve(placeRef);
   if (resolved.kind === "none") throw new WanderlogNotFoundError("Place", placeRef);
   if (resolved.kind === "ambiguous") {
-    const { notes, advice } = retryAdvice(scopedTrip, resolved.candidates, placeRef, (ref) =>
-      resolvePlaceRef(scopedTrip, ref),
-    );
+    const { notes, advice } = retryAdvice(scopedTrip, resolved.candidates, placeRef, resolve);
     const names = resolved.candidates
       .map((candidate, index) => {
         const name = describeBlock(candidate.block);

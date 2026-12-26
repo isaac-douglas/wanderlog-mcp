@@ -309,9 +309,9 @@ describe("move_place replies and ops", () => {
     ],
     [
       "an ambiguous place",
-      { place_ref: "st", target_day: "day 1" },
+      { place_ref: "b", target_day: "day 1" },
       lisbonTrip(),
-      `Place reference "st" is ambiguous: 1. Castle in ${PLACES}; 2. Jeronimos Monastery in day 2026-05-03. Retry with an ordinal and/or day filter.`,
+      `Place reference "b" is ambiguous: 1. Bairro Hotel (check-in 2026-05-03, check-out 2026-05-05) in section "Hotels and lodging"; 2. Belem Tower in day 2026-05-03. Retry with an ordinal and/or day filter.`,
     ],
     [
       "a block that is not a place",

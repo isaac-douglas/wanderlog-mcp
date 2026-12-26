@@ -446,13 +446,13 @@ describe("moveBlock replies", () => {
     ],
     [
       "an ambiguous source",
-      { block: "st", position: 1 },
-      'The block reference "st" is ambiguous:\n  1. Castle — "Places to visit"\n  2. Jeronimos Monastery — day 2026-05-03\n\nRetry with an ordinal prefix such as "1st st" or add a day filter.',
+      { block: "b", position: 1 },
+      'The block reference "b" is ambiguous:\n  1. Bairro Hotel (check-in 2026-05-03, check-out 2026-05-05) — "Hotels and lodging"\n  2. Belem Tower — day 2026-05-03\n\nRetry with an ordinal prefix such as "1st b" or add a day filter.',
     ],
     [
       "an ambiguous after target",
-      { block: "Castle", after: "st" },
-      'The after target reference "st" is ambiguous:\n  1. Castle — "Places to visit"\n  2. Jeronimos Monastery — day 2026-05-03\n\nRetry with an ordinal prefix such as "1st st" or add a day filter.',
+      { block: "Castle", after: "b" },
+      'The after target reference "b" is ambiguous:\n  1. Bairro Hotel (check-in 2026-05-03, check-out 2026-05-05) — "Hotels and lodging"\n  2. Belem Tower — day 2026-05-03\n\nRetry with an ordinal prefix such as "1st b" or add a day filter.',
     ],
     [
       "a target in another section",

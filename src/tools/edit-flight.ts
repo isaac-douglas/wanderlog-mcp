@@ -172,7 +172,7 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
 }
 
 function resolveUniqueFlight(trip: TripPlan, ref: string, tripKey: string) {
-  refuseNoName(trip, ref);
+  refuseNoName(trip, ref, isFlightBlock);
   const resolved = resolveFlightRef(trip, ref);
   if (resolved.kind === "none") {
     throw new WanderlogError(

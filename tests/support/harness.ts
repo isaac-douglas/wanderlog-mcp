@@ -32,6 +32,8 @@ export interface World {
    * undeclared one, on a declared one that never happened, and on unused injected faults.
    */
   expectProblem(pattern: RegExp): void;
+  /** Tears this world down now, for a test that makes too many to leave them all open. */
+  close(): Promise<void>;
   /** For deliberately broken calls whose refusals are not what is under test. */
   expectAnyProblem(): void;
 }
@@ -139,7 +141,7 @@ export async function startWorld(
 
   const declared: RegExp[] = [];
   let anything = false;
-  open.push(async (knownBug) => {
+  const teardown = async (knownBug: boolean) => {
     ctx.tripCache.clear();
     ctx.pool.closeAll();
     await client.close();
@@ -153,12 +155,17 @@ export async function startWorld(
       neverHappened: declared.filter((pattern) => !problems.some((p) => pattern.test(p))),
       unusedFaults: fake.pendingFaults,
     }).toEqual({ undeclared: [], neverHappened: [], unusedFaults: [] });
-  });
+  };
+  open.push(teardown);
 
   return {
     fake,
     ctx,
     client,
+    async close() {
+      open.splice(open.indexOf(teardown), 1);
+      await teardown(false);
+    },
     async call(tool, args = {}) {
       const result = await client.callTool({ name: tool, arguments: args });
       const content = result.content as { type: string; text: string }[];

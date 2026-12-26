@@ -127,9 +127,12 @@ describe.each(REMOVERS)("%s by random names", (tool, argument, put, left, more) 
       const w = await toolWorld(trip);
 
       await w.call(tool, { trip_key: KEY, [argument]: wanted, ...more });
+      const after = w.fake.trip(KEY);
+      // Hundreds of open sockets would use up the machine's ports
+      await w.close();
 
       const fits = fitting(read, wanted);
-      const gone = [0, 1, 2].filter((i) => !left(w.fake.trip(KEY)).includes(FIRST + i));
+      const gone = [0, 1, 2].filter((i) => !left(after).includes(FIRST + i));
       expect(gone, JSON.stringify({ names, wanted })).toEqual(fits.length === 1 ? fits : []);
       removed += gone.length;
     }

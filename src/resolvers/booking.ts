@@ -39,10 +39,28 @@ export function normalize(s: string): string {
     .toLowerCase();
 }
 
+const literally = (ref: string) => ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Where a word starts: not after a letter or a digit. */
+const WORD_START = "(?<![\\p{L}\\p{M}\\p{N}])";
+
+/** Scripts written with no space between words, where any character may start one. */
+const UNSPACED =
+  "[\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Thai}\\p{scx=Lao}\\p{scx=Khmer}\\p{scx=Myanmar}]";
+
 /** Whether normalized `text` holds `ref` as whole words: "Columbus" holds no "bus". */
 export function holdsWords(text: string, ref: string): boolean {
-  const literal = ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${literal}(?![\\p{L}\\p{M}\\p{N}])`, "u").test(text);
+  return new RegExp(`${WORD_START}${literally(ref)}(?![\\p{L}\\p{M}\\p{N}])`, "u").test(text);
+}
+
+/**
+ * A test for `ref` in a text from the start of a word: "mile" is in "Milestone", "one"
+ * is not. Built once for a search, as compiling the scripts takes a while.
+ */
+export function startingAWord(ref: string): (text: string) => boolean {
+  const start = `(?:${WORD_START}|(?<=${UNSPACED})|(?=${UNSPACED}))`;
+  const pattern = new RegExp(`${start}${literally(ref)}`, "u");
+  return (text) => pattern.test(text);
 }
 
 /**

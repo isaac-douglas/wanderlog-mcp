@@ -8,6 +8,7 @@ import {
   isOn,
   normalize,
   nthOf,
+  startingAWord,
   type Pick,
   withoutArticle,
 } from "./booking.js";
@@ -111,30 +112,44 @@ export function parseOrdinal(ref: string): ParsedOrdinal | null {
  * Diacritics are not normalized: "Senso-ji" will not match "Sensō-ji".
  * Whitespace is collapsed and trimmed before matching.
  */
-export function resolvePlaceRef(trip: TripPlan, ref: string): PlaceRefResult {
-  return finalize(findPlaceRefs(trip, ref));
+export function resolvePlaceRef(trip: TripPlan, ref: string, whole = trip): PlaceRefResult {
+  return finalize(findPlaceRefs(trip, ref, whole));
 }
 
+/** Words that stand for an item without naming one. */
+const FILLER = /^(?:one|item|place|thing|stop|entry)$/;
+
 /**
- * Refuses a reference that names nothing, only a day, an order or both: "first on day
- * 2", "on May 4", "second". Read as words, it would take whatever holds them, on any
- * day. A place called just that is meant.
+ * Refuses a reference that names nothing, only a day, an order, a word such as "one"
+ * or several of these: "first on day 2", "on May 4", "the last one". Read as words, it
+ * would take whatever holds them. A place called just that is meant. `among` limits
+ * what is listed.
  */
-export function refuseNoName(trip: TripPlan, ref: string): void {
+export function refuseNoName(
+  trip: TripPlan,
+  ref: string,
+  among: (block: Block) => boolean = () => true,
+): void {
   const text = flat(ref);
   const on = /^(?:(.*) )?on (.+)/i.exec(text);
   const dates = datesMeant(trip, String(on?.[2]));
   const before = dates ? (defined(on)[1] ?? "") : text;
   const rest = withoutArticle(before.toLowerCase());
+  const counted = parseOrdinal(rest)?.rest ?? rest;
   // An ordinal is all of it when it counts whatever is put after it
-  const nothing = rest === "" ? dates !== null : parseOrdinal(`${rest} x`)?.rest === "x";
-  const named = [text, before].map(normalize);
-  if (!nothing || matchNames(trip, (name) => named.includes(name)).length > 0) return;
+  const nothing =
+    rest === "" ? dates !== null : FILLER.test(counted) || parseOrdinal(`${rest} x`)?.rest === "x";
+  if (!nothing) return;
+  const onThose = (block: Block, section: Section) =>
+    // A note or checklist is on its section's day; a booking can last several
+    Boolean(dates?.some((day) => section.date === day || isOn({ block, section }, [day])));
+  if (matchWholeName(trip, normalize(text)).length > 0) return;
+  // "the last one on day 2" counts the places called "One", but only those on that day
+  const named = [before, counted].map(normalize);
+  const called = matchNames(trip, (name) => named.includes(name));
+  if (called.some((m) => !dates || onThose(m.block, m.section))) return;
 
-  // A note or checklist is on its section's day; a booking can last several
-  const there = matchBlocks(trip, (block, section) =>
-    Boolean(dates?.some((day) => section.date === day || isOn({ block, section }, [day]))),
-  );
+  const there = matchBlocks(trip, (block, section) => among(block) && onThose(block, section));
   const lines = there.map((m, i) => `\n  ${String(i + 1)}. ${blockName(m.block)}`);
   const listed = lines.length > 0 ? ` On ${String(dates)}:${lines.join("")}` : "";
   throw new WanderlogValidationError(
@@ -143,8 +158,11 @@ export function refuseNoName(trip: TripPlan, ref: string): void {
   );
 }
 
-/** Every place and booking `ref` can mean: resolvePlaceRef without its limit on candidates. */
-export function findPlaceRefs(trip: TripPlan, ref: string): PlaceRefMatch[] {
+/**
+ * Every place and booking `ref` can mean: resolvePlaceRef without its limit on candidates.
+ * A `trip` cut down to one section still reads days and known names from the `whole` one.
+ */
+export function findPlaceRefs(trip: TripPlan, ref: string, whole = trip): PlaceRefMatch[] {
   const normalized = normalize(ref);
   if (!normalized) return [];
 
@@ -152,15 +170,15 @@ export function findPlaceRefs(trip: TripPlan, ref: string): PlaceRefMatch[] {
   const named = matchWholeName(trip, normalized);
   if (named.length > 0) return named;
 
-  const compound = splitCompound(trip, ref);
+  const compound = splitCompound(whole, ref);
   if (compound) {
     // Nothing before "on" names nothing, where an empty string would match all
     if (!compound.left) return [];
-    return pick(trip, compound.left, (candidates) =>
+    return pick(trip, whole, compound.left, (candidates) =>
       candidates.filter((c) => isOn(c, compound.dates)),
     );
   }
-  return pick(trip, normalized, (candidates) => candidates);
+  return pick(trip, whole, normalized, (candidates) => candidates);
 }
 
 /** What goes by `ref`, none of its words read as an ordinal or a day. */
@@ -171,11 +189,12 @@ export function findUncounted(trip: TripPlan, ref: string): PlaceRefMatch[] {
 /** Resolves `ref`, which may start with an ordinal, among the candidates `narrow` keeps. */
 function pick(
   trip: TripPlan,
+  whole: TripPlan,
   ref: string,
   narrow: (candidates: PlaceRefMatch[]) => PlaceRefMatch[],
 ): PlaceRefMatch[] {
-  const whole = narrow(matchWholeName(trip, ref));
-  if (whole.length > 0) return whole;
+  const called = narrow(matchWholeName(trip, ref));
+  if (called.length > 0) return called;
 
   const phrase = withoutArticle(ref);
   const ordinal = parseOrdinal(phrase);
@@ -186,10 +205,9 @@ function pick(
   const counted = inBookingOrder(narrow(findByRoleOrName(trip, ordinal.rest)));
   const nth = nthOf(counted, ordinal.position);
   // "Second Cup Coffee" asked for as "Second Cup" may be meant, as may the second cup
-  const anywhere = matchPlaceWords(trip, phrase);
-  const named = narrow(anywhere);
+  const named = narrow(matchPlaceWords(trip, phrase));
   // A day without the place so named does not turn its name into a count
-  if (anywhere.length > 0 && named.length === 0) return [];
+  if (named.length === 0 && matchPlaceWords(whole, phrase).length > 0) return [];
   if (nth.kind === "none") return named;
   const picked = nth.kind === "unique" ? [nth.match] : nth.candidates;
   const others = named.filter((n) => picked.every((p) => p.block !== n.block));
@@ -208,8 +226,9 @@ function findByRoleOrName(trip: TripPlan, ref: string): PlaceRefMatch[] {
   if (exact.length > 0) return exact;
   // "bus" is in Columbus, which nobody means by it
   if (kind) return matchPlaceWords(trip, ref);
+  const inName = startingAWord(ref);
   return matchBlocks(trip, (block) =>
-    isPlaceBlock(block) ? placeName(block).includes(ref) : isBookedAs(block, ref),
+    isPlaceBlock(block) ? inName(placeName(block)) : isBookedAs(block, ref),
   );
 }
 

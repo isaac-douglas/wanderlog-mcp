@@ -9,6 +9,7 @@ import {
   inBookingOrder,
   normalize,
   nthOf,
+  startingAWord,
   withoutArticle,
 } from "../resolvers/booking.js";
 import {
@@ -58,10 +59,11 @@ export function placeLabel(section: { mode?: string; date?: string | null; headi
 function byText(trip: TripPlan, ref: string, kind: string | undefined): PlaceRefMatch[] {
   const wanted = flat(ref).toLowerCase();
   if (!wanted) return [];
+  const inWords = startingAWord(wanted);
   return trip.itinerary.sections.flatMap((section, sectionIndex) =>
     section.blocks.flatMap((block, blockIndex) =>
       (kind === undefined || block.type === kind) &&
-      words(block).some((each) => flat(each).toLowerCase().includes(wanted))
+      words(block).some((each) => inWords(flat(each).toLowerCase()))
         ? [{ section, sectionIndex, block, blockIndex }]
         : [],
     ),

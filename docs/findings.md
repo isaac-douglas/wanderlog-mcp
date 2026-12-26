@@ -47,6 +47,14 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - Assumed, confirm live: a booking cannot leave the Flights, Transit, Rental cars or Hotels list, and only notes and checklists go into Notes. `move_block` and `move_place` refuse both (a note or checklist among bookings may leave).
 - `move_block` and `move_place` look for a second copy even when `othersChanged` is set, so an item two clients moved at once is never reported as moved while it stands twice; the website's copy is found by its `previousIds`.
 
+## Part of a name counts from the start of a word (2026-12-26)
+
+A reference that is part of a name matches only where a word starts: "mile" finds Milestone Cafe, "one" does not (`startsAWord`). "the last one on day 2" took that cafe, and removed it. Notes and checklists named by their words follow the same rule; `edit_note`, `remove_note` and checklist items still match any substring. In scripts written without spaces (Han, kana, Thai, Lao, Khmer, Myanmar) a word may start anywhere.
+
+Compared over 200,000 random trips whose names included words inside other words: whole words and word beginnings found what they had before, apart from no longer also taking a word that only held them inside ("port" in "airport", "1st" in "21st", "one" in "milestone"). What is lost is the second half of a compound ("market" for Supermarket), which now says it was not found.
+
+"one", "item", "place", "thing", "stop" and "entry" name nothing by themselves, with or without an order or a day, unless a place is called just that.
+
 ## ShareDB versions (sharedb 9.0.0 client, `lib/client/doc.js`)
 
 The client now follows it for remote ops: below our version is a redelivery (ignored), above it is a gap. Upstream fetches the missed ops; we have never seen Wanderlog answer a fetch, so we drop the trip and subscribe afresh on a new socket, on the next use and never during a `submitOp` call (no op is pending during a rate-limit wait, so the hold is on the whole call). An op frame with an empty `op` still takes a version; one with no `op` at all (create, delete) marks the copy stale.

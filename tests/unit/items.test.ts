@@ -289,7 +289,7 @@ describe("a name that starts with an ordinal, with a day", () => {
 
 describe("words a note says that a place only partly has", () => {
   it.each<[string, string, string]>([
-    ["Adelaide Zoo", "first aid", "first aid"],
+    ["Aid Post", "first aid", "first aid"],
     ["Night Market", "first night", "our first night"],
     ["Night Market", "the first night on day 1", "first night out"],
   ])("lists %s and the note for %j", (place, ref, words) => {

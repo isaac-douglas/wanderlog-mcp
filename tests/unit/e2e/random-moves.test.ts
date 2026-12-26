@@ -78,8 +78,8 @@ async function run(w: World, seed: number): Promise<number> {
       if (kind === 2) return [{ p: [...path, i], lm: below(list.length) }];
       if (kind === 3 && block?.type === "note" && block.id !== moved) {
         const held = must(expected.get(block.id)) as { text: { ops: { insert: string }[] } };
-        held.text = { ops: [{ insert: `x${must(held.text.ops[0]).insert}` }] };
-        return [{ p: [...path, i, "text"], t: "rich-text", o: [{ insert: "x" }] }];
+        held.text = { ops: [{ insert: `x ${must(held.text.ops[0]).insert}` }] };
+        return [{ p: [...path, i, "text"], t: "rich-text", o: [{ insert: "x " }] }];
       }
       const li = note(fresh++);
       expected.set(li.id, li);
@@ -167,10 +167,15 @@ interface Filed {
   section: number;
 }
 
+const FILLER = "(?:one|item|place|thing|stop|entry)";
+const ORDER = "(?:first|second|last|1st)";
+/** An order, a word for an item, a day or several of these, with nothing named. */
+const NOTHING_NAMED = new RegExp(
+  `^(?:note: )?(?:(?:(?:the )?(?:${ORDER}(?: ${FILLER})?|${FILLER}))(?: on .+)?|on .+)$`,
+);
+
 function meant(all: Filed[], ref: string) {
-  if (/^(?:note: )?(?:(?:the )?(?:first|second|last)(?: on .+)?|on .+)$/.test(ref)) {
-    return { pool: [], nth: 0 };
-  }
+  if (NOTHING_NAMED.test(ref)) return { pool: [], nth: 0 };
   const [, note, digit, last, name = "", day] =
     /^(note: )?(?:(\d)(?:st|nd|rd|th) |(last) )?(.+?)(?: on day (\d))?$/.exec(ref) ?? [];
   const nameOf = ({ block }: Filed) => (block as Named).place?.name ?? "";
@@ -197,6 +202,25 @@ function meant(all: Filed[], ref: string) {
     pool = saying(name);
   }
   return { pool: pool.filter(onDay), nth: last === undefined ? Number(digit ?? 0) : -1 };
+}
+
+/** As `meant`, within one day: places only, counted there, though days and names are the trip's. */
+function reordered(all: Filed[], ref: string, section: number): Filed | undefined {
+  if (NOTHING_NAMED.test(ref) || ref.startsWith("note: ")) return undefined;
+  const [, digit, last, name = "", day] =
+    /^(?:(\d)(?:st|nd|rd|th) |(last) )?(?:the )?(.+?)(?: on day (\d))?$/.exec(ref) ?? [];
+  if (day !== undefined && section !== [S.day1, S.day2][+day - 1]) return undefined;
+  const nameOf = ({ block }: Filed) => (block as Named).place?.name ?? "";
+  const here = all.filter((each) => each.section === section);
+  const named = (part: string) => here.filter((each) => nameOf(each).includes(part));
+  if (name === "Second Cup") {
+    const spelt = all.some((each) => nameOf(each) === name);
+    return spelt ? count(named(name), 0) : count(named("Cup"), 2);
+  }
+  if (name === "first night") return count(named("Night Market"), 1);
+  const exactly = named(name).filter((each) => nameOf(each) === name);
+  const pool = exactly.length > 0 ? exactly : named(name);
+  return count(pool, last === undefined ? Number(digit ?? 0) : -1);
 }
 
 function count(pool: Filed[], nth: number): Filed | undefined {
@@ -226,6 +250,7 @@ function mixed(below: (n: number) => number): TripPlan {
   scatter(below(3), (id) => placeBlock(id, "Starbucks Reserve"), 600);
   scatter(below(4), (id) => noteBlock(id, `see Starbucks q${String(id)}q\n`), 1000);
   scatter(below(3), (id) => placeBlock(id, "Second Cup"), 700);
+  scatter(below(2), (id) => placeBlock(id, "Milestone Stopover"), 750);
   scatter(below(3), (id) => placeBlock(id, "Cup Bar"), 800);
   scatter(below(3), (id) => placeBlock(id, "Night Market"), 900);
   scatter(below(3), (id) => noteBlock(id, `our first night q${String(id)}q\n`), 1100);
@@ -238,12 +263,14 @@ function typed(below: (n: number) => number): string {
   const ordinal = ["", "", "1st ", "2nd ", "3rd ", "last "][below(6)] ?? "";
   const name = ["Starbucks", "Starbucks", "Starbucks Reserve"][below(3)] ?? "";
   const day = ["", "", " on day 1", " on day 2"][below(4)] ?? "";
-  // An order, a day or both, with nothing named
+  // An order, a word for an item, a day or several of these, with nothing named
   if (below(8) === 0) {
-    const order = ["", "first", "the last", "second"][below(4)] ?? "";
+    const order = ["", "first", "the last", "second", "1st"][below(5)] ?? "";
+    const filler = ["", "", "one", "item", "place", "thing", "stop", "entry"][below(8)] ?? "";
+    const what = `${order} ${filler}`.trim();
     const on = [" on day 1", " on day 2", " on May 4", " on 2026-05-03", ""];
-    const when = on[below(order ? on.length : on.length - 1)] ?? "";
-    return `${note}${`${order}${when}`.trim()}`;
+    const when = on[below(what ? on.length : on.length - 1)] ?? "";
+    return `${note}${`${what}${when}`.trim()}`;
   }
   // Names that bring their own ordinal
   if (below(4) === 0) {
@@ -260,7 +287,7 @@ it("puts things beside the item the one rule means, or nowhere", async () => {
   const patient = (fn: () => void, ms?: number, ...args: unknown[]) =>
     real(fn, ms === 250 || ms === 750 ? 0 : ms, ...(args as []));
   vi.spyOn(globalThis, "setTimeout").mockImplementation(patient);
-  const tally = { placed: 0, refused: 0, retried: 0, moved: 0 };
+  const tally = { placed: 0, refused: 0, retried: 0, moved: 0, reordered: 0 };
 
   for (let seed = FIRST; seed < FIRST + RUNS * 12; seed++) {
     const below = generator(seed);
@@ -327,6 +354,19 @@ it("puts things beside the item the one rule means, or nowhere", async () => {
       expect(ids.indexOf(target.block.id) - ids.indexOf(source.block.id), why()).toBe(
         side === "before" ? 1 : -1,
       );
+    }
+    // Within a day, what the reference picks becomes its first place
+    const day = below(2) === 0 ? S.day1 : S.day2;
+    const picked = reordered(filed(), moving, day)?.block;
+    const done = await call("wanderlog_reorder_places", {
+      place_ref: moving,
+      day: day === S.day1 ? "day 1" : "day 2",
+      position: 1,
+    });
+    expect(!done.isError, `${why()} reordering ${moving}: ${done.text}`).toBe(picked !== undefined);
+    if (picked) {
+      tally.reordered++;
+      expect(list(day).find((b) => b.type === "place")?.id, why()).toBe(picked.id);
     }
     w.ctx.tripCache.clear();
     w.ctx.pool.closeAll();

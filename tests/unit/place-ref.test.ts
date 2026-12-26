@@ -751,3 +751,45 @@ describe("parseOrdinal – every form", () => {
     expect(parseOrdinal(ref)).toEqual(expected);
   });
 });
+
+describe("a part of a name", () => {
+  const find = (name: string, ref: string) =>
+    resolvePlaceRef(
+      {
+        itinerary: {
+          sections: [
+            {
+              type: "normal",
+              mode: "placeList",
+              heading: "",
+              blocks: [{ id: 1, type: "place", place: { name, place_id: "1" } }],
+            },
+          ],
+        },
+      } as unknown as TripPlan,
+      ref,
+    ).kind;
+
+  it.each([
+    ["Milestone Cafe", "mile"],
+    ["Milestone Cafe", "caf"],
+    ["L'Arche", "arche"],
+    ["Sensō-ji", "ji"],
+    ["Bar (Annex)", "(annex"],
+    ["東京タワー", "タワー"],
+    ["浅草寺", "草"],
+    ["Cafe東京", "東京"],
+    ["東京Tower", "tower"],
+  ])("finds %j by %j, where a word starts", (name, ref) => {
+    expect(find(name, ref)).toBe("unique");
+  });
+
+  it.each([
+    ["Milestone Cafe", "one"],
+    ["Airport", "port"],
+    ["21st Amendment", "1st"],
+    ["Cafe", "f."],
+  ])("does not find %j by %j from inside a word", (name, ref) => {
+    expect(find(name, ref)).toBe("none");
+  });
+});

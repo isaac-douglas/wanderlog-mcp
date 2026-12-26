@@ -93,6 +93,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
       const trip = entry.snapshot;
       let blockId: number | null = null;
       let associatedDate: string | null = null;
+      let linkedTo: string | undefined;
       if (args.place) {
         refuseNoName(trip, args.place);
         const resolved = resolvePlaceRef(trip, args.place);
@@ -126,6 +127,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
           );
         }
         blockId = resolved.match.block.id;
+        linkedTo = describeBlock(resolved.match.block);
         associatedDate = resolved.match.section.date;
       }
       const expense: Record<string, unknown> = {
@@ -147,11 +149,11 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
       await additions.submit(entry, submit, ops);
       // Number(null) is 0, which no block has as its id
       const linked = findBlockById(entry.snapshot, Number(blockId)) !== null;
-      return { linked, tripTitle: titleText(trip.title) };
+      return { linked, linkedTo, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
 
-    const linkLabel = result.linked ? ` (linked to ${String(args.place)})` : "";
+    const linkLabel = result.linked ? ` (linked to ${String(result.linkedTo)})` : "";
     // The expense is stored all the same, pointing at nothing
     const unlinked =
       args.place && !result.linked
