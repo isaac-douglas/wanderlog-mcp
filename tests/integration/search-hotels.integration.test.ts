@@ -50,13 +50,20 @@ describe.runIf(process.env["WANDERLOG_PROBE"] === "1")(
   "wanderlog_search_hotels in another currency (integration)",
   () => {
     let session: LiveSession | undefined;
+    /** The currency seen first: set back here too, as a test that times out skips `finally`. */
+    let first: string | undefined;
 
     beforeAll(async () => {
       session = await openLiveSession();
     });
 
     afterAll(async () => {
-      await session?.close();
+      try {
+        const saved = first;
+        if (saved !== undefined) await withBackoff(() => must(session).setTestCurrency(saved));
+      } finally {
+        await session?.close();
+      }
     });
 
     it("sets the saved currency back, and changes nothing to show it", async () => {
@@ -88,6 +95,7 @@ describe.runIf(process.env["WANDERLOG_PROBE"] === "1")(
       const saved = (await search()).shown;
       // With no single currency there would be nothing to set back
       expect(saved).toMatch(/^[A-Z]{3}$/);
+      first = saved;
       const other = saved === "EUR" ? "GBP" : "EUR";
       try {
         expect(await search(saved)).toEqual({ shown: saved, sent: [], leftChanged: false });

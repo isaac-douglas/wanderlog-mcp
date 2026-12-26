@@ -21,22 +21,22 @@ import { isPlaceBlock } from "../types.js";
 import { checkedSubmit } from "./write-check.js";
 
 /**
- * One call at a time for each key. Per trip it serializes submits, so concurrent
+ * Per-trip mutex — serializes submits against the same trip so concurrent
  * callers can't race each other on the ShareDB version vector. Without this,
  * parallel Promise.all batches of mutations all read the cache at version N
  * simultaneously and submit stale ops that the server rejects as conflicts.
  */
-const locks = new Map<string, Promise<unknown>>();
+const submitLocks = new Map<string, Promise<unknown>>();
 
-export async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const prev = locks.get(key) ?? Promise.resolve();
+async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise<T> {
+  const prev = submitLocks.get(tripKey) ?? Promise.resolve();
   // Chain regardless of whether the previous op succeeded or failed —
   // one failed op should not permanently block the queue.
   const next = prev.then(fn, fn);
   // The map always holds a never-rejecting tail so the next caller can chain
-  // onto it safely. Dead promises are negligible; there are few keys.
-  locks.set(
-    key,
+  // onto it safely. Dead promises are negligible; the map is keyed by trip.
+  submitLocks.set(
+    tripKey,
     next.catch(() => undefined),
   );
   return next;
@@ -65,7 +65,7 @@ export async function submitOp<T>(
   tripKey: string,
   mutate: (entry: CacheEntry, submit: (ops: Json0Op[]) => Promise<void>) => Promise<T> | T,
 ): Promise<T> {
-  return withLock(tripKey, async () => {
+  return withSubmitLock(tripKey, async () => {
     const entry = await ctx.tripCache.getEntry(tripKey);
     // Once for the call: a tool checks its result after all its steps
     entry.othersChanged = false;
