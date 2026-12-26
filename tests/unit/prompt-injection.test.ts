@@ -27,8 +27,8 @@ describe("prompt-injection guard", () => {
     expect(detailed()).toContain(INJECTION_STRINGS.title);
   });
 
-  it("preserves malicious day heading verbatim", () => {
-    expect(concise()).toContain(INJECTION_STRINGS.dayHeading);
+  it("keeps a malicious day heading's words, on the day's own line", () => {
+    expect(concise()).toContain(`— ${INJECTION_STRINGS.dayHeading.replace(/\s+/g, " ")}\n`);
   });
 
   it("preserves malicious place name and note text verbatim", () => {

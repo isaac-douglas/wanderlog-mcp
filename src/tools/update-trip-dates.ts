@@ -6,6 +6,7 @@ import { deltaOps, deltaPlainText, toDelta } from "../rich-text.js";
 import type { Section, TripPlan } from "../types.js";
 import { generateBlockId, submitOp, requireDate, validateDateRange } from "./shared.js";
 import { quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export const updateTripDatesInputSchema = {
   trip_key: z.string().min(1).describe("The trip to update."),
@@ -165,7 +166,7 @@ export function buildUpdateDatesOps(
         .map((r) => `  ${r.date}: ${contents(r.section).join(", ")}`)
         .join("\n");
       throw new WanderlogValidationError(
-        `Shortening "${trip.title}" (${trip.startDate} → ${trip.endDate}) to ${newStartDate} → ${newEndDate} would delete content from ${String(nonEmpty.length)} day(s):\n${lines}`,
+        `Shortening "${titleText(trip.title)}" (${trip.startDate} → ${trip.endDate}) to ${newStartDate} → ${newEndDate} would delete content from ${String(nonEmpty.length)} day(s):\n${lines}`,
         {
           hint: "Pass force: true to delete anyway, or move the content to other days first.",
           followUps: [
@@ -256,7 +257,7 @@ export async function updateTripDates(ctx: AppContext, args: Args): Promise<Tool
       if (ops.length === 0) {
         return {
           response: textResult(
-            `"${trip.title}" already has dates ${args.start_date} → ${args.end_date}. No changes made.`,
+            `"${titleText(trip.title)}" already has dates ${args.start_date} → ${args.end_date}. No changes made.`,
           ),
         };
       }
@@ -266,7 +267,7 @@ export async function updateTripDates(ctx: AppContext, args: Args): Promise<Tool
       if (entry.snapshot.itinerary.sections.some((section) => removedSectionIds.has(section.id))) {
         throw new WanderlogError("A removed day section is still present", "stale_target");
       }
-      return { diff, tripTitle: trip.title };
+      return { diff, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
     const summary: string[] = [

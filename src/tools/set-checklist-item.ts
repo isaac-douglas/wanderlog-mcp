@@ -15,7 +15,7 @@ import {
 import { checklistText, SINCE_REMOVED } from "./items.js";
 import { extractDeltaText } from "./remove-note.js";
 import { errorResult, quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
-import { defined } from "../guards.js";
+import { defined, titleText, holding, cannotPick } from "../guards.js";
 
 export const setChecklistItemInputSchema = {
   trip_key: z.string().min(1).describe("The trip containing the checklist."),
@@ -129,10 +129,8 @@ export function findChecklistItemTargets(
     section.blocks.forEach((block, blockIndex) => {
       if (!isChecklistBlock(block)) return;
       const title = block.title ?? "";
-      if (titleQuery && !title.toLowerCase().includes(titleQuery)) return;
       block.items.forEach((item, itemIndex) => {
         const itemText = extractDeltaText(item.text).trim();
-        if (!itemText.toLowerCase().includes(itemQuery)) return;
         targets.push({
           sectionIndex,
           blockIndex,
@@ -147,7 +145,10 @@ export function findChecklistItemTargets(
       });
     });
   }
-  return targets;
+  const listed = titleQuery
+    ? holding(targets, titleQuery, (t) => t.checklistTitle.toLowerCase())
+    : targets;
+  return holding(listed, itemQuery, (t) => t.itemText.toLowerCase());
 }
 
 function describeTarget(target: ChecklistItemTarget): string {
@@ -169,9 +170,20 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
           .map((target, index) => `  ${String(index + 1)}. ${describeTarget(target)}`)
           .join("\n");
         const suffix = targets.length > 5 ? `\n  (${String(targets.length - 5)} more…)` : "";
+        // A title narrows by being held, and a day or a list's heading by naming its place
+        const stuck = cannotPick(
+          targets,
+          (t) => t.itemText.toLowerCase(),
+          (wanted, other) =>
+            (wanted.checklistTitle !== "" &&
+              holding([other], wanted.checklistTitle.toLowerCase(), (t) =>
+                t.checklistTitle.toLowerCase(),
+              ).length === 0) ||
+            (wanted.location !== other.location && !wanted.location.includes("(untitled)")),
+        );
         return {
           response: errorResult(
-            `"${args.item}" matches ${String(targets.length)} checklist items:\n${lines}${suffix}\n\nCall again with a more specific substring, or narrow with 'checklist', 'day' or 'section'.`,
+            `"${args.item}" matches ${String(targets.length)} checklist items:\n${lines}${suffix}\n\nCall again with a more specific substring, or narrow with 'checklist', 'day' or 'section'.${stuck}`,
           ),
         };
       }
@@ -202,12 +214,12 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
         }
         return {
           response: textResult(
-            `Removed "${flat(target.itemText)}" from the checklist in ${target.location} of "${trip.title}".${left}`,
+            `Removed "${flat(target.itemText)}" from the checklist in ${target.location} of "${titleText(trip.title)}".${left}`,
           ),
         };
       }
       if (target.checked === checked && target.hasCheckedField) {
-        return { target, tripTitle: trip.title, changed: false };
+        return { target, tripTitle: titleText(trip.title), changed: false };
       }
       const op: Json0Op = {
         p: [
@@ -224,7 +236,7 @@ export async function setChecklistItem(ctx: AppContext, args: Args): Promise<Too
       };
       if (target.hasCheckedField) op.od = target.storedChecked;
       await submit([op]);
-      return { target, tripTitle: trip.title, changed: true };
+      return { target, tripTitle: titleText(trip.title), changed: true };
     });
     if ("response" in result) return result.response;
 

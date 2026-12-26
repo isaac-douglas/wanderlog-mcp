@@ -1,6 +1,6 @@
 import { WanderlogValidationError } from "../errors.js";
 import type { Section, TripPlan } from "../types.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 
 const MONTHS: Record<string, number> = {
   jan: 1,
@@ -61,7 +61,7 @@ export function daysNamed(trip: TripPlan, ref: string): [DaySection, ...DaySecti
 
   if (daySections.length === 0) {
     throw new WanderlogValidationError(
-      `Trip "${trip.title}" has no day-by-day plan`,
+      `Trip "${titleText(trip.title)}" has no day-by-day plan`,
       "This trip does not yet have per-day sections to target.",
     );
   }
@@ -134,7 +134,7 @@ function pad(n: number): string {
 
 function outOfRange(trip: TripPlan, detail: string): WanderlogValidationError {
   return new WanderlogValidationError(`${OUT_OF_RANGE}: ${detail}`, {
-    hint: `Trip "${trip.title}" runs ${trip.startDate} to ${trip.endDate} (${String(trip.days)} ${trip.days === 1 ? "day" : "days"}).`,
+    hint: `Trip "${titleText(trip.title)}" runs ${trip.startDate} to ${trip.endDate} (${String(trip.days)} ${trip.days === 1 ? "day" : "days"}).`,
     followUps: [
       `Call wanderlog_get_trip with trip_key "${trip.key}" (no day filter) to see the available dates, then retry with a valid day.`,
     ],

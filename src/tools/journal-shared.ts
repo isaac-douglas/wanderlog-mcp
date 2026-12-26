@@ -1,7 +1,7 @@
 import { deltaPlainText } from "../rich-text.js";
 import type { JournalStop, PlaceData, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
-import { nonEmpty } from "../guards.js";
+import { nonEmpty, oneLine, holding, cannotPick, defined } from "../guards.js";
 
 /** A located journal stop: its index in the stops array plus the stop itself. */
 export interface StopMatch {
@@ -46,12 +46,11 @@ export function getJournalStops(trip: TripPlan): StopMatch[] {
  * title matches every stop, so `list_journal` can call with filters alone.
  */
 export function findStopMatches(trip: TripPlan, filters: StopFilters): StopMatch[] {
-  const title = filters.title ? fold(filters.title) : undefined;
-  return getJournalStops(trip).filter(({ stop }) => {
-    if (title && !fold(stop.title ?? "").includes(title)) return false;
-    if (filters.date && stopDate(stop) !== filters.date) return false;
-    return true;
-  });
+  const dated = getJournalStops(trip).filter(
+    ({ stop }) => !filters.date || stopDate(stop) === filters.date,
+  );
+  if (!filters.title) return dated;
+  return holding(dated, fold(filters.title), ({ stop }) => fold(stop.title ?? ""));
 }
 
 /**
@@ -75,9 +74,10 @@ export function findTripPlaces(trip: TripPlan, query: string): PlaceData[] {
     }
   }
   for (const { stop } of getJournalStops(trip)) collect(stop.place);
-  const matches = [...byKey.values()].filter((p) => fold(p.name).includes(q));
-  const exact = matches.filter((p) => fold(p.name) === q);
-  return exact.length > 0 ? exact : matches;
+  const all = [...byKey.values()];
+  // A whole name before those that only contain it, both as replies show them
+  const whole = all.filter((p) => oneLine(fold(p.name)) === oneLine(q));
+  return whole.length > 0 ? whole : holding(all, q, (p) => fold(p.name));
 }
 
 /**
@@ -103,7 +103,9 @@ function preview(text: string): string {
 
 /** One-line label, e.g. `Marina Bay Sands — 2026-06-14 09:00 — "journal testing!"`. */
 export function formatStop(stop: JournalStop): string {
-  const title = nonEmpty(stop.title?.trim()) ?? nonEmpty(stop.place?.name) ?? "(untitled stop)";
+  const title = oneLine(
+    nonEmpty(stop.title?.trim()) ?? nonEmpty(stop.place?.name) ?? "(untitled stop)",
+  );
   const when =
     typeof stop.dateTime === "string" ? stop.dateTime.replace("T", " ").slice(0, 16) : "(no date)";
   const body = deltaPlainText(stop.text).trim();
@@ -119,4 +121,19 @@ export function formatStopCandidateList(matches: StopMatch[], limit = 10): strin
     .join("\n");
   const suffix = matches.length > limit ? `\n  (${String(matches.length - limit)} more…)` : "";
   return `${lines}${suffix}`;
+}
+
+/** What to add to a list of stops of which one cannot be picked: a date is all that narrows. */
+export function cannotPickStop(matches: StopMatch[]): string {
+  return cannotPick(
+    matches,
+    ({ stop }) => fold(defined(stop.title)),
+    ({ stop }, other) => stopDate(stop) !== "" && stopDate(other.stop) !== stopDate(stop),
+  );
+}
+
+/** The same for places: a whole name is taken first, so only two that read the same are stuck. */
+export function cannotPickPlace(places: PlaceData[]): string {
+  const name = (place: PlaceData) => oneLine(fold(place.name));
+  return cannotPick(places, name, (wanted, other) => name(wanted) !== name(other));
 }

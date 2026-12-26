@@ -11,10 +11,15 @@ import {
   requireDate,
   requireTime,
 } from "./shared.js";
-import { findTripPlaces, getJournalStops, placeItineraryDate } from "./journal-shared.js";
+import {
+  findTripPlaces,
+  cannotPickPlace,
+  getJournalStops,
+  placeItineraryDate,
+} from "./journal-shared.js";
 import { errorResult, runTool, quoted, type ToolResult } from "./tool-result.js";
 import { Added } from "./added.js";
-import { defined } from "../guards.js";
+import { defined, oneLine, titleText } from "../guards.js";
 
 export const addJournalInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the journal stop to."),
@@ -93,7 +98,7 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
       const center = findTripCenter(entry.snapshot, entry.geos);
       if (!center) {
         throw new WanderlogError(
-          `Cannot resolve a new place for the journal stop in "${entry.snapshot.title}"`,
+          `Cannot resolve a new place for the journal stop in "${titleText(entry.snapshot.title)}"`,
           "no_location_anchor",
           "This trip has no associated geo and no existing places to anchor the search. Add a place to the trip first.",
         );
@@ -107,7 +112,7 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
       const [prediction] = predictions;
       if (prediction === undefined) {
         throw new WanderlogError(
-          `No place found matching "${args.place}" near ${entry.snapshot.title}`,
+          `No place found matching "${args.place}" near ${titleText(entry.snapshot.title)}`,
           "place_not_found",
           {
             hint: "Try a more specific name, or widen the search with wanderlog_search_places first.",
@@ -127,25 +132,25 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
       if (existing.length > 1) {
         const lines = existing
           .slice(0, 10)
-          .map((place, index) => `  ${String(index + 1)}. ${place.name}`)
+          .map((place, index) => `  ${String(index + 1)}. ${oneLine(place.name)}`)
           .join("\n");
         return {
           response: errorResult(
-            `"${args.place}" matches ${String(existing.length)} places already in "${trip.title}":\n${lines}\n\nRe-call with a more specific name.`,
+            `"${args.place}" matches ${String(existing.length)} places already in "${titleText(trip.title)}":\n${lines}\n\nRe-call with a more specific name.${cannotPickPlace(existing)}`,
           ),
         };
       }
       if (existing.length === 0 && !args.allow_new_place) {
         return {
           response: errorResult(
-            `"${args.place}" isn't a place in "${trip.title}" yet, so nothing was added. Ask the user which they want: add it to the trip with wanderlog_add_place and then journal it, or journal it without adding it to the itinerary (wanderlog_add_journal with allow_new_place: true).`,
+            `"${args.place}" isn't a place in "${titleText(trip.title)}" yet, so nothing was added. Ask the user which they want: add it to the trip with wanderlog_add_place and then journal it, or journal it without adding it to the itinerary (wanderlog_add_journal with allow_new_place: true).`,
           ),
         };
       }
       const place = existing[0] ?? searchedPlace;
       if (!place) {
         throw new WanderlogError(
-          `No place found matching "${args.place}" near ${trip.title}`,
+          `No place found matching "${args.place}" near ${titleText(trip.title)}`,
           "place_not_found",
         );
       }
@@ -165,16 +170,16 @@ export async function addJournal(ctx: AppContext, args: Args): Promise<ToolResul
       if (args.text) stop["text"] = { ops: [{ insert: args.text }] };
       const ops: Json0Op[] = [appendOp(trip.itinerary, "journal", "stops", stop)];
       await additions.submit(lockedEntry, submit, ops);
-      return { date, linkedToTrip, place, tripTitle: trip.title };
+      return { date, linkedToTrip, place, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
-    const titleLabel = args.title ?? result.place.name;
+    const titleLabel = args.title ?? oneLine(result.place.name);
     const suffix = result.linkedToTrip
       ? " (reused a place already in your trip)"
-      : ` (new place — ${result.place.name} wasn't in your itinerary)`;
+      : ` (new place — ${oneLine(result.place.name)} wasn't in your itinerary)`;
     return additions.reply(
       "the journal stop",
-      `Added journal stop "${titleLabel}" (${result.date}) at ${result.place.name} in "${result.tripTitle}"${suffix}.${args.text ? ` Text: "${quoted(args.text)}"` : ""}`,
+      `Added journal stop "${titleLabel}" (${result.date}) at ${oneLine(result.place.name)} in "${result.tripTitle}"${suffix}.${args.text ? ` Text: "${quoted(args.text)}"` : ""}`,
     );
   });
 }

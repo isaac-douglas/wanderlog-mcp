@@ -11,6 +11,7 @@ import {
 } from "./shared.js";
 import { runTool, quoted, type ToolResult } from "./tool-result.js";
 import { Added } from "./added.js";
+import { oneLine, titleText } from "../guards.js";
 
 export const addTransitInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add the transit leg to."),
@@ -105,10 +106,10 @@ export async function addTransit(ctx: AppContext, args: Args): Promise<ToolResul
       });
       const op = sectionInsertOp(lockedEntry.snapshot, "transit", block);
       await additions.submit(lockedEntry, submit, [op]);
-      return lockedEntry.snapshot.title;
+      return titleText(lockedEntry.snapshot.title);
     });
 
-    const text = `Added ${args.type} ${args.carrier} to "${tripTitle}" · ${fromPlace.name} → ${toPlace.name} · ${args.depart_date} ${args.depart_time}.`;
+    const text = `Added ${args.type} ${args.carrier} to "${tripTitle}" · ${oneLine(fromPlace.name)} → ${oneLine(toPlace.name)} · ${args.depart_date} ${args.depart_time}.`;
     return additions.reply(
       `the ${args.type} leg`,
       args.notes ? `${text} Notes: "${quoted(args.notes)}"` : text,

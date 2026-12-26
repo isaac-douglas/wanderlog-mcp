@@ -6,6 +6,7 @@ import { blockInsertion, POSITION_HELP } from "./items.js";
 import { buildNoteBlock, findBlockTargetSection, requireUserId, submitOp } from "./shared.js";
 import { quoted, runTool, type ToolResult } from "./tool-result.js";
 import { Added } from "./added.js";
+import { titleText } from "../guards.js";
 
 export const addNoteInputSchema = z.object({
   trip_key: z.string().min(1).describe("The trip to add the note to."),
@@ -57,7 +58,10 @@ export async function addNote(ctx: AppContext, args: Args): Promise<ToolResult> 
         },
       ];
       await additions.submit(entry, submit, insertOps);
-      return { targetLabel: `${target.label}${beside}`, tripTitle: entry.snapshot.title };
+      return {
+        targetLabel: `${target.label}${beside}`,
+        tripTitle: titleText(entry.snapshot.title),
+      };
     });
 
     const text = `Added note "${quoted(args.text)}" to ${result.targetLabel} in "${result.tripTitle}".`;

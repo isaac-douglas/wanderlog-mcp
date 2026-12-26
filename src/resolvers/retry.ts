@@ -6,6 +6,7 @@ import type { Block, RentalCarBlock, TripPlan } from "../types.js";
 import { isFlightBlock, isPlaceBlock, isTransitBlock } from "../types.js";
 import { type Filed, hasExpense, type Pick, spanOf, withoutArticle } from "./booking.js";
 import { parseOrdinal } from "./place-ref.js";
+import { oneLine } from "../guards.js";
 
 export interface Retry {
   /** To put after each candidate's line. */
@@ -75,7 +76,9 @@ export function retryAdvice(
 /** The ways a block can be named by itself, alone and with its date. */
 function ownRefs({ section, block }: Filed): string[] {
   const date = spanOf({ section, block })?.start ?? section.date;
-  return namesOf(block).flatMap((name) => (date ? [name, `${name} on ${date}`] : [name]));
+  return namesOf(block)
+    .map(oneLine)
+    .flatMap((name) => (date ? [name, `${name} on ${date}`] : [name]));
 }
 
 function namesOf(block: Block): string[] {

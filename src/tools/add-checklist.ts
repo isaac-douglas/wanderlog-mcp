@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
-import { defined } from "../guards.js";
+import { defined, titleText } from "../guards.js";
 import type { Json0Op } from "../ot/apply.js";
 import { deltaPlainText } from "../rich-text.js";
 import { type Block, type ChecklistItem, isChecklistBlock, type TripPlan } from "../types.js";
@@ -169,7 +169,7 @@ async function addItems(
     // Gone only with the items, and then the reply below says so instead
     const after = findBlockById(entry.snapshot, block.id);
     const now = after && ` It now reads: ${checklistText(after.block)}`;
-    return `Added ${counted(added.length)} to ${name} in ${describeSection(section)} of "${trip.title}"${next}.${String(now)}`;
+    return `Added ${counted(added.length)} to ${name} in ${describeSection(section)} of "${titleText(trip.title)}"${next}.${String(now)}`;
   });
   return additions.reply("the new checklist items", text, true);
 }
@@ -200,7 +200,7 @@ export async function addChecklist(ctx: AppContext, args: Args): Promise<ToolRes
       await additions.submit(entry, submit, ops);
       return {
         targetLabel: `${target.label}${next}`,
-        tripTitle: trip.title,
+        tripTitle: titleText(trip.title),
         reads: checklistText(block as unknown as Block),
       };
     });

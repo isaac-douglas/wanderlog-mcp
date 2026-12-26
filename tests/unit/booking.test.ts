@@ -80,7 +80,7 @@ describe("a flight's cities, label and twins", () => {
 
   it("leaves 'flight' alone inside an airline's name", () => {
     const block = flight({ flightInfo: { airline: { name: "Red flight " }, number: 5 } });
-    expect(describeBlock(block)).toBe("flight Red flight  5 ? → ?");
+    expect(describeBlock(block)).toBe("flight Red flight 5 ? → ?");
   });
 
   const tripWith = (blocks: Block[], budget?: object) =>

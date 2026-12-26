@@ -8,6 +8,7 @@ import { blockName, findItem, placeLabel, shortName } from "./items.js";
 import { resolveOrganizationTarget } from "./organization-shared.js";
 import { isSystemSection, submitOp } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
+import { titleText } from "../guards.js";
 
 export { shortName as blockName } from "./items.js";
 
@@ -177,7 +178,7 @@ function buildMove(
     blockName: blockName(source.block),
     sourceLabel: placeLabel(source.section),
     sectionLabel: placeLabel(destination.section),
-    tripTitle: trip.title,
+    tripTitle: titleText(trip.title),
     fromPosition: sourceIndex + 1,
     toPosition: destinationIndex + 1,
     across: !same,
@@ -220,7 +221,7 @@ function buildMove(
           ))
       ) {
         throw new WanderlogError(
-          `The move was accepted but could not be verified. It may have been applied; refresh "${trip.title}" before retrying.`,
+          `The move was accepted but could not be verified. It may have been applied; refresh "${titleText(trip.title)}" before retrying.`,
           UNVERIFIED,
           "Use wanderlog_get_trip to inspect the current itinerary order before making another move.",
         );

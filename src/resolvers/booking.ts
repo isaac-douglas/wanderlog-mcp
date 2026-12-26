@@ -12,7 +12,7 @@ import type {
   TripPlan,
 } from "../types.js";
 import { isFlightBlock, isPlaceBlock, isTransitBlock } from "../types.js";
-import { defined } from "../guards.js";
+import { defined, oneLine } from "../guards.js";
 import { daysNamed, OUT_OF_RANGE } from "./day.js";
 
 export interface Filed {
@@ -230,7 +230,7 @@ export function describeBlock(block: Block): string {
       checkIn ? `check-in ${checkIn}` : "",
       checkOut ? `check-out ${checkOut}` : "",
     ].filter(Boolean);
-    const name = block.place.name || "(unnamed place)";
+    const name = oneLine(block.place.name || "") || "(unnamed place)";
     return stay.length > 0 ? `${name} (${stay.join(", ")})` : name;
   }
   // A flight with no code is already called "flight"
@@ -250,14 +250,14 @@ function describeLeg(
   to: TransitBlock["arrive"],
 ): string {
   const kind = block.type === "rentalCar" ? "rental car" : block.type;
-  const places = `${from?.place?.name ?? "?"} → ${to?.place?.name ?? "?"}`;
+  const places = `${oneLine(from?.place?.name ?? "?")} → ${oneLine(to?.place?.name ?? "?")}`;
   const when = [from?.date, from?.time].filter(Boolean).join(" ");
-  return `${carrier ? `${carrier} ` : ""}${kind} ${places}${when ? ` ${when}` : ""}`;
+  return `${carrier ? `${oneLine(carrier)} ` : ""}${kind} ${places}${when ? ` ${when}` : ""}`;
 }
 
 /** Human-readable flight label, e.g. "UA 3553 EWR → YYZ 2027-01-28 07:45". */
 export function describeFlight(block: FlightBlock): string {
-  const airline = block.flightInfo?.airline?.iata ?? block.flightInfo?.airline?.name ?? "";
+  const airline = oneLine(block.flightInfo?.airline?.iata ?? block.flightInfo?.airline?.name ?? "");
   const number = block.flightInfo?.number != null ? String(block.flightInfo.number) : "";
   const code = [airline, number].filter(Boolean).join(" ") || "flight";
   const from = block.depart?.airport?.iata ?? "?";
