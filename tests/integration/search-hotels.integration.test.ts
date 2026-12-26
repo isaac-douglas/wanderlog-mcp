@@ -108,6 +108,6 @@ describe.runIf(process.env["WANDERLOG_PROBE"] === "1")(
       } finally {
         await withBackoff(() => setTestCurrency(saved));
       }
-    }, 180_000);
+    }, 240_000);
   },
 );

@@ -213,11 +213,11 @@ A hotel search's prices come in the account's saved currency preference, which `
 - No offers at all: that is the result, and nothing is changed.
 - At least two offers show prices, all in the wanted currency: nothing is changed (with a price band, the search is repeated with it).
 - At least two, all in one other currency: the preference is switched, the search made, and the old one set back, also after a failure or a cancelled call. The way back is tried three times (3 s each, 0.5 s and 1 s apart).
-- Otherwise (fewer than two priced offers, several currencies, or a search that never finished): the old one can't be told, so it stays changed, and the reply says so. Filters that match one offer end up here.
+- Otherwise (fewer than two priced offers, several currencies, or a search that never finished): the old one can't be told, so it stays changed, and the reply says so, naming the currency an unfinished search showed. Filters that match one offer end up here.
 
 The reply also says when the switch went unanswered (it may still take effect, even after the old one was set back), when setting back failed ("is now" only if every try was refused, else "may still be"), and when the final prices are not all in the wanted currency.
 
-Time: MCP clients give up after 60 s by default (the SDK's `DEFAULT_REQUEST_TIMEOUT_MSEC`). The whole call stops searching at 40 s; a switch sent just before may take 5 s more and setting back 10.5 s, 55.5 s at most. The one thing outside this is the sign-in check after a refused preference call. Searches that may switch take turns within a process, and the wait counts towards the 40 s; searches without `currency` run together.
+Time: MCP clients give up after 60 s by default (the SDK's `DEFAULT_REQUEST_TIMEOUT_MSEC`). The whole call stops searching at 40 s (a result's search returns the pages it has, as unfinished; the search for the old currency fails, with nothing changed); a switch sent just before may take 5 s more and setting back 10.5 s, 55.5 s at most. The one thing outside this is the sign-in check after a refused preference call. Searches that may switch take turns within a process, and the wait counts towards the 40 s; searches without `currency` run together.
 
 What is left open:
 

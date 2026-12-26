@@ -31,6 +31,7 @@ const DEFINITIONS: Definition[] = [
     rules: [
       "Give exactly one of destination or geo_id",
       "switched for the search and then set back",
+      "the first search never finishes",
     ],
     required: ["check_in", "check_out"],
     params: {

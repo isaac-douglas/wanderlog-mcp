@@ -1766,10 +1766,13 @@ describe("search_hotels in a currency the account is not set to", () => {
   const LATE =
     "The hotel search did not finish within 40 s\n\nWanderlog is slow just now: try the same search again.";
 
-  it.each<[string, number, string[]]>([
-    ["before anything was changed", 1, ["search in USD"]],
-    ["after switching, and sets it back", 2, SWITCHED],
-  ])("gives up after 40 s %s", async (_case, hung, calls) => {
+  const UNCHANGED =
+    "The hotel search did not finish within 40 s\n\nNothing was changed. Try again, or leave out currency to see prices in the saved one.";
+
+  it.each<[string, number, string[], string]>([
+    ["before anything was changed", 1, ["search in USD"], UNCHANGED],
+    ["after switching, and sets it back", 2, SWITCHED, LATE],
+  ])("gives up after 40 s %s", async (_case, hung, calls, message) => {
     const { ctx, log } = account({ search: (n) => (n === hung ? hangs() : undefined) });
 
     const done = searchHotels(ctx, { ...ARGS, currency: "GBP" });
@@ -1779,7 +1782,7 @@ describe("search_hotels in a currency the account is not set to", () => {
     // The pause before the first try at setting back, which is 0 ms
     await vi.advanceTimersByTimeAsync(1);
 
-    await settlesAtOnce(expect(done.then(reply)).resolves.toEqual(failure(LATE)));
+    await settlesAtOnce(expect(done.then(reply)).resolves.toEqual(failure(message)));
     expect(log).toEqual(calls);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -1792,6 +1795,138 @@ describe("search_hotels in a currency the account is not set to", () => {
 
     await settlesAtOnce(done);
   });
+
+  it("logs that an unanswered switch may still land when the call was cancelled", async () => {
+    const call = new AbortController();
+    const { ctx, log } = account({
+      set: (n) => {
+        if (n !== 1) return undefined;
+        call.abort();
+        return lost();
+      },
+    });
+
+    await requestSignal.run(call.signal, () => searched(ctx));
+
+    expect(log).toEqual(["search in USD", "set GBP", "set USD"]);
+    expect(console.error).toHaveBeenCalledWith(
+      "[wanderdog] a stopped hotel search set the currency preference back to USD, but its unanswered change to GBP may still take effect",
+    );
+  });
+
+  it("logs nothing about an unanswered switch whose reply arrives", async () => {
+    const { ctx } = account({ set: (n) => (n === 1 ? lost() : undefined) });
+
+    await searched(ctx);
+
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  /** Unfinished pages, then silence until the deadline; the first `before` searches answer. */
+  const slowAfter = (before: number) => (n: number) => {
+    if (n <= before) return undefined;
+    return n === before + 1 ? Promise.resolve(unfinished(priced("XTS", "XTS"))) : hangs();
+  };
+
+  it.each<[string, Partial<SearchHotelsArgs>, number, string[]]>([
+    ["without a currency", { currency: undefined }, 0, ["search in USD", "search in USD"]],
+    [
+      "in another currency",
+      {},
+      1,
+      ["search in USD", "set GBP", "search in GBP", "search in GBP", "set USD"],
+    ],
+    [
+      "with a price band in the saved currency",
+      { currency: "USD", price_range: [1, 2] },
+      1,
+      ["search in USD", "search in USD", "search in USD"],
+    ],
+  ])("returns what it has after 40 s of a search %s", async (_case, args, before, calls) => {
+    const { ctx, log } = account({ search: slowAfter(before) });
+
+    const done = searchHotels(ctx, { ...ARGS, currency: "GBP", ...args });
+    await vi.advanceTimersByTimeAsync(40_000);
+    await vi.advanceTimersByTimeAsync(1);
+    const result = reply(await done);
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain("2 of 2 offers (Wanderlog had not finished searching");
+    expect(log).toEqual(calls);
+  });
+
+  it("does not return part of a search that was cancelled", async () => {
+    const call = new AbortController();
+    const { ctx } = account({
+      search: (n) => {
+        if (n === 1) return Promise.resolve(unfinished(priced("USD")));
+        const stopped = hangs();
+        call.abort();
+        return stopped;
+      },
+    });
+
+    const result = await requestSignal.run(call.signal, () =>
+      searched(ctx, { currency: undefined }),
+    );
+
+    expect(result).toEqual(failure("the request was cancelled"));
+  });
+
+  it("says nothing was changed when the time runs out finding the old currency", async () => {
+    const { ctx, log } = account({
+      search: (n) => (n === 1 ? Promise.resolve(unfinished(priced("USD", "USD"))) : hangs()),
+    });
+
+    const done = searchHotels(ctx, { ...ARGS, currency: "GBP" });
+    await vi.advanceTimersByTimeAsync(40_000);
+
+    await settlesAtOnce(expect(done.then(reply)).resolves.toEqual(failure(UNCHANGED)));
+    expect(log).toEqual(["search in USD", "search in USD"]);
+  });
+
+  it("reports another failure of the search for the old currency as it is", async () => {
+    const { ctx } = account({ search: () => Promise.reject(new Error("socket hang up")) });
+
+    expect(await searched(ctx)).toEqual(failure("Unexpected error: socket hang up"));
+  });
+
+  const forever =
+    (...currencies: (string | undefined)[]) =>
+    (n: number) =>
+      n <= 11 ? Promise.resolve(unfinished(priced(...currencies))) : undefined;
+
+  it.each([
+    ["a switch", undefined, SET],
+    [
+      "an unanswered switch",
+      () => lost(),
+      `The ${LOGIN} may have been changed to GBP: Wanderlog did not confirm it, and it is not put back.`,
+    ],
+  ])("says what prices came in before %s it cannot undo", async (_case, error, note) => {
+    const { ctx } = account({ search: forever("USD"), set: () => error?.() });
+
+    expect((await searched(ctx)).text).toContain(
+      `${note} The first search never finished; its prices were in USD before.`,
+    );
+  });
+
+  it.each([
+    ["in the wanted currency", ["GBP", "GBP"]],
+    ["in several", ["USD", "THB"]],
+    ["without a price", [undefined]],
+    ["in no real code", ["US$"]],
+  ])(
+    "names no earlier currency when an unfinished search's prices are %s",
+    async (_case, codes) => {
+      const { ctx } = account({ search: forever(...codes) });
+
+      const result = await searched(ctx);
+
+      expect(result.text).toContain(SET);
+      expect(result.text).not.toContain("never finished");
+    },
+  );
 
   it("leaves no timer behind a search that finished", async () => {
     const { ctx } = account();
