@@ -3,6 +3,7 @@
  * list that get_trip hides. Nothing is put there unasked: the user would look for it in vain.
  */
 import { describe, expect, it } from "vitest";
+import { findTargetSection } from "../../src/tools/shared.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { must } from "../support/must.ts";
 import { toolWorld } from "../support/tool-world.ts";
@@ -72,6 +73,12 @@ it.each<[string, TripPlan, string]>([
   const result = await call(trip, "add_note", { text: "Hi" });
 
   expect(result.text).toContain(`Its lists: ${lists}. Ask`);
+});
+
+it("refuses with the code a missing default list has", () => {
+  expect(() => findTargetSection(renamed([""], ["Bars"]))).toThrow(
+    expect.objectContaining({ code: "no_places_section" }),
+  );
 });
 
 it("says to name a list where none has a name to give", async () => {
