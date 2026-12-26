@@ -464,6 +464,13 @@ export const PARAM_CASES: ParamCase[] = [
     change: (t) => (must(blockAt(t, S.food, 0, isChecklistBlock).items[0]).checked = false),
   },
   {
+    tool: "wanderlog_delete_section",
+    args: { trip_key, section: "Food", force: true },
+    trip: edited((t) => (must(t.itinerary.sections[S.food]).text = text("Book ahead\n"))),
+    reply: 'Deleted section "Food" from "Lisbon Getaway", with its own note "Book ahead".',
+    change: (t) => void t.itinerary.sections.splice(S.food, 1),
+  },
+  {
     tool: "wanderlog_update_trip_dates",
     args: { trip_key, start_date: "2026-05-04", end_date: "2026-05-05", force: true },
     reply: 'Updated "Lisbon Getaway" to 2026-05-04 → 2026-05-05.\n  Removed 1 day(s): 2026-05-03',

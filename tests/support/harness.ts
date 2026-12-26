@@ -15,6 +15,8 @@ export interface ToolResult {
 }
 
 export interface World {
+  /** Ends this world and checks it, for a test that starts many: else the test's end does. */
+  close(): Promise<void>;
   fake: FakeWanderlog;
   ctx: AppContext;
   client: Client;
@@ -139,7 +141,7 @@ export async function startWorld(
 
   const declared: RegExp[] = [];
   let anything = false;
-  open.push(async (knownBug) => {
+  const shut = async (knownBug: boolean) => {
     ctx.tripCache.clear();
     ctx.pool.closeAll();
     await client.close();
@@ -153,12 +155,19 @@ export async function startWorld(
       neverHappened: declared.filter((pattern) => !problems.some((p) => pattern.test(p))),
       unusedFaults: fake.pendingFaults,
     }).toEqual({ undeclared: [], neverHappened: [], unusedFaults: [] });
-  });
+  };
+  open.push(shut);
 
   return {
     fake,
     ctx,
     client,
+    async close() {
+      const at = open.indexOf(shut);
+      if (at < 0) return;
+      open.splice(at, 1);
+      await shut(false);
+    },
     async call(tool, args = {}) {
       const result = await client.callTool({ name: tool, arguments: args });
       const content = result.content as { type: string; text: string }[];

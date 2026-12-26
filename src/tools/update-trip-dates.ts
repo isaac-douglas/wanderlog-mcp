@@ -2,11 +2,11 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { deltaOps, deltaPlainText, toDelta } from "../rich-text.js";
 import type { Section, TripPlan } from "../types.js";
-import { generateBlockId, submitOp, requireDate, validateDateRange } from "./shared.js";
-import { quoted, runTool, textResult, type ToolResult } from "./tool-result.js";
+import { generateBlockId, submitOp, requireDate, validateDateRange, contents } from "./shared.js";
+import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { titleText } from "../guards.js";
+import { deletedToo } from "./deleted-too.js";
 
 export const updateTripDatesInputSchema = {
   trip_key: z.string().min(1).describe("The trip to update."),
@@ -231,21 +231,6 @@ export function buildUpdateDatesOps(
   return ops;
 }
 
-/**
- * What deleting a day would lose, its own note included. Takes less than a full
- * Section: real day sections may arrive without blocks.
- */
-function contents(section: { blocks?: unknown[]; text?: unknown }): string[] {
-  const held: string[] = [];
-  const blocks = section.blocks?.length ?? 0;
-  if (blocks > 0) held.push(`${String(blocks)} block(s)`);
-  const words = deltaPlainText(toDelta(section.text)).trim();
-  // An image or other embed has no words but is still there
-  const embedded = deltaOps(toDelta(section.text)).some((op) => typeof op.insert === "object");
-  if (words || embedded) held.push(`its own note "${quoted(words)}"`);
-  return held;
-}
-
 export async function updateTripDates(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     requireDate("start_date", args.start_date);
@@ -267,7 +252,10 @@ export async function updateTripDates(ctx: AppContext, args: Args): Promise<Tool
       if (entry.snapshot.itinerary.sections.some((section) => removedSectionIds.has(section.id))) {
         throw new WanderlogError("A removed day section is still present", "stale_target");
       }
-      return { diff, tripTitle: titleText(trip.title) };
+      const also = diff.toRemove
+        .map(({ section }) => deletedToo(section, entry.justBefore))
+        .join("");
+      return { diff, also, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
     const summary: string[] = [
@@ -283,6 +271,6 @@ export async function updateTripDates(ctx: AppContext, args: Args): Promise<Tool
         `  Removed ${String(result.diff.toRemove.length)} day(s): ${result.diff.toRemove.map((r) => r.date).join(", ")}`,
       );
     }
-    return textResult(summary.join("\n"));
+    return textResult(summary.join("\n") + result.also);
   });
 }

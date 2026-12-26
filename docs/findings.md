@@ -227,3 +227,11 @@ What is left open:
 - Not confirmed live: whether the website shows the preference. The switch and the way back are checked live by `tests/integration/search-hotels.integration.test.ts`, only with the probe input; not yet run.
 
 A lodging search can fail for a moment: run 51842957743 got one 502 from `POST /api/lodging/searchLodgings`, and a rerun passed. The POST only reads, so it is sent once more after a 502, 503 or 504 (after 1 s, or a `Retry-After` of up to 10 s), both sends and the wait within its 45 s. `RestClient` never resends the currency POST itself; only `search_hotels` repeats it, to set the old value back.
+
+## View keys, confirmed live (run 51866768981)
+
+A new trip's view key is view-only for a signed-out stranger: the trip could be read by it over REST, a write sent with it over the socket was not acknowledged, and the same write sent with the edit key was. The view-key socket was given no trip at all, so its write came from a socket that never subscribed; what a subscribed one could write was therefore not tried. Not covered: what the view key allows someone signed in to another account.
+
+## What a delete can say it took (2026-12-26)
+
+`delete_section` and `update_trip_dates` report what someone else put into the list or day just before the delete landed, from the op log read after it (tested offline only). They cannot report an edit that arrives after the delete: ShareDB transforms it to nothing, so the log does not say where it was going. Nor anything when the log cannot be read, or lacks versions.

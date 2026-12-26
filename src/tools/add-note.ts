@@ -3,7 +3,13 @@ import type { AppContext } from "../context.js";
 import type { Json0Op } from "../ot/apply.js";
 import { NOTE_MARKDOWN_HINT } from "../rich-text.js";
 import { blockInsertion, POSITION_HELP } from "./items.js";
-import { buildNoteBlock, findBlockTargetSection, requireUserId, submitOp } from "./shared.js";
+import {
+  buildNoteBlock,
+  findBlockTargetSection,
+  requireUserId,
+  submitOp,
+  BLANK_OPTIONAL_SECTION,
+} from "./shared.js";
 import { quoted, runTool, type ToolResult } from "./tool-result.js";
 import { Added } from "./added.js";
 import { titleText } from "../guards.js";
@@ -20,7 +26,7 @@ export const addNoteInputSchema = z.object({
     ),
   section: z
     .string()
-    .min(1)
+    .min(1, BLANK_OPTIONAL_SECTION)
     .optional()
     .describe(
       "Optional undated section to add the note to, identified by its heading (e.g. 'Notes', 'Food & Drink', or 'Places to visit'). Matching is case-insensitive and takes precedence over 'day'. Omit both to add to the 'Places to visit' list.",

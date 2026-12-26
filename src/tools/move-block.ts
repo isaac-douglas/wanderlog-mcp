@@ -6,7 +6,7 @@ import type { Json0Op } from "../ot/apply.js";
 import type { Block, Section, TripPlan } from "../types.js";
 import { blockName, findItem, placeLabel, shortName } from "./items.js";
 import { resolveOrganizationTarget } from "./organization-shared.js";
-import { isSystemSection, submitOp } from "./shared.js";
+import { isSystemSection, submitOp, BLANK_OPTIONAL_SECTION } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { titleText } from "../guards.js";
 
@@ -48,7 +48,7 @@ export const moveBlockInputSchema = z
       .describe("Move to this day ('day 2', 'May 4', '2026-05-04'). Omit to stay where it is."),
     target_section: z
       .string()
-      .min(1)
+      .min(1, BLANK_OPTIONAL_SECTION)
       .optional()
       .describe("Move to this undated list, by heading. Omit to stay where it is."),
   })

@@ -663,10 +663,10 @@ describe("formatTrip – whole output", () => {
         `✈ Flights\n${line}`,
         `🚆 Transit\n${line}`,
         `🚗 Rental cars\n${line}`,
-        "📝 Places\nRead me",
-        `📌 Places\n${line}`,
+        "📝 Notes\nRead me",
+        `📌 (untitled)\n${line}`,
         `🏨 Stays\n${line}`,
-        `📌 Places\nIntro\n${line}`,
+        `📌 (untitled)\nIntro\n${line}`,
         `📌 Dated list\n${line}`,
         `📅 Sun May 3 — Arrival\n${line}`,
         "📅 Mon May 4\n  (no plans)",
@@ -681,7 +681,7 @@ describe("formatTrip – whole output", () => {
     const bullets = "x (unsupported block type)\n  • y (unsupported block type)";
     const trip = tripOf([section("normal", { blocks: two }), day("2026-05-03", { blocks: two })]);
     expect(formatTrip(trip, "concise")).toBe(
-      `${header}\n\n📌 Places\n  • ${bullets}\n\n📅 Sun May 3\n  • ${bullets}`,
+      `${header}\n\n📌 (untitled)\n  • ${bullets}\n\n📅 Sun May 3\n  • ${bullets}`,
     );
   });
 

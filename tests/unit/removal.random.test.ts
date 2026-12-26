@@ -132,8 +132,69 @@ describe.each(REMOVERS)("%s by random names", (tool, argument, put, left, more) 
       const gone = [0, 1, 2].filter((i) => !left(w.fake.trip(KEY)).includes(FIRST + i));
       expect(gone, JSON.stringify({ names, wanted })).toEqual(fits.length === 1 ? fits : []);
       removed += gone.length;
+      await w.close();
     }
     // Or the rounds prove little
     expect(removed).toBeGreaterThan(5);
   });
+});
+
+/** A list is named whole, its spacing and case aside. */
+const named = (heading: string) => collapsed(heading).trim() || "(untitled)";
+
+describe("wanderlog_delete_section by random names", () => {
+  it(
+    "removes only the one list so named, and a filled one only by force",
+    { timeout: 60_000 },
+    async () => {
+      let removed = 0;
+      let kept = 0;
+      const heading = () =>
+        must(["", " ", "a", "A ", "a  b", "a\nb", "b", "(untitled)"][random(8)]);
+      for (let round = 0; round < 300; round++) {
+        const headings = [heading(), heading(), heading()];
+        const filled = headings.map(() => random(2) === 0);
+        const wanted = must([...headings, heading(), " a b "][random(5)]);
+        const force = random(2) === 0;
+        const trip = lisbonTrip();
+        const { sections } = trip.itinerary;
+        const lists = headings.map((each, i) => ({
+          ...structuredClone(must(sections[S.sights])),
+          id: FIRST + i,
+          heading: each,
+          blocks: filled[i] ? [{ id: 700 + i, type: "note", text: line("x") }] : [],
+        }));
+        sections.splice(S.food, 2, ...lists);
+        const w = await toolWorld(trip);
+
+        await w.call("wanderlog_delete_section", {
+          trip_key: KEY,
+          section: wanted || " ",
+          ...(force ? { force } : {}),
+        });
+
+        // Blank names nothing, though it is how an unnamed list is stored
+        const blank = collapsed(wanted).trim() === "";
+        let fits = blank
+          ? []
+          : headings.flatMap((each, i) => (named(each) === named(wanted) ? [i] : []));
+        // An empty list without a heading counts only where nothing else is shown that way
+        const passedOver = (i: number) => collapsed(headings[i] ?? "").trim() === "" && !filled[i];
+        if (named(wanted) === "(untitled)" && fits.some((i) => !passedOver(i))) {
+          fits = fits.filter((i) => !passedOver(i));
+        }
+        const [only] = fits;
+        const due = fits.length === 1 && only !== undefined && (force || !filled[only]);
+        const left = w.fake.trip(KEY).itinerary.sections.map((section) => section.id);
+        const gone = [0, 1, 2].filter((i) => !left.includes(FIRST + i));
+        expect(gone, JSON.stringify({ headings, filled, wanted, force })).toEqual(due ? fits : []);
+        removed += gone.length;
+        if (fits.length === 1 && !due) kept++;
+        await w.close();
+      }
+      // Or the rounds prove little
+      expect(removed).toBeGreaterThan(5);
+      expect(kept).toBeGreaterThan(5);
+    },
+  );
 });
