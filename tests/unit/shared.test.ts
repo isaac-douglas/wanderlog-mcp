@@ -29,7 +29,7 @@ import {
   requireUserId,
   resolveEndpointPlace,
   resolveSectionRef,
-  BLANK_SECTION,
+  BLANK_OPTIONAL_SECTION,
   sectionInsertOp,
   validateChronology,
   validateDateRange,
@@ -564,7 +564,7 @@ describe("target sections", () => {
   it.each(["", "  "])("refuses %j, which would name an unheaded dated section", (name) => {
     const trip = tripOf(bare({ mode: "dayPlan", date: "2026-05-03" }));
     expect(thrown(() => findBlockTargetSection(trip, { section: name }, "note"))).toEqual(
-      invalid(BLANK_SECTION),
+      invalid(BLANK_OPTIONAL_SECTION),
     );
   });
 });

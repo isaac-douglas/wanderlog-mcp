@@ -398,7 +398,7 @@ describe("add_section", () => {
 
   it.each([
     [{ heading: "Bars" }, 9, "Bars", '"Bars" at the end'],
-    [{ heading: "Bars", after_section: "food" }, S.food + 1, "Bars", '"Bars" after "food"'],
+    [{ heading: "Bars", after_section: "food" }, S.food + 1, "Bars", '"Bars" after "Food"'],
     [{}, 9, "", '"(untitled)" at the end'],
   ])("inserts %o", async (args, index, heading, phrase) => {
     const { result, submitted } = await add(args);

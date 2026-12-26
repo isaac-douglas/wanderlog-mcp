@@ -175,9 +175,14 @@ describe("wanderlog_delete_section by random names", () => {
 
         // Blank names nothing, though it is how an unnamed list is stored
         const blank = collapsed(wanted).trim() === "";
-        const fits = blank
+        let fits = blank
           ? []
           : headings.flatMap((each, i) => (named(each) === named(wanted) ? [i] : []));
+        // An empty list without a heading counts only where nothing else is shown that way
+        const passedOver = (i: number) => collapsed(headings[i] ?? "").trim() === "" && !filled[i];
+        if (named(wanted) === "(untitled)" && fits.some((i) => !passedOver(i))) {
+          fits = fits.filter((i) => !passedOver(i));
+        }
         const [only] = fits;
         const due = fits.length === 1 && only !== undefined && (force || !filled[only]);
         const left = w.fake.trip(KEY).itinerary.sections.map((section) => section.id);

@@ -1,7 +1,8 @@
 import type { CacheEntry } from "../cache/trip-cache.js";
 import type { AppContext } from "../context.js";
 import { WanderlogError } from "../errors.js";
-import type { Json0Op } from "../ot/apply.js";
+import { applyOp, type Json0Op } from "../ot/apply.js";
+import type { TripPlan } from "../types.js";
 import { reanchorOps, verifyOps } from "../ot/verify.js";
 import type { LogEntry, SentOp, ShareDBClient } from "../transport/sharedb.js";
 
@@ -68,6 +69,7 @@ export async function checkedSubmit(
 ): Promise<void> {
   let ops = batch;
   let resend: SentOp | undefined;
+  entry.justBefore = undefined;
   // Only for a batch of which nothing has gone out, and only once
   const moved: { already?: boolean } = {};
   const move = async () => {
@@ -163,6 +165,10 @@ export async function checkedSubmit(
     if (mine.length > 1 || verdict === "duplicated") throw storedTwice();
     // A copy too old says nothing, either way: what a removal took may not be in it yet
     if (seen.behind) throw unconfirmed();
+    // What others wrote ahead of ours, on top of what we saw, for a delete to say what it took
+    const [landed] = mine;
+    const ahead = landed ? (log ?? []).filter((logged) => logged.v < landed.v) : [];
+    if (ahead.length > 0) entry.justBefore = replay(before, ahead);
     if (verdict === "present") return;
     // Acked, and since changed again by someone else: theirs to decide, not ours to repair
     if (verdict === "unclear") {
@@ -190,6 +196,15 @@ export async function checkedSubmit(
     // Once the log shows it was taken and the trip that it is not there, that would only get
     // it acked again without being applied
     resend = first ? undefined : sent;
+  }
+}
+
+/** `trip` with the logged ops applied, or undefined where they do not apply. */
+function replay(trip: TripPlan, log: LogEntry[]): TripPlan | undefined {
+  try {
+    return log.reduce((each, { op }) => applyOp(each, op ?? []), trip);
+  } catch {
+    return undefined;
   }
 }
 

@@ -69,7 +69,14 @@ describe.each(TAKERS)("%s", (tool, argument, more) => {
   });
 
   it.each<[string, (trip: TripPlan) => void]>([
-    ["two lists without a heading", (t) => (must(t.itinerary.sections[S.sights]).heading = " ")],
+    [
+      "two lists without a heading",
+      (t) => {
+        const sights = must(t.itinerary.sections[S.sights]);
+        sights.heading = " ";
+        sights.blocks = [{ id: 955, type: "note", text: { ops: [{ insert: "x\n" }] } }] as never;
+      },
+    ],
     [
       'a list headed "(untitled)" beside one without',
       (t) => (must(t.itinerary.sections[S.sights]).heading = "(Untitled)"),
@@ -81,8 +88,8 @@ describe.each(TAKERS)("%s", (tool, argument, more) => {
     const result = await call(trip, tool, { ...more, [argument]: "(untitled)" });
 
     expect(result.isError, result.text).toBe(true);
-    expect(result.text).toContain('"(untitled)" is ambiguous: 2 lists are shown that way.');
-    expect(result.text).toContain("name one of them on wanderlog.com");
+    expect(result.text).toMatch(/2 lists (have no name|are shown as "\(untitled\)")\./);
+    expect(result.text).toContain("name the one they mean on wanderlog.com");
     expect(result.ops).toEqual([]);
   });
 });
@@ -163,5 +170,115 @@ describe("what set_checklist_item suggests for narrowing", () => {
         ? "narrow with 'checklist', 'day' or 'section'."
         : "narrow with 'checklist' or 'day'.",
     );
+  });
+});
+
+describe("an unnamed list that holds nothing", () => {
+  const unnamed = (...blocks: number[]) => {
+    const trip = lisbonTrip();
+    const lists = [S.food, S.sights];
+    blocks.forEach((count, i) => {
+      const section = must(trip.itinerary.sections[must(lists[i])]);
+      section.heading = "";
+      section.blocks = Array.from({ length: count }, (_, n) => ({
+        id: 800 + 10 * i + n,
+        type: "note",
+        text: { ops: [{ insert: "x\n" }] },
+      }));
+    });
+    return trip;
+  };
+  const found = (trip: TripPlan) => {
+    const result = resolveSectionRef(trip, "(untitled)");
+    return result.kind === "unique" ? result.match.index : result.kind;
+  };
+
+  it("is passed over for one that holds something, on either side of it", () => {
+    expect(found(unnamed(0, 1))).toBe(S.sights);
+    expect(found(unnamed(1, 0))).toBe(S.food);
+  });
+
+  it.each<[string, unknown]>([
+    ["rich text", { ops: [{ insert: "Cash\n" }] }],
+    ["plain text", "Cash"],
+    ["a bare array", [{ insert: "Cash\n" }]],
+  ])("holds something with a note of its own as %s", (_shape, text) => {
+    const trip = unnamed(0, 0);
+    Object.assign(must(trip.itinerary.sections[S.sights]), { text });
+    expect(found(trip)).toBe(S.sights);
+  });
+
+  it("is the one meant where there is no other, unless two are empty", () => {
+    expect(found(unnamed(0))).toBe(S.food);
+    expect(() => found(unnamed(0, 0))).toThrow("2 lists have no name.");
+  });
+
+  it("gives way to a list really named so", () => {
+    const trip = unnamed(0);
+    must(trip.itinerary.sections[S.sights]).heading = "(untitled)";
+    expect(found(trip)).toBe(S.sights);
+  });
+
+  it("does not make a new trip's own list ambiguous", async () => {
+    const result = await call(unnamed(0, 1), "add_note", { text: "Hi", section: "(untitled)" });
+    expect(result.isError, result.text).toBe(false);
+  });
+
+  it("two that hold something are to be named on wanderlog.com", async () => {
+    const result = await call(unnamed(1, 1), "delete_section", {
+      section: "(untitled)",
+      force: true,
+    });
+
+    expect(result.text).toContain(
+      "2 lists have no name. Ask the user to name the one they mean on wanderlog.com, then use that name.",
+    );
+    expect(result.ops).toEqual([]);
+  });
+});
+
+describe("a list without a heading, as printed", () => {
+  it.each(["concise", "detailed"])("is (untitled) in a %s get_trip", async (response_format) => {
+    const { text } = await call(untitledFood(), "get_trip", { response_format });
+
+    expect(text).toContain("📌 (untitled)");
+    expect(text).not.toContain("📌 Places\n");
+  });
+});
+
+it.each<[string, Record<string, unknown>, string]>([
+  ["add_place", { place: "Time Out Market", section: "Places" }, 'section "Places to visit"'],
+  ["add_note", { text: "Hi", section: "food" }, 'section "Food"'],
+  ["add_section", { heading: "Later", after_section: "places" }, 'after "Places to visit"'],
+])("%s names the list it really used", async (tool, args, said) => {
+  const result = await call(lisbonTrip(), tool, args);
+
+  expect(result.isError, result.text).toBe(false);
+  expect(result.text).toContain(said);
+});
+
+const LEAVE = "Leave it out if you don't mean a list. ";
+
+describe.each(TAKERS)("a blank name for %s", (tool, argument, more) => {
+  const optional = !["delete_section", "update_section", "reorder_sections"].includes(tool);
+
+  it.each(["", "  "])("says to leave it out only if it can be: %j", async (name) => {
+    const { text } = await call(untitledFood(), tool, { ...more, [argument]: name });
+
+    expect(text.includes(LEAVE + "A blank section name"), text).toBe(optional);
+    expect(text).toContain(WRITE);
+  });
+});
+
+describe('"(untitled)" as a new heading', () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["add_section", { heading: " (Untitled) " }],
+    ["update_section", { section: "Food", heading: "(untitled)" }],
+  ])("is refused by %s", async (tool, args) => {
+    const result = await call(lisbonTrip(), tool, args);
+
+    expect(result.isError, result.text).toBe(true);
+    expect(result.text).toContain("is how a list without a name is shown");
+    expect(result.ops).toEqual([]);
   });
 });

@@ -162,8 +162,10 @@ function sectionDefaultHeading(section: Section): string {
       return "Transit";
     case "rentalCars":
       return "Rental cars";
+    case "textOnly":
+      return "Notes";
     default:
-      return "Places";
+      return "(untitled)";
   }
 }
 

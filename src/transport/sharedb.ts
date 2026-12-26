@@ -53,6 +53,7 @@ export interface LogEntry {
   v: number;
   src: string | undefined;
   seq: number | undefined;
+  op?: Json0Op[] | undefined;
 }
 
 /** What identifies an op we sent: enough to find it in the log, or to send it again. */
@@ -424,7 +425,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
     const { v, src, seq } = frame;
     this._latest = Math.max(this._latest, v + 1);
     if (this.pendingFetch && v >= this.pendingFetch.from) {
-      this.pendingFetch.log.set(v, { v, src, seq });
+      this.pendingFetch.log.set(v, { v, src, seq, op: frame.op });
     }
     // A frame without a seq becomes NaN, under which no pending op is filed
     const sent = this.pendingOps.get(Number(seq));

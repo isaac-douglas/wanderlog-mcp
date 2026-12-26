@@ -7,7 +7,9 @@ import {
   resolveSectionRef,
   requireUserId,
   submitOp,
-  BLANK_SECTION,
+  BLANK_OPTIONAL_SECTION,
+  headingLabel,
+  assertNotUntitled,
 } from "./shared.js";
 import { runTool, type ToolResult } from "./tool-result.js";
 import { Added } from "./added.js";
@@ -23,7 +25,7 @@ export const addSectionInputSchema = {
     ),
   after_section: z
     .string()
-    .min(1, BLANK_SECTION)
+    .min(1, BLANK_OPTIONAL_SECTION)
     .optional()
     .describe(
       "Insert the new section immediately after an existing section identified by its heading (e.g. 'Places to visit', 'Food & Drink'). Omit to append at the end of the trip.",
@@ -55,8 +57,9 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
     requireUserId(ctx);
     const heading = args.heading ?? "";
     const additions = new Added();
-    const tripTitle = await submitOp(ctx, args.trip_key, async (entry, submit) => {
+    const { tripTitle, after } = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
+      assertNotUntitled(heading);
       const normalizedHeading = heading.trim().toLowerCase();
       const duplicate =
         normalizedHeading === "places" ||
@@ -72,8 +75,10 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
         );
       }
       let insertIndex: number;
+      // The list as it is headed, which may not be how it was asked for
+      let after: string | undefined;
       if (args.after_section !== undefined) {
-        const resolved = resolveSectionRef(trip, args.after_section);
+        const resolved = resolveSectionRef(trip, args.after_section, true);
         if (resolved.kind === "none") {
           throw new WanderlogValidationError(
             `Section "${args.after_section}" not found in trip "${titleText(trip.title)}". Use wanderlog_get_trip to see available sections.`,
@@ -86,6 +91,7 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
         }
         const found = resolved.match;
         insertIndex = found.index + 1;
+        after = headingLabel(found.section);
       } else {
         insertIndex = trip.itinerary.sections.length;
       }
@@ -93,13 +99,12 @@ export async function addSection(ctx: AppContext, args: Args): Promise<ToolResul
         { p: ["itinerary", "sections", insertIndex], li: buildSectionObject(heading) },
       ];
       await additions.submit(entry, submit, ops);
-      return titleText(trip.title);
+      return { tripTitle: titleText(trip.title), after };
     });
 
-    const headingLabel = heading || "(untitled)";
-    const positionLabel =
-      args.after_section !== undefined ? `after "${args.after_section}"` : "at the end";
-    const text = `Added section "${headingLabel}" ${positionLabel} in "${tripTitle}".`;
+    const label = heading || "(untitled)";
+    const positionLabel = after === undefined ? "at the end" : `after "${after}"`;
+    const text = `Added section "${label}" ${positionLabel} in "${tripTitle}".`;
     return additions.reply("the section", text);
   });
 }

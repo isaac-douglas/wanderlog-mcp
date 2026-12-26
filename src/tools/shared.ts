@@ -1,10 +1,18 @@
+import { quoted } from "./tool-result.js";
 import type { AppContext } from "../context.js";
 import type { CacheEntry } from "../cache/trip-cache.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { type DaySection, resolveDay } from "../resolvers/day.js";
 import { defined, titleText, oneLine } from "../guards.js";
-import { type DeltaOp, LINE_FORMATS, markdownToDelta } from "../rich-text.js";
+import {
+  type DeltaOp,
+  LINE_FORMATS,
+  markdownToDelta,
+  deltaOps,
+  deltaPlainText,
+  toDelta,
+} from "../rich-text.js";
 import type {
   AirportEndpoint,
   Block,
@@ -146,7 +154,7 @@ export function findSectionByRef(
  * list, so a day sharing a list's heading is not in the running.
  */
 export function requireSectionByRef(trip: TripPlan, ref: string): SectionMatch {
-  const resolved = resolveSectionRef(trip, ref);
+  const resolved = resolveSectionRef(trip, ref, true);
   if (resolved.kind === "unique") return resolved.match;
   if (resolved.kind === "none") {
     throw new WanderlogValidationError(
@@ -158,6 +166,15 @@ export function requireSectionByRef(trip: TripPlan, ref: string): SectionMatch {
   throw new WanderlogValidationError(
     `Section "${ref}" is ambiguous: ${String(resolved.candidates.length)} sections have that heading. Nothing was added.`,
     'No tool can tell them apart. Ask the user to rename one in Wanderlog and retry, or add to another list, or to a day with "day".',
+  );
+}
+
+/** Refuses the name replies give an unnamed list, which would then name two. */
+export function assertNotUntitled(heading: string): void {
+  if (oneLine(heading).toLowerCase() !== UNTITLED) return;
+  throw new WanderlogValidationError(
+    `"${UNTITLED}" is how a list without a name is shown, so it cannot be a heading. Nothing was changed.`,
+    "Choose another heading.",
   );
 }
 
@@ -180,14 +197,16 @@ const DASHES = /[\u2010-\u2015\u2212]/g;
 
 export const BLANK_SECTION =
   'A blank section name names no list. Write "(untitled)" for a list without a title.';
+export const BLANK_OPTIONAL_SECTION = `Leave it out if you don't mean a list. ${BLANK_SECTION}`;
 
 /** What replies call a list without a heading, and so what a user writes for one. */
 const UNTITLED = "(untitled)";
 
 /**
  * Every section that `ref` names. The default list aliases name one by identity instead of
- * heading. "(untitled)" names the undated lists without a heading, as well as any section
- * really headed so.
+ * heading. "(untitled)" names the undated lists without a heading that hold something, as well
+ * as any section really headed so, and an empty unnamed list only where there is neither: a new
+ * trip has one that wanderlog_get_trip does not show.
  */
 export function sectionsNamed(trip: TripPlan, ref: string): SectionMatch[] {
   const normalized = oneLine(ref).toLowerCase();
@@ -196,16 +215,27 @@ export function sectionsNamed(trip: TripPlan, ref: string): SectionMatch[] {
     return found ? [found] : [];
   }
 
+  if (normalized === UNTITLED) return shownAsUntitled(trip);
+
   const headed = (fold: (heading: string) => string): SectionMatch[] =>
-    trip.itinerary.sections.flatMap((section, index) => {
-      const heading = oneLine(section.heading).toLowerCase();
-      const unnamed = heading === "" && normalized === UNTITLED && isList(section);
-      return unnamed || fold(heading) === fold(normalized) ? [{ index, section }] : [];
-    });
+    trip.itinerary.sections.flatMap((section, index) =>
+      fold(oneLine(section.heading).toLowerCase()) === fold(normalized) ? [{ index, section }] : [],
+    );
   // Spacing is compared as replies show it, so two that read the same are both found. A
   // hyphen typed for an en or em dash finds the heading, after one with the same dashes
   const shown = headed((heading) => heading);
   return shown.length > 0 ? shown : headed((heading) => heading.replace(DASHES, "-"));
+}
+
+function shownAsUntitled(trip: TripPlan): SectionMatch[] {
+  const all = trip.itinerary.sections.map((section, index) => ({ index, section }));
+  const unnamed = all.filter(({ section }) => oneLine(section.heading) === "" && isList(section));
+  const meant = all.filter(
+    (each) =>
+      oneLine(each.section.heading).toLowerCase() === UNTITLED ||
+      (unnamed.some(({ index }) => index === each.index) && contents(each.section).length > 0),
+  );
+  return meant.length > 0 ? meant : unnamed;
 }
 
 /** Undated, and neither a booking section nor the Notes block at the top of a trip. */
@@ -216,21 +246,46 @@ function isList(section: Section): boolean {
 /**
  * Resolve a section heading without silently picking the first duplicate, so that mutation
  * tools can fail safely when a trip contains duplicate list names. A blank name is refused
- * outright, as are several lists that "(untitled)" fits.
+ * outright, as are several lists that "(untitled)" fits. `optional` says that the argument
+ * could have been left out.
  */
-export function resolveSectionRef(trip: TripPlan, ref: string): SectionRefResult {
-  if (oneLine(ref) === "") throw new WanderlogValidationError(BLANK_SECTION);
+export function resolveSectionRef(trip: TripPlan, ref: string, optional = false): SectionRefResult {
+  if (oneLine(ref) === "") {
+    throw new WanderlogValidationError(optional ? BLANK_OPTIONAL_SECTION : BLANK_SECTION);
+  }
   const candidates = sectionsNamed(trip, ref);
   const [first, ...others] = candidates;
   if (!first) return { kind: "none" };
   if (others.length === 0) return { kind: "unique", match: first };
   if (oneLine(ref).toLowerCase() === UNTITLED) {
+    const count = String(candidates.length);
+    const what = candidates.every(({ section }) => oneLine(section.heading) === "")
+      ? `${count} lists have no name.`
+      : `${count} lists are shown as "${UNTITLED}".`;
     throw new WanderlogValidationError(
-      `"${ref}" is ambiguous: ${String(candidates.length)} lists are shown that way. Nothing was changed.`,
-      "Ask the user to name one of them on wanderlog.com, then retry.",
+      `${what} Ask the user to name the one they mean on wanderlog.com, then use that name.`,
+      "Nothing was changed.",
     );
   }
   return { kind: "ambiguous", candidates };
+}
+
+/**
+ * What deleting a day or a list would lose, its own note included. Takes less than a full
+ * Section: real day sections may arrive without blocks.
+ */
+export function contents(section: { blocks?: unknown[]; text?: unknown }): string[] {
+  const held: string[] = [];
+  const blocks = section.blocks?.length ?? 0;
+  if (blocks > 0) held.push(`${String(blocks)} block(s)`);
+  // A note can also be stored as plain text
+  const stored =
+    typeof section.text === "string" ? section.text : deltaPlainText(toDelta(section.text));
+  const words = stored.trim();
+  // An image or other embed has no words but is still there
+  const embedded = deltaOps(toDelta(section.text)).some((op) => typeof op.insert === "object");
+  if (words || embedded) held.push(`its own note "${quoted(words)}"`);
+  return held;
 }
 
 const SYSTEM_SECTION_TYPES = new Set(["hotels", "flights", "transit", "rentalCars"]);

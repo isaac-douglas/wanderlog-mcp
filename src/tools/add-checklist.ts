@@ -21,7 +21,7 @@ import {
   findBlockTargetSection,
   requireUserId,
   submitOp,
-  BLANK_SECTION,
+  BLANK_OPTIONAL_SECTION,
 } from "./shared.js";
 import { runTool, type ToolResult, quoted } from "./tool-result.js";
 import { Added } from "./added.js";
@@ -46,7 +46,7 @@ export const addChecklistInputSchema = {
     ),
   section: z
     .string()
-    .min(1, BLANK_SECTION)
+    .min(1, BLANK_OPTIONAL_SECTION)
     .optional()
     .describe(
       "Optional undated section to add the checklist to, identified by its heading (e.g. 'Notes', 'Trip Preparations', or 'Places to visit'). Matching is case-insensitive and takes precedence over 'day'. Omit both to add to the 'Places to visit' list.",

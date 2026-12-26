@@ -9,7 +9,7 @@ import {
   resolvePlaceWithinSection,
   validatePosition,
 } from "./organization-shared.js";
-import { submitOp, BLANK_SECTION } from "./shared.js";
+import { submitOp, BLANK_OPTIONAL_SECTION } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { titleText, oneLine } from "../guards.js";
 
@@ -23,7 +23,7 @@ export const reorderPlacesInputSchema = z.object({
     ),
   section: z
     .string()
-    .min(1, BLANK_SECTION)
+    .min(1, BLANK_OPTIONAL_SECTION)
     .optional()
     .describe("Undated list heading to reorder. Provide exactly one of section and day."),
   day: z

@@ -12,7 +12,7 @@ import {
   resolveSectionRef,
   sectionsNamed,
   submitOp,
-  BLANK_SECTION,
+  BLANK_OPTIONAL_SECTION,
 } from "./shared.js";
 import { checklistText, SINCE_REMOVED } from "./items.js";
 import { extractDeltaText } from "./remove-note.js";
@@ -45,7 +45,7 @@ export const setChecklistItemInputSchema = {
     ),
   section: z
     .string()
-    .min(1, BLANK_SECTION)
+    .min(1, BLANK_OPTIONAL_SECTION)
     .optional()
     .describe(
       "Optional undated section heading to search (e.g. 'Trip Preparations'). Matching is case-insensitive and takes precedence over 'day'.",
@@ -101,7 +101,7 @@ export function resolveSectionIndices(
 ): number[] {
   const sections = trip.itinerary.sections;
   if (args.section !== undefined) {
-    const resolved = resolveSectionRef(trip, args.section);
+    const resolved = resolveSectionRef(trip, args.section, true);
     if (resolved.kind === "none") throw new WanderlogNotFoundError("Section", args.section);
     if (resolved.kind === "ambiguous") {
       throw new WanderlogValidationError(

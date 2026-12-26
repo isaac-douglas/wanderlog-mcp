@@ -7,10 +7,11 @@ import {
   resolveSectionRef,
   submitOp,
   headingLabel,
+  contents,
   BLANK_SECTION,
 } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { contents } from "./update-trip-dates.js";
+import { deletedToo } from "./deleted-too.js";
 import { titleText } from "../guards.js";
 
 export const deleteSectionInputSchema = {
@@ -92,9 +93,10 @@ export async function deleteSection(ctx: AppContext, args: Args): Promise<ToolRe
         label: headingLabel(section),
         tripTitle: titleText(trip.title),
         lost: held && `, with ${held}`,
+        also: deletedToo(section, entry.justBefore),
       };
     });
-    const text = `Deleted section "${result.label}" from "${result.tripTitle}"${result.lost}.`;
+    const text = `Deleted section "${result.label}" from "${result.tripTitle}"${result.lost}.${result.also}`;
     return textResult(text);
   });
 }

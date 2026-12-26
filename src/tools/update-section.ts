@@ -8,6 +8,7 @@ import {
   submitOp,
   findPlacesToVisitSection,
   headingLabel,
+  assertNotUntitled,
   BLANK_SECTION,
 } from "./shared.js";
 import { noteNow, SECTION_NOTE_HELP, sectionNoteOps } from "./section-note.js";
@@ -53,6 +54,7 @@ interface Args {
 }
 
 function assertUniqueHeading(trip: TripPlan, section: Section, newHeading: string): void {
+  assertNotUntitled(newHeading);
   const normalized = newHeading.trim().toLowerCase();
   const duplicate =
     normalized === "places" ||

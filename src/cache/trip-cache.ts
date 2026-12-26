@@ -16,6 +16,8 @@ export interface CacheEntry {
   client: ShareDBClient;
   /** `snapshot` no longer follows the server; whoever still holds the entry must `refresh` it. */
   outOfDate?: boolean;
+  /** The trip as it was just before the last write landed, where others wrote in between. */
+  justBefore?: TripPlan | undefined;
   /** The last write was checked against a snapshot that had other people's changes in it. */
   othersChanged?: boolean;
   /** A write is working from this entry, so a gap must not take its client away. */

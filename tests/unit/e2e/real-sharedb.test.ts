@@ -88,7 +88,7 @@ describe("against the real ShareDB server", () => {
 
     const log = await client.fetchLog(sent.v);
 
-    expect(log).toEqual([{ v: sent.v, src: sent.src, seq: sent.seq }]);
+    expect(log).toEqual([{ v: sent.v, src: sent.src, seq: sent.seq, op: insert(0, 5555) }]);
   });
 
   type Case = [string, () => void, (() => Promise<unknown>)?];

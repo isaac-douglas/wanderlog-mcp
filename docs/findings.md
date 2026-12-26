@@ -214,4 +214,8 @@ A lodging search can fail for a moment: run 51842957743 got one 502 from `POST /
 
 ## View keys, confirmed live (run 51866768981)
 
-A new trip's view key is view-only for a signed-out stranger: the trip could be read by it, a write sent with it over the socket was not acknowledged, and the same write sent with the edit key was. Not covered: what the view key allows someone signed in to another account.
+A new trip's view key is view-only for a signed-out stranger: the trip could be read by it over REST, a write sent with it over the socket was not acknowledged, and the same write sent with the edit key was. The view-key socket was given no trip at all, so its write came from a socket that never subscribed; what a subscribed one could write was therefore not tried. Not covered: what the view key allows someone signed in to another account.
+
+## What a delete can say it took (2026-12-26)
+
+`delete_section` and `update_trip_dates` report what someone else put into the list or day just before the delete landed, from the op log read after it (tested offline only). They cannot report an edit that arrives after the delete: ShareDB transforms it to nothing, so the log does not say where it was going. Nor anything when the log cannot be read, or lacks versions.
