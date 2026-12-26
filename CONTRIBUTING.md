@@ -82,7 +82,7 @@ npm ci && npm run verify
 When resolving:
 
 - Upstream's `CLAUDE.md` is our `AGENTS.md`; carry over only what is true here.
-- New upstream tools and options need e2e cases, and new files must meet the mutation ratchet.
+- New upstream tools and options need e2e cases, and new files must meet the mutation ratchet. Mutants that change nothing are listed in [docs/equivalent-mutants.md](docs/equivalent-mutants.md).
 - Keep our `package.json` metadata, release configuration and install instructions.
 
 Then review and merge the branch into `main` as usual.

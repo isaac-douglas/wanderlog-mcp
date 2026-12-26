@@ -79,7 +79,7 @@ describe("removePlace", () => {
     const result = await remove(w, "Louvre");
     expect(result.isError).toBe(true);
     expect(result.text).toContain(
-      "Place 'Louvre' not found\n\nTry a more specific name or use wanderlog_search_places",
+      "Place 'Louvre' not found\n\nIt may be in the trip under another spelling",
     );
     expect(sentOps(w)).toEqual([]);
   });

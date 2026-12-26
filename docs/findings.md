@@ -36,15 +36,28 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - Within a section the site moves a block with one `lm`. Across sections it sends `ld` of the old block and `li` of a copy with a new id and `previousIds: [old, ...]` (5 at most), and repoints the budget expenses that have that `blockId`. `move_block` keeps the id, so those links stay right.
 - The site has no custom place. Maps and routes read `place.geometry.location` and `place.name` unguarded, so never write a place without them.
 
-- `update_section` and `rename_day` write it (`note`). Confirm live: that a list and a day take both the set and the rich-text edit, and the website shows them.
+## Own notes and display names (seen live 2026-12-25)
 
-- `add_place` takes `display_name`, which replaces only `place.name` of a real place. To confirm on a throwaway trip that it stays. In the website's code the itinerary, maps and journal read `place.name`; picking another location there replaces the whole `place`, name included, and its place card prefers the name it has for the `place_id`, so that card may show Google's. Nothing found rewrites a stored name by itself.
+- `update_section` and `rename_day` write a list's or day's own note (`note`). Seen live 2026-12-25 (run 51829341452): a list's and a day's own note were set and then edited, and both read back. How the website displays them has not been seen.
+- `add_place` takes `display_name`, which replaces only `place.name` of a real place. Seen live 2026-12-25 (run 51829341452): it was kept on re-read. How the website displays it has not been seen. In the website's code the itinerary, maps and journal read `place.name`; picking another location there replaces the whole `place`, name included, and its place card prefers the name it has for the `place_id`, so that card may show Google's. Nothing found rewrites a stored name by itself.
 
 ## Moving items
 
 - json0 has no move between lists, so it is `ld` plus `li` of the block as read. If someone edits that very item at the same moment their change is lost, and if two clients move it at once it ends up in both places. Edits to everything else are safe (`tests/unit/e2e/random-moves.test.ts`).
 - Assumed, confirm live: a booking cannot leave the Flights, Transit, Rental cars or Hotels list, and only notes and checklists go into Notes. `move_block` and `move_place` refuse both (a note or checklist among bookings may leave).
 - `move_block` and `move_place` look for a second copy even when `othersChanged` is set, so an item two clients moved at once is never reported as moved while it stands twice; the website's copy is found by its `previousIds`.
+
+## Part of a name counts from the start of a word (2026-12-26)
+
+A reference that is part of a name matches only where a word starts: "mile" finds Milestone Cafe, "one" does not (`startingAWord`). "the last one on day 2" took that cafe, and removed it. A word also starts at a capital after a small letter (CentralWorld, IconSiam), between letters and digits (Pier39), between Latin and another script, and at any character of Han, kana, Thai, Lao, Khmer, Myanmar or Hangul. Notes and checklists named by their words follow the same rule; `edit_note`, `remove_note` and checklist items still match any substring.
+
+When no name matches from a word start but a place's name holds the whole phrase inside a word ("market" for Supermarket Pingo), tools that take a place reference change nothing and list the place, also when a note says "market". Its full name, or "note: market", goes on. "first aid" still reaches a note that says it, though "aid" is inside Adelaide. Kind words ("bus", "car") are left out of this rule, as are `edit_flight` and `add_journal`, whose `place` still matches any substring.
+
+Only when nothing matches as written, place names are compared without the accents of Latin and Greek letters, apostrophes, dashes and periods ("pho" for Phở, "7eleven" for 7-Eleven), and more than one fit is ambiguous. Marks of other scripts are kept. Carriers and airports of bookings are still compared as written.
+
+"one", "item", "place", "thing", "stop" and "entry" name nothing by themselves, with or without an order or a day, unless a place is called just that, with or without "the" ("the last stop" finds Last Stop).
+
+Assumption to confirm: the not-found reply for an unknown place advises reading the trip's names, on the guess that the usual cause is another spelling and not a place that was never added.
 
 ## ShareDB versions (sharedb 9.0.0 client, `lib/client/doc.js`)
 

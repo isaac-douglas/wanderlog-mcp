@@ -117,7 +117,7 @@ describe("resolvePlaceWithinSection", () => {
     expect(
       userMessage(() => resolvePlaceWithinSection(trip, section(trip, S.places), "Belem")),
     ).toBe(
-      "Place 'Belem' not found\n\nTry a more specific name or use wanderlog_search_places to find the exact place.\n\nNext steps:\n• Call wanderlog_search_places with a broader query to see candidates.\n• Retry this tool with a more specific place name (include the city or neighborhood).",
+      "Place 'Belem' not found\n\nIt may be in the trip under another spelling: read the names with wanderlog_get_trip and call again with one of them.\n\nNext steps:\n• Call wanderlog_get_trip to see the trip's places.",
     );
   });
 

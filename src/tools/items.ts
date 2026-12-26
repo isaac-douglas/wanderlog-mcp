@@ -5,11 +5,12 @@
 import { WanderlogValidationError } from "../errors.js";
 import {
   datesMeant,
-  describeBlock,
+  fold,
   holdsWords,
   inBookingOrder,
   normalize,
   nthOf,
+  startingAWord,
   withoutArticle,
 } from "../resolvers/booking.js";
 import {
@@ -17,36 +18,23 @@ import {
   type PlaceRefMatch,
   type PlaceRefResult,
   findPlaceRefs,
+  findUncounted,
+  refuseInsideAWord,
+  refuseNoName,
 } from "../resolvers/place-ref.js";
+import { blockName, flat, wordName, words } from "../resolvers/block-name.js";
 import { ordinalLabel, retryAdvice } from "../resolvers/retry.js";
 import { deltaPlainText } from "../rich-text.js";
 import type { Block, TripPlan } from "../types.js";
-import { defined, nonEmpty, titleText, oneLine } from "../guards.js";
+import { defined, titleText, oneLine } from "../guards.js";
 import { isChecklistBlock, isPlaceBlock, isTransitBlock } from "../types.js";
 import { headingLabel } from "./shared.js";
 import { quoted } from "./tool-result.js";
 
+export { blockName };
+
 /** "note: …" and "checklist: …" name one by its words, whatever places are called. */
 const KIND_PREFIX = /^(note|checklist):\s*/i;
-
-const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
-
-function short(text: string): string {
-  const line = flat(text);
-  return line.length > 40 ? `${line.slice(0, 37)}…` : line;
-}
-
-/** A note or checklist by its words, when it has any. */
-function wordName(block: Block): string | undefined {
-  const [title, firstItem = ""] = words(block);
-  const known = short(nonEmpty(title) ?? firstItem);
-  return known ? `${block.type} "${known}"` : undefined;
-}
-
-/** As replies and lists name an item: a place or booking with what tells it from its like. */
-export function blockName(block: Block): string {
-  return wordName(block) ?? describeBlock(block);
-}
 
 /** The shorter name, which refusals and annotate_place replies use. */
 export function shortName(block: Block): string {
@@ -65,27 +53,19 @@ export function shortName(block: Block): string {
   return block.type === "rentalCar" ? "rental car" : `${block.type} block`;
 }
 
-const textOf = (block: Block) => ("text" in block ? block.text : undefined);
-
 export function placeLabel(section: { mode?: string; date?: string | null; heading?: string }) {
   if (section.mode === "dayPlan" && section.date) return `day ${section.date}`;
   return `"${headingLabel(section)}"`;
 }
 
-/** The words a note or checklist can be found by; its own name for it first. */
-function words(block: Block): string[] {
-  if (block.type === "note") return [deltaPlainText(textOf(block))];
-  if (!isChecklistBlock(block)) return [];
-  return [block.title ?? "", ...block.items.map((item) => deltaPlainText(item.text))];
-}
-
 function byText(trip: TripPlan, ref: string, kind: string | undefined): PlaceRefMatch[] {
   const wanted = flat(ref).toLowerCase();
   if (!wanted) return [];
+  const inWords = startingAWord(wanted);
   return trip.itinerary.sections.flatMap((section, sectionIndex) =>
     section.blocks.flatMap((block, blockIndex) =>
       (kind === undefined || block.type === kind) &&
-      words(block).some((each) => flat(each).toLowerCase().includes(wanted))
+      words(block).some((each) => inWords(flat(each)))
         ? [{ section, sectionIndex, block, blockIndex }]
         : [],
     ),
@@ -103,10 +83,10 @@ function readRef(ref: string) {
     rest = rest.slice(rest.length - found.rest.length);
   };
   takeOrdinal();
-  const prefix = KIND_PREFIX.exec(rest);
-  rest = rest.slice(prefix?.[0].length ?? 0);
+  const [marked = "", kind] = KIND_PREFIX.exec(rest) ?? [];
+  rest = rest.slice(marked.length);
   takeOrdinal();
-  return { kind: prefix?.[1]?.toLowerCase(), position, name: rest };
+  return { kind: kind?.toLowerCase(), position, name: rest };
 }
 
 /** `name` without " on <day>", and the dates that names. */
@@ -122,30 +102,41 @@ function splitDay(trip: TripPlan, name: string) {
  * "checklist:", or no place or booking matches its name, not even partly.
  */
 function candidatesFor(trip: TripPlan, ref: string) {
+  refuseNoName(trip, ref.trim().replace(KIND_PREFIX, ""));
   const { kind, position, name } = readRef(ref);
   const { bare, dates } = splitDay(trip, name);
-  const onDay = (m: PlaceRefMatch) => !dates || dates.includes(m.section.date ?? "");
+  const onDay = (m: PlaceRefMatch) => !dates || dates.includes(String(m.section.date));
   // The words as written, ordinal and all, without day and article
   const whole = splitDay(trip, ref.trim().replace(KIND_PREFIX, "")).bare;
   const phrase = withoutArticle(whole.toLowerCase());
-  const read = { kind, position, name, bare, booked: true, written: [] as PlaceRefMatch[] };
+  const none: PlaceRefMatch[] = [];
+  const read = { kind, position, name, bare, booked: true, anywhere: none, written: none };
   if (!kind) {
+    // Before notes are tried, which a word inside a place's name would otherwise reach
+    refuseInsideAWord(trip, ref.trim());
     // "Second Cup" may be a name, which the resolver weighs against the second cup
     const isName = trip.itinerary.sections.some((s) =>
       s.blocks.some(
-        (b) => isPlaceBlock(b) && holdsWords(normalize(b.place.name), normalize(phrase)),
+        (b) =>
+          isPlaceBlock(b) && holdsWords(normalize(fold(b.place.name)), normalize(fold(phrase))),
       ),
     );
     if (position !== undefined && isName) {
-      return { ...read, pool: findPlaceRefs(trip, ref), position: undefined, bare: whole };
+      const anywhere = findPlaceRefs(trip, whole);
+      const pool = findPlaceRefs(trip, ref);
+      return { ...read, pool, anywhere, position: undefined, bare: whole };
     }
+    // After one ordinal the rest is a name: "1st first aid" counts what is called "first aid"
+    const doubled = parseOrdinal(withoutArticle(name.toLowerCase())) !== null;
+    const search = doubled ? findUncounted : findPlaceRefs;
     const eitherWay = (words: string) => {
-      const typed = findPlaceRefs(trip, words);
-      return typed.length > 0 ? typed : findPlaceRefs(trip, withoutArticle(words.toLowerCase()));
+      const typed = search(trip, words);
+      return typed.length > 0 ? typed : search(trip, withoutArticle(words.toLowerCase()));
     };
-    const pool = eitherWay(name);
+    const anywhere = eitherWay(bare);
     // None on the day asked for still means places are meant, not notes
-    if (pool.length > 0 || eitherWay(bare).length > 0) {
+    if (anywhere.length > 0) {
+      const pool = doubled ? anywhere.filter(onDay) : eitherWay(name);
       // "first aid" in a note says more than the "aid" in "Adelaide Zoo"
       const partly = pool.every(
         (m) => isPlaceBlock(m.block) && normalize(m.block.place.name) !== normalize(bare),
@@ -154,10 +145,10 @@ function candidatesFor(trip: TripPlan, ref: string) {
         position !== undefined && pool.length > 0 && partly
           ? byText(trip, phrase, undefined).filter(onDay)
           : [];
-      return { ...read, pool, written: said };
+      return { ...read, pool, anywhere, written: said };
     }
   }
-  const spelt = position === undefined ? [] : byText(trip, phrase, kind);
+  const spelt = byText(trip, phrase, kind);
   const words = withoutArticle(bare.toLowerCase());
   return {
     ...read,
@@ -216,7 +207,8 @@ function lookUp(trip: TripPlan, ref: string, sectionId: number | undefined) {
     }
   }
   if (here.kind !== "none") return result(here);
-  const match = pool.find((m) => m.section.id !== sectionId);
+  // Nothing here, so any match is elsewhere
+  const [match] = pool;
   return result(match ? { kind: "elsewhere", match } : { kind: "none" });
 }
 
@@ -231,8 +223,8 @@ function listing(
 ) {
   // Only references that are checked to reach their entry are offered
   const resolve = (tried: string): PlaceRefResult => {
-    const { found } = lookUp(trip, tried, sectionId);
-    return found.kind === "unique" ? found : { kind: "none" };
+    // Callers only ask whether it is unique, and what it then matched
+    return lookUp(trip, tried, sectionId).found as PlaceRefResult;
   };
   const listed = candidates.slice(0, 10);
   let { notes, advice } = retryAdvice(trip, listed, ref, resolve);
@@ -243,7 +235,9 @@ function listing(
       const dated = `${ref} on ${section.date}`;
       notes = notes.map((note, i) => {
         const tried = `${ordinalLabel(i + 1)} ${dated}`;
-        return resolve(tried).kind === "unique" ? ` [use "${tried}"]` : note;
+        const reached = resolve(tried);
+        const own = reached.kind === "unique" && reached.match.block === defined(listed[i]).block;
+        return own ? ` [use "${tried}"]` : note;
       });
       advice = "Call this tool again with the reference shown by the one you mean.";
     } else {
@@ -270,7 +264,7 @@ export function findItem(
   label: string,
   sectionId?: number,
 ): PlaceRefMatch {
-  const { found, booked, kind, name, bare } = lookUp(trip, ref, sectionId);
+  const { found, booked, kind, name, bare, anywhere } = lookUp(trip, ref, sectionId);
   if (found.kind === "unique") return found.match;
   const given = ref.trim();
   const byWords = `write "note: ${given}" or "checklist: ${given}"`;
@@ -292,16 +286,17 @@ export function findItem(
     );
   }
   if (found.kind === "none") {
-    const places = booked ? findPlaceRefs(trip, bare) : [];
-    if (places.length > 0) {
-      const where = [...new Set(places.map((m) => placeLabel(m.section)))].join(", ");
+    if (anywhere.length > 0) {
+      const where = [...new Set(anywhere.map((m) => placeLabel(m.section)))].join(", ");
       throw new WanderlogValidationError(
         `No place or booking matches "${ref}"; "${bare}" is in ${where}. Nothing was changed.${otherwise}`,
       );
     }
+    const byItsWords =
+      ' To mean a note or checklist, write "note: " or "checklist: " and a few words from it.';
     throw new WanderlogValidationError(
       `No itinerary block matching "${ref}" was found in "${titleText(trip.title)}".`,
-      `Use wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.${kind ? "" : otherwise}`,
+      `Use wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.${kind ? "" : byItsWords}`,
     );
   }
   const undatedAdvice = `An undated list cannot be counted apart from the trip: ${
@@ -320,9 +315,10 @@ export function findItem(
   const section = defined(trip.itinerary.sections.find((s) => s.id === sectionId));
   const { lines, advice, cut } = listing(trip, name, found.inside, options);
   const where = placeLabel(section);
+  // No plain ordinal reaches such a list as it stands, so there is always advice
   throw new WanderlogValidationError(
     `"${ref}" counts differently in ${where} and over the whole trip, as the lists show, so nothing was changed. In ${where}${cut}:\n${lines}`,
-    advice ?? `Retry with "1st ${name}" and so on, in the order listed.`,
+    String(advice),
   );
 }
 
@@ -355,7 +351,8 @@ export function insertionIndex(
 
 /** Which side of an item `position` asks for, if it names one. */
 function sideOf(position: string | undefined): "before" | "after" | undefined {
-  const side = /^(before|after)/i.exec(position?.trim() ?? "")?.[1]?.toLowerCase();
+  // `position` has passed insertionIndex, so the first "before" or "after" is its side
+  const side = /before|after/i.exec(String(position))?.[0].toLowerCase();
   return side as "before" | "after" | undefined;
 }
 

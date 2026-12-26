@@ -305,13 +305,13 @@ describe("move_place replies and ops", () => {
       "an unknown place",
       { place_ref: "Nowhere", target_day: "day 1" },
       lisbonTrip(),
-      "Place 'Nowhere' not found\n\nTry a more specific name or use wanderlog_search_places to find the exact place.\n\nNext steps:\n• Call wanderlog_search_places with a broader query to see candidates.\n• Retry this tool with a more specific place name (include the city or neighborhood).",
+      "Place 'Nowhere' not found\n\nIt may be in the trip under another spelling: read the names with wanderlog_get_trip and call again with one of them.\n\nNext steps:\n• Call wanderlog_get_trip to see the trip's places.",
     ],
     [
       "an ambiguous place",
-      { place_ref: "st", target_day: "day 1" },
+      { place_ref: "b", target_day: "day 1" },
       lisbonTrip(),
-      `Place reference "st" is ambiguous: 1. Castle in ${PLACES}; 2. Jeronimos Monastery in day 2026-05-03. Retry with an ordinal and/or day filter.`,
+      `Place reference "b" is ambiguous: 1. Bairro Hotel (check-in 2026-05-03, check-out 2026-05-05) in section "Hotels and lodging"; 2. Belem Tower in day 2026-05-03. Retry with an ordinal and/or day filter.`,
     ],
     [
       "a block that is not a place",

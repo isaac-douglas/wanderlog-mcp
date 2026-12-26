@@ -2,16 +2,20 @@ import type { Block, PlaceData, Section, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
 import {
   datesMeant,
+  fold,
   holdsWords,
   inBookingOrder,
   isBookedAs,
   isOn,
   normalize,
   nthOf,
+  startingAWord,
   type Pick,
   withoutArticle,
 } from "./booking.js";
-import { defined } from "../guards.js";
+import { defined, oneLine } from "../guards.js";
+import { WanderlogValidationError } from "../errors.js";
+import { blockName, flat, words } from "./block-name.js";
 
 export interface PlaceRefMatch {
   sectionIndex: number;
@@ -106,15 +110,66 @@ export function parseOrdinal(ref: string): ParsedOrdinal | null {
  *
  * Whatever more than one block can be meant by is ambiguous.
  *
- * Diacritics are not normalized: "Senso-ji" will not match "Sensō-ji".
+ * Only when nothing matches as written are accents, apostrophes, dashes and periods
+ * passed over, so "Sensoji" finds "Sensō-ji".
  * Whitespace is collapsed and trimmed before matching.
  */
-export function resolvePlaceRef(trip: TripPlan, ref: string): PlaceRefResult {
-  return finalize(findPlaceRefs(trip, ref));
+export function resolvePlaceRef(trip: TripPlan, ref: string, whole = trip): PlaceRefResult {
+  return finalize(findPlaceRefs(trip, ref, whole));
 }
 
-/** Every place and booking `ref` can mean: resolvePlaceRef without its limit on candidates. */
-export function findPlaceRefs(trip: TripPlan, ref: string): PlaceRefMatch[] {
+/** Words that stand for an item without naming one. */
+const FILLER = /^(?:one|item|place|thing|stop|entry)$/;
+
+/**
+ * Refuses a reference that names nothing, only a day, an order, a word such as "one"
+ * or several of these: "first on day 2", "on May 4", "the last one". Read as words, it
+ * would take whatever holds them. A place called just that is meant. `among` limits
+ * what is listed.
+ */
+export function refuseNoName(
+  trip: TripPlan,
+  ref: string,
+  among: (block: Block) => boolean = () => true,
+): void {
+  const text = flat(ref);
+  const on = /^(?:(.*) )?on (.+)/i.exec(text);
+  const dates = datesMeant(trip, String(on?.[2]));
+  const before = dates ? (defined(on)[1] ?? "") : text;
+  const rest = withoutArticle(before.toLowerCase());
+  const counted = parseOrdinal(rest)?.rest ?? rest;
+  // An ordinal is all of it when it counts whatever is put after it
+  const nothing =
+    rest === "" ? dates !== null : FILLER.test(counted) || parseOrdinal(`${rest} x`)?.rest === "x";
+  if (!nothing) return;
+  const onThose = (block: Block, section: Section) =>
+    // A note or checklist is on its section's day; a booking can last several
+    Boolean(dates?.some((day) => section.date === day || isOn({ block, section }, [day])));
+  if (matchWholeName(trip, normalize(text)).length > 0) return;
+  // "the last one on day 2" counts the places called "One", but only those on that day
+  const named = [before, rest, counted].map(normalize);
+  const called = matchNames(trip, (name) => named.includes(name));
+  if (called.some((m) => !dates || onThose(m.block, m.section))) return;
+
+  const there = matchBlocks(trip, (block, section) => among(block) && onThose(block, section));
+  const lines = there.map((m, i) => `\n  ${String(i + 1)}. ${blockName(m.block)}`);
+  const listed = lines.length > 0 ? ` On ${String(dates)}:${lines.join("")}` : "";
+  throw new WanderlogValidationError(
+    `"${text}" names nothing to act on, so nothing was changed.${listed}`,
+    "Call again with the name of the one you mean, or a few words from it.",
+  );
+}
+
+/**
+ * Every place and booking `ref` can mean: resolvePlaceRef without its limit on candidates.
+ * A `trip` cut down to one section still reads days and known names from the `whole` one.
+ */
+export function findPlaceRefs(trip: TripPlan, ref: string, whole = trip): PlaceRefMatch[] {
+  const written = findAsWritten(trip, ref, whole);
+  return written.length > 0 ? written : findFolded(trip, ref, whole, findAsWritten);
+}
+
+function findAsWritten(trip: TripPlan, ref: string, whole: TripPlan): PlaceRefMatch[] {
   const normalized = normalize(ref);
   if (!normalized) return [];
 
@@ -122,25 +177,99 @@ export function findPlaceRefs(trip: TripPlan, ref: string): PlaceRefMatch[] {
   const named = matchWholeName(trip, normalized);
   if (named.length > 0) return named;
 
-  const compound = splitCompound(trip, ref);
+  const compound = splitCompound(whole, ref);
   if (compound) {
     // Nothing before "on" names nothing, where an empty string would match all
     if (!compound.left) return [];
-    return pick(trip, compound.left, (candidates) =>
+    return pick(trip, whole, compound.left, (candidates) =>
       candidates.filter((c) => isOn(c, compound.dates)),
     );
   }
-  return pick(trip, normalized, (candidates) => candidates);
+  return pick(trip, whole, normalized, (candidates) => candidates);
+}
+
+/** What goes by `ref`, none of its words read as an ordinal or a day. */
+export function findUncounted(trip: TripPlan, ref: string): PlaceRefMatch[] {
+  const find = (among: TripPlan, words: string) => findByRoleOrName(among, normalize(words));
+  const written = find(trip, ref);
+  return written.length > 0 ? written : findFolded(trip, ref, trip, find);
+}
+
+/**
+ * What `find` gets with the reference and the trip's place names folded, with dashes
+ * and periods once as spaces and once left out ("senso ji", "7eleven").
+ */
+function findFolded(
+  trip: TripPlan,
+  ref: string,
+  whole: TripPlan,
+  find: (trip: TripPlan, ref: string, whole: TripPlan) => PlaceRefMatch[],
+): PlaceRefMatch[] {
+  const found = [" ", ""].flatMap((joiner) =>
+    find(foldNames(trip, joiner), fold(ref, joiner), foldNames(whole, joiner)),
+  );
+  return matchBlocks(trip, () => true).filter((m) =>
+    found.some((f) => f.sectionIndex === m.sectionIndex && f.blockIndex === m.blockIndex),
+  );
+}
+
+function foldNames(trip: TripPlan, joiner: string): TripPlan {
+  const sections = trip.itinerary.sections.map((section) => ({
+    ...section,
+    blocks: section.blocks.map((block) =>
+      isPlaceBlock(block)
+        ? { ...block, place: { ...block.place, name: fold(writtenName(block), joiner) } }
+        : block,
+    ),
+  }));
+  return { ...trip, itinerary: { ...trip.itinerary, sections } };
+}
+
+/** Refuses what names nothing, and what is only inside a word of a place's name. */
+export function refuseUnclearPlace(trip: TripPlan, ref: string): void {
+  refuseNoName(trip, ref);
+  refuseInsideAWord(trip, ref);
+}
+
+const listOf = ({ date, heading }: Section) =>
+  date ? `day ${date}` : `"${oneLine(heading) || "a list with no heading"}"`;
+
+/**
+ * Refuses a reference that no name holds from the start of a word, though one holds it
+ * inside a word: "market" may mean "Supermarket Pingo", and may mean a note about the
+ * market. A note or checklist that says an ordinal phrase whole ("first aid") is meant.
+ */
+export function refuseInsideAWord(trip: TripPlan, ref: string): void {
+  const phrase = withoutArticle(splitCompound(trip, ref)?.left ?? normalize(ref));
+  const ordinal = parseOrdinal(phrase);
+  const target = ordinal?.rest ?? phrase;
+  // A kind word is in names by chance, as "bus" is in Columbus
+  if (KINDS.some(([words]) => words.includes(target))) return;
+  if (findPlaceRefs(trip, phrase).length > 0 || findPlaceRefs(trip, target).length > 0) return;
+  if (ordinal) {
+    const says = startingAWord(phrase);
+    const said = matchBlocks(trip, (block) => !isPlaceBlock(block) && words(block).some(says));
+    if (said.length > 0) return;
+  }
+  const loose = (text: string) => normalize(fold(text));
+  const inside = matchNames(trip, (name) => loose(name).includes(loose(target)));
+  if (inside.length === 0) return;
+  const held = inside.map((m) => `${blockName(m.block)} (${listOf(m.section)})`).join(", ");
+  throw new WanderlogValidationError(
+    `"${target}" is only inside: ${held}, so nothing was changed.`,
+    "Call again with the full name of the one you mean.",
+  );
 }
 
 /** Resolves `ref`, which may start with an ordinal, among the candidates `narrow` keeps. */
 function pick(
   trip: TripPlan,
+  whole: TripPlan,
   ref: string,
   narrow: (candidates: PlaceRefMatch[]) => PlaceRefMatch[],
 ): PlaceRefMatch[] {
-  const whole = narrow(matchWholeName(trip, ref));
-  if (whole.length > 0) return whole;
+  const called = narrow(matchWholeName(trip, ref));
+  if (called.length > 0) return called;
 
   const phrase = withoutArticle(ref);
   const ordinal = parseOrdinal(phrase);
@@ -152,6 +281,8 @@ function pick(
   const nth = nthOf(counted, ordinal.position);
   // "Second Cup Coffee" asked for as "Second Cup" may be meant, as may the second cup
   const named = narrow(matchPlaceWords(trip, phrase));
+  // A day without the place so named does not turn its name into a count
+  if (named.length === 0 && matchPlaceWords(whole, phrase).length > 0) return [];
   if (nth.kind === "none") return named;
   const picked = nth.kind === "unique" ? [nth.match] : nth.candidates;
   const others = named.filter((n) => picked.every((p) => p.block !== n.block));
@@ -170,8 +301,9 @@ function findByRoleOrName(trip: TripPlan, ref: string): PlaceRefMatch[] {
   if (exact.length > 0) return exact;
   // "bus" is in Columbus, which nobody means by it
   if (kind) return matchPlaceWords(trip, ref);
+  const inName = startingAWord(ref);
   return matchBlocks(trip, (block) =>
-    isPlaceBlock(block) ? placeName(block).includes(ref) : isBookedAs(block, ref),
+    isPlaceBlock(block) ? inName(writtenName(block)) : isBookedAs(block, ref),
   );
 }
 
@@ -192,7 +324,8 @@ function matchWholeName(trip: TripPlan, ref: string): PlaceRefMatch[] {
 
 /** Places whose name holds `ref` as whole words: "Blast Tour" holds no "last tour". */
 function matchPlaceWords(trip: TripPlan, ref: string): PlaceRefMatch[] {
-  return matchNames(trip, (name) => holdsWords(name, ref));
+  // Accents aside, as an ordinal's other reading is worth asking about
+  return matchNames(trip, (name) => holdsWords(normalize(fold(name)), normalize(fold(ref))));
 }
 
 // A place with no name is never hit, since no reference is empty
@@ -201,8 +334,12 @@ function matchNames(trip: TripPlan, hit: (name: string) => boolean): PlaceRefMat
 }
 
 // Real trips are not guaranteed to name every place
-function placeName({ place }: { place: Partial<PlaceData> }): string {
-  return normalize(place.name ?? "");
+function writtenName({ place }: { place: Partial<PlaceData> }): string {
+  return place.name ?? "";
+}
+
+function placeName(block: { place: Partial<PlaceData> }): string {
+  return normalize(writtenName(block));
 }
 
 function matchBlocks(

@@ -39,10 +39,77 @@ export function normalize(s: string): string {
     .toLowerCase();
 }
 
+/** Letters that carry their mark in one piece, so taking marks off leaves them. */
+const PLAIN: Record<string, string> = {
+  đ: "d",
+  Đ: "D",
+  ð: "d",
+  ø: "o",
+  Ø: "O",
+  ł: "l",
+  Ł: "L",
+  æ: "ae",
+  Æ: "Ae",
+  œ: "oe",
+  Œ: "Oe",
+  ß: "ss",
+  ı: "i",
+};
+
+/**
+ * `s` as it may be typed: without the accents of Latin and Greek letters and without
+ * apostrophes, dashes and periods becoming `joiner`. Marks of other scripts make other
+ * letters or words and stay, as does a dash between digits, for dates. Case is kept.
+ */
+export function fold(s: string, joiner = " "): string {
+  return s
+    .normalize("NFD")
+    .replace(/(?<=[\p{sc=Latin}\p{sc=Greek}]\p{M}*)\p{M}/gu, "")
+    .normalize("NFC")
+    .replace(/[đĐðøØłŁæÆœŒßı]/g, (letter) => String(PLAIN[letter]))
+    .replace(/['’‘ʼ′`´]/g, "")
+    .replace(/(?<!\d)[-–—.]|[-–—.](?!\d)/g, joiner);
+}
+
+const literally = (ref: string) => ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Where a word starts: not after a letter or a digit. */
+const WORD_START = "(?<![\\p{L}\\p{M}\\p{N}])";
+
+/** Scripts where any character may start a word: written without spaces, and Hangul. */
+const UNSPACED =
+  "[\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Thai}\\p{scx=Lao}\\p{scx=Khmer}\\p{scx=Myanmar}\\p{scx=Hangul}]";
+
 /** Whether normalized `text` holds `ref` as whole words: "Columbus" holds no "bus". */
 export function holdsWords(text: string, ref: string): boolean {
-  const literal = ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${literal}(?![\\p{L}\\p{M}\\p{N}])`, "u").test(text);
+  return new RegExp(`${WORD_START}${literally(ref)}(?![\\p{L}\\p{M}\\p{N}])`, "u").test(text);
+}
+
+/**
+ * Where a word starts within letters and digits: at a capital after a small letter
+ * ("CentralWorld"), between letters and digits ("Pier39"), and between Latin and
+ * another script.
+ */
+const JOINED =
+  /(?<=\p{Ll}\p{M}*)(?=\p{Lu})|(?<=\p{L}\p{M}*)(?=\p{N})|(?<=\p{N})(?=\p{L})|(?<=\p{sc=Latin}\p{M}*)(?=(?!\p{sc=Latin})\p{L})|(?<=(?!\p{sc=Latin})\p{L}\p{M}*)(?=\p{sc=Latin})/gu;
+
+/**
+ * A test for a normalized `ref` in a text, as written, from the start of a word: "mile"
+ * is in "Milestone", "one" is not. Built once for a search, as compiling the scripts
+ * takes a while.
+ */
+export function startingAWord(ref: string): (text: string) => boolean {
+  const start = `(?:${WORD_START}|(?<=${UNSPACED})|(?=${UNSPACED}))`;
+  // A NUL marks each joint, which the reference may run over or leave a space at
+  const letters = Array.from(ref, (c) => (c === " " ? "[ \\0]" : literally(c)));
+  const pattern = new RegExp(`${start}${letters.join("\\0?")}`, "u");
+  return (text) =>
+    pattern.test(
+      text
+        .replace(/[\s\-–—]+/g, " ")
+        .replace(JOINED, "\0")
+        .toLowerCase(),
+    );
 }
 
 /**

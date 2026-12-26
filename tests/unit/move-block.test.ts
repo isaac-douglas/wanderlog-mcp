@@ -437,22 +437,22 @@ describe("moveBlock replies", () => {
     [
       "a missing block",
       { block: "Nowhere", position: 1 },
-      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role. To mean a note or checklist that says so, write "note: Nowhere" or "checklist: Nowhere".',
+      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role. To mean a note or checklist, write "note: " or "checklist: " and a few words from it.',
     ],
     [
       "a missing target",
       { block: "Castle", after: "Nowhere" },
-      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role. To mean a note or checklist that says so, write "note: Nowhere" or "checklist: Nowhere".',
+      'No itinerary block matching "Nowhere" was found in "Lisbon Getaway".\n\nUse wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role. To mean a note or checklist, write "note: " or "checklist: " and a few words from it.',
     ],
     [
       "an ambiguous source",
-      { block: "st", position: 1 },
-      'The block reference "st" is ambiguous:\n  1. Castle — "Places to visit"\n  2. Jeronimos Monastery — day 2026-05-03\n\nRetry with an ordinal prefix such as "1st st" or add a day filter.',
+      { block: "b", position: 1 },
+      'The block reference "b" is ambiguous:\n  1. Bairro Hotel (check-in 2026-05-03, check-out 2026-05-05) — "Hotels and lodging"\n  2. Belem Tower — day 2026-05-03\n\nRetry with an ordinal prefix such as "1st b" or add a day filter.',
     ],
     [
       "an ambiguous after target",
-      { block: "Castle", after: "st" },
-      'The after target reference "st" is ambiguous:\n  1. Castle — "Places to visit"\n  2. Jeronimos Monastery — day 2026-05-03\n\nRetry with an ordinal prefix such as "1st st" or add a day filter.',
+      { block: "Castle", after: "b" },
+      'The after target reference "b" is ambiguous:\n  1. Bairro Hotel (check-in 2026-05-03, check-out 2026-05-05) — "Hotels and lodging"\n  2. Belem Tower — day 2026-05-03\n\nRetry with an ordinal prefix such as "1st b" or add a day filter.',
     ],
     [
       "a target in another section",

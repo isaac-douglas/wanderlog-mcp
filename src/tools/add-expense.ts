@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
+import { OWN_PLACES, WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { describeBlock } from "../resolvers/booking.js";
 import { retryAdvice } from "../resolvers/retry.js";
-import { resolvePlaceRef } from "../resolvers/place-ref.js";
+import { refuseUnclearPlace, resolvePlaceRef } from "../resolvers/place-ref.js";
 import {
   findBlockById,
   appendOp,
@@ -93,7 +93,9 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
       const trip = entry.snapshot;
       let blockId: number | null = null;
       let associatedDate: string | null = null;
+      let linkedTo: string | undefined;
       if (args.place) {
+        refuseUnclearPlace(trip, args.place);
         const resolved = resolvePlaceRef(trip, args.place);
         if (resolved.kind === "ambiguous") {
           const { notes, advice } = retryAdvice(trip, resolved.candidates, args.place, (ref) =>
@@ -117,7 +119,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
             `No place matching "${args.place}" found in "${titleText(trip.title)}"`,
             "place_ref_not_found",
             {
-              hint: "Add the place to the trip first with wanderlog_add_place, or omit 'place' to log an unlinked expense.",
+              hint: `${String(OWN_PLACES.hint)} Or omit 'place' to log an unlinked expense.`,
               followUps: [
                 `Call wanderlog_get_trip with trip_key "${args.trip_key}" to see existing places.`,
               ],
@@ -125,6 +127,7 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
           );
         }
         blockId = resolved.match.block.id;
+        linkedTo = describeBlock(resolved.match.block);
         associatedDate = resolved.match.section.date;
       }
       const expense: Record<string, unknown> = {
@@ -146,11 +149,11 @@ export async function addExpense(ctx: AppContext, args: Args): Promise<ToolResul
       await additions.submit(entry, submit, ops);
       // Number(null) is 0, which no block has as its id
       const linked = findBlockById(entry.snapshot, Number(blockId)) !== null;
-      return { linked, tripTitle: titleText(trip.title) };
+      return { linked, linkedTo, tripTitle: titleText(trip.title) };
     });
     if ("response" in result) return result.response;
 
-    const linkLabel = result.linked ? ` (linked to ${String(args.place)})` : "";
+    const linkLabel = result.linked ? ` (linked to ${String(result.linkedTo)})` : "";
     // The expense is stored all the same, pointing at nothing
     const unlinked =
       args.place && !result.linked

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { blockName, findItem, insertionIndex, shortName } from "../../src/tools/items.ts";
+import {
+  beside,
+  blockName,
+  findItem,
+  insertionIndex,
+  POSITION_HELP,
+  shortName,
+} from "../../src/tools/items.ts";
 import type { Block, TripPlan } from "../../src/types.ts";
 import { must } from "../support/must.ts";
 import { lisbonTrip, noteBlock, placeBlock, S } from "../support/trips.ts";
@@ -282,7 +289,7 @@ describe("a name that starts with an ordinal, with a day", () => {
 
 describe("words a note says that a place only partly has", () => {
   it.each<[string, string, string]>([
-    ["Adelaide Zoo", "first aid", "first aid"],
+    ["Aid Post", "first aid", "first aid"],
     ["Night Market", "first night", "our first night"],
     ["Night Market", "the first night on day 1", "first night out"],
   ])("lists %s and the note for %j", (place, ref, words) => {
@@ -322,12 +329,193 @@ describe("the article before the words of a note", () => {
 
 describe("when nothing is found", () => {
   it.each(["plum", "2nd plum on day 1"])("says how to look for the words of %j", (ref) => {
-    expect(refusal(() => found(noted(), ref))).toContain(
-      `write "note: ${ref}" or "checklist: ${ref}"`,
-    );
+    const message = refusal(() => found(noted(), ref));
+    expect(message).toContain('write "note: " or "checklist: " and a few words from it.');
+    expect(message).not.toContain(`note: ${ref}`);
   });
 
   it("does not say it of a reference that says it", () => {
     expect(refusal(() => found(noted(), "note: plum"))).not.toContain("write");
+  });
+});
+
+describe("a doubled ordinal", () => {
+  it.each(["1st first aid", "the 1st first aid", "1st first aid on day 1"])(
+    "reads %j as the first of what is called first aid",
+    (ref) => {
+      expect(found(onDay1(["Adelaide Zoo"], ["first aid"]), ref)).toBe(940);
+      expect(found(onDay1(["Adelaide Zoo", "First Aid Post"]), ref)).toBe(921);
+    },
+  );
+
+  it("takes a name that is all of it, article or not", () => {
+    expect(found(onDay1(["Adelaide Zoo", "The Last Resort"]), "1st the last resort")).toBe(921);
+    expect(found(onDay1(["Last Resort"]), "1st the last resort")).toBe(920);
+  });
+
+  it("says where such a place is when the day has none", () => {
+    const trip = onDay1(["Adelaide Zoo", "First Aid Post"]);
+    expect(refusal(() => found(trip, "1st first aid on day 2"))).toContain(
+      '"first aid" is in day 2026-05-03.',
+    );
+  });
+});
+
+describe("what tells a reference from its like", () => {
+  it("takes a kind only from the start", () => {
+    expect(found(onDay1([], ["Read note: bring ID"]), "Read note: bring ID")).toBe(940);
+  });
+
+  it("does not take a kind from the middle of the words", () => {
+    expect(found(onDay1([], ["see checklist: passports"]), "see checklist: passports")).toBe(940);
+  });
+
+  it("takes a place whose own name ends in a day", () => {
+    expect(found(onDay1(["Brunch on day 2"]), "Brunch on day 2")).toBe(920);
+  });
+
+  it("ignores the article of a note's words after an ordinal", () => {
+    const trip = onDay1([], ["dinner reservation", "dinner reservation"]);
+    expect(found(trip, "2nd the dinner reservation on day 1")).toBe(941);
+  });
+
+  it("looks for all the words of a reference that says it is a note", () => {
+    expect(found(onDay1([], ["bring aid", "first aid"]), "note: first aid")).toBe(941);
+  });
+
+  it("names an untitled checklist by its first item", () => {
+    const trip = lisbonTrip();
+    const block = must(
+      must(trip.itinerary.sections[S.day1]).blocks.find((b) => b.type === "checklist"),
+    );
+    delete (block as { title?: string }).title;
+    expect(blockName(block)).toBe('checklist "Buy transit card"');
+  });
+
+  it("reads a day only after ' on '", () => {
+    expect(found(onDay1([], ["Gym day 2"]), "note: Gym day 2")).toBe(940);
+  });
+
+  it("takes spaces around a reference for nothing", () => {
+    const trip = onDay1(["Night Market"], ["first night"]);
+    expect(refusal(() => found(trip, "  the first night "))).toContain(
+      'write "note: the first night" or "checklist: the first night"',
+    );
+  });
+
+  it("takes a place called just what was typed, article and all", () => {
+    const trip = onDay1(["The Bookstore", "City Bookstore"]);
+    expect(found(trip, "The Bookstore")).toBe(920);
+  });
+
+  it("takes a booking that answers to the name over words in a note", () => {
+    const trip = onDay1(["Tap Room"], ["first tap"]);
+    must(trip.itinerary.sections[S.flights]).blocks.push({
+      id: 990,
+      type: "train",
+      carrier: "Tap",
+    } as unknown as Block);
+    expect(refusal(() => found(trip, "first tap"))).not.toContain("may be the words");
+  });
+
+  it("says where a place is when the day named has none, whatever a note there says", () => {
+    const trip = onDay1(["Night Market"]);
+    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(950, "first night\n"));
+    expect(refusal(() => found(trip, "first night on day 2"))).toContain(
+      "No place or booking matches",
+    );
+    expect(found(trip, "first night on day 1")).toBe(920);
+  });
+
+  it("prefers the note that says all the words to one that says some", () => {
+    expect(found(onDay1([], ["first aid", "bring aid"]), "first aid")).toBe(940);
+  });
+});
+
+describe("what the refusals name", () => {
+  it.each([9, 10])("lists a place and %i notes that may be meant", (notes) => {
+    const trip = onDay1(["Night Market"], Array<string>(notes).fill("first night"));
+    const message = refusal(() => found(trip, " first night "));
+    expect(message).toContain(`1. note "first night" — day 2026-05-03\n`);
+    expect(message.match(/^ {2}\d+\. /gm)).toHaveLength(10);
+    expect(message.includes("10. Night Market")).toBe(notes === 9);
+    expect(message.includes("(10 of 11 shown)")).toBe(notes === 10);
+    expect(message.includes("shown")).toBe(notes === 10);
+    expect(message.includes("so nothing was changed:\n")).toBe(notes === 9);
+    expect(message).toContain('write "note: first night" or "checklist: first night"');
+  });
+
+  it("names every day that has a place the day asked for has not", () => {
+    const trip = onDay1(["Cup Bar"]);
+    must(trip.itinerary.sections[S.day2]).blocks.push(placeBlock(960, "Cup Den"));
+    expect(refusal(() => found(trip, "cup on day 3"))).toContain(
+      '"cup" is in day 2026-05-03, day 2026-05-04. Nothing was changed.',
+    );
+  });
+
+  it("offers no way by words to what was asked for by words", () => {
+    for (const message of [
+      refusal(() => found(noted(), "note: plum")),
+      refusal(() => inDay2(noted(), "note: tram")),
+    ]) {
+      // Nothing follows the ordinary end of the refusal
+      expect(message).toMatch(/(Nothing was changed|or role)\.$/);
+    }
+  });
+
+  it("counts notes asked for by words as notes", () => {
+    const trip = noted();
+    must(trip.itinerary.sections[S.day2]).blocks.push(noteBlock(970, "Take tram 28\n"));
+    const message = refusal(() => inDay2(trip, "1st note: tram"));
+    expect(message).toContain("counts differently");
+    expect(message).toContain('note "Take tram 28"');
+    expect(message).toContain('[use "1st note: tram on 2026-05-04"]');
+  });
+
+  it("offers no reference that reaches another entry", () => {
+    const trip = onDay1(["Cup Zero"]);
+    must(trip.itinerary.sections[S.day2]).blocks.push(
+      ...["Cup Bar", "Cup Den", "Second Cup Coffee", "Second Cup Coffee"].map((name, i) =>
+        placeBlock(980 + i, name),
+      ),
+    );
+    const message = refusal(() => inDay2(trip, "Second Cup"));
+    expect(message).toContain('1. Cup Bar — day 2026-05-04 [use "Cup Bar"]');
+    expect(message).toContain("2. Second Cup Coffee — day 2026-05-04");
+    for (const [, position, offered] of message.matchAll(/(\d)\. .*\[use "([^"]+)"\]/g)) {
+      expect(inDay2(trip, String(offered))).toBe(979 + (position === "1" ? 1 : 3));
+    }
+  });
+
+  it("asks again by day when only some entries cannot be told apart", () => {
+    const trip = onDay1(["Second Cup Zero"]);
+    must(trip.itinerary.sections[S.day2]).blocks.push(
+      ...["Second Cup Coffee", "Second Cup Coffee", "Second Cup Express"].map((name, i) =>
+        placeBlock(980 + i, name),
+      ),
+    );
+    const message = refusal(() => inDay2(trip, "Second Cup"));
+    expect(message).toContain('[use "1st Second Cup on 2026-05-04"]');
+    expect(inDay2(trip, "1st Second Cup on 2026-05-04")).toBe(980);
+  });
+});
+
+describe("a position", () => {
+  it.each(["before Cast\nle", "before x\n"])("is one line: %j", (position) => {
+    const run = () => insertionIndex(position.trimEnd() + "\ny", 1, () => 0);
+    expect(run).toThrow("Unknown position");
+  });
+
+  it.each([
+    ["  before Castle", 0, ", before a"],
+    ["After: Castle", 1, ", after a"],
+    ["last", 1, ""],
+    [undefined, 1, ""],
+  ])("says what %j is beside", (position, at, said) => {
+    expect(beside(position, ["a"], at, String)).toBe(said);
+  });
+
+  it("is described to the model", () => {
+    expect(POSITION_HELP).toContain("'before <item>' or 'after <item>'");
   });
 });

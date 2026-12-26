@@ -185,7 +185,7 @@ describe("addExpense: what is sent and said", () => {
 
     expect(reply(result)).toEqual(
       failure(
-        `No place matching "Louvre" found in "Lisbon Getaway"\n\nAdd the place to the trip first with wanderlog_add_place, or omit 'place' to log an unlinked expense.\n\nNext steps:\n• Call wanderlog_get_trip with trip_key "${KEY}" to see existing places.`,
+        `No place matching "Louvre" found in "Lisbon Getaway"\n\nIt may be in the trip under another spelling: read the names with wanderlog_get_trip and call again with one of them. Or omit 'place' to log an unlinked expense.\n\nNext steps:\n• Call wanderlog_get_trip with trip_key "${KEY}" to see existing places.`,
       ),
     );
     expect(sent).toEqual([]);
