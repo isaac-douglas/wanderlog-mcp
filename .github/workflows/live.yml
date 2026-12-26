@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       probe:
-        description: Also probe how wanderlog.com behaves (tests/integration/probe.test.ts)
+        description: Also probe how wanderlog.com behaves, and run the tests that change the account currency
         type: boolean
         default: false
 

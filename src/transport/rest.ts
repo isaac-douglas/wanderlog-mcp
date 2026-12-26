@@ -621,9 +621,10 @@ export class RestClient {
     return env.data;
   }
 
-  async setCurrencyPreference(currency: string): Promise<void> {
+  async setCurrencyPreference(currency: string, timeLimitMs = TIME_LIMIT_MS): Promise<void> {
     await this.request("POST", "/api/sessionStore", {
       body: { key: "currencyPreference", value: currency },
+      timeLimitMs,
     });
   }
 

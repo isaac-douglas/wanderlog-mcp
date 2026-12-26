@@ -556,13 +556,20 @@ function summarize(samples: Sample[]): string {
 // Nothing is changed unless that was exactly one currency
 describe.runIf(asked)("Whether a hotel search shows the account's currency (live)", () => {
   let account: LiveSession | undefined;
+  /** The currency to leave behind: set back here too, as a test that times out skips `finally`. */
+  let first: string | undefined;
 
   beforeAll(async () => {
     account = await openLiveSession();
   });
 
   afterAll(async () => {
-    await account?.close();
+    try {
+      const saved = first;
+      if (saved !== undefined) await withBackoff(() => must(account).setTestCurrency(saved));
+    } finally {
+      await account?.close();
+    }
   });
 
   it("(g) searches without a currency around setting one", { timeout: 180_000 }, async () => {
@@ -587,6 +594,7 @@ describe.runIf(asked)("Whether a hotel search shows the account's currency (live
       report("g", `search without currency: ${before}; not one currency, so nothing was changed`);
       return;
     }
+    first = before;
     const other = before === "EUR" ? "GBP" : "EUR";
     let during = "unknown";
     try {

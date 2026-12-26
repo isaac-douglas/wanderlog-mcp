@@ -181,23 +181,26 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { destination: "Lisbon", ...stay, currency: "GBP" },
     reply: [
       "Lisbon, Portugal (geo_id 55) · 2026-05-03 → 2026-05-05",
-      "1 of 1 offer",
+      "2 of 2 offers",
       "",
       "1. Avenida Palace · rated 9.1 (200 reviews) · at 38.71,-9.14",
-      "   - expedia EUR 120 (free cancellation): https://book.example/avenida",
+      "   - expedia GBP 120 (free cancellation): https://book.example/avenida",
+      "",
+      "2. Tivoli Lisboa · at 38.72,-9.15",
+      "   - expedia GBP 200: https://book.example/tivoli",
       "",
       "Filters for these results (offers with each):",
       "  hotel_classes: 4 (1)",
       "  amenities: wifi (1)",
-      "  sources: expedia (1)",
-      "  price_range, in EUR: 120 or more (1)",
-      "",
-      "This search set the currency preference of your Wanderlog login to GBP. It was not put back.",
+      "  sources: expedia (2)",
+      "  price_range, in GBP: 120 to 200 (1), 200 or more (1)",
     ].join("\n"),
     check: (w) => {
       expect(w.fake.requestsTo("/api/sessionStore").map((r) => r.body)).toEqual([
         { key: "currencyPreference", value: "GBP" },
+        { key: "currencyPreference", value: "EUR" },
       ]);
+      expect(w.fake.currencyPreference).toBe("EUR");
       expect(must(w.fake.requestsTo("/api/lodging/searchLodgings")[0]).body).toMatchObject({
         geoId: 55,
         bounds: LISBON.bounds,
@@ -992,6 +995,20 @@ export function seed(world: World): void {
             site: "expedia",
             bookingUrl: "https://book.example/avenida",
             hasFreeCancellation: true,
+          },
+        },
+        {
+          // A second price: one alone is not taken as the account's currency
+          lodging: {
+            id: { type: "expedia", lodgingId: "a2" },
+            name: "Tivoli Lisboa",
+            location: { latitude: 38.72, longitude: -9.15 },
+          },
+          priceRate: {
+            amount: 200,
+            currencyCode: "EUR",
+            site: "expedia",
+            bookingUrl: "https://book.example/tivoli",
           },
         },
       ],

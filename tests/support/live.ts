@@ -233,8 +233,24 @@ function guardContext(ctx: AppContext, created: Set<string>) {
   };
 
   const setCurrency = rest.setCurrencyPreference.bind(rest);
-  rest.setCurrencyPreference = () =>
-    Promise.reject(new Error("Live-test guard: account settings are not to be changed"));
+  /** The currencies the code under test set, while a test lets it. */
+  let currencies: string[] | undefined;
+  rest.setCurrencyPreference = (currency, timeLimitMs) => {
+    if (!currencies) {
+      return Promise.reject(new Error("Live-test guard: account settings are not to be changed"));
+    }
+    currencies.push(currency);
+    return setCurrency(currency, timeLimitMs);
+  };
+  const lettingCurrencyChanges = async <T>(run: () => Promise<T>) => {
+    const sent: string[] = [];
+    currencies = sent;
+    try {
+      return { result: await run(), sent };
+    } finally {
+      currencies = undefined;
+    }
+  };
 
   const get = pool.get.bind(pool);
   const guarded = new WeakSet();
@@ -249,7 +265,7 @@ function guardContext(ctx: AppContext, created: Set<string>) {
     return client;
   };
 
-  return { owned, setCurrency };
+  return { owned, setCurrency, lettingCurrencyChanges };
 }
 
 interface NewTrip {
@@ -269,6 +285,11 @@ export interface LiveSession {
    * here; code under test that tries through `ctx` is still refused.
    */
   setTestCurrency: (currency: string) => Promise<void>;
+  /**
+   * For the one test of a tool that sets the currency itself: its calls pass while `run` does,
+   * and are listed in `sent`. That test puts the old currency back.
+   */
+  lettingCurrencyChanges: <T>(run: () => Promise<T>) => Promise<{ result: T; sent: string[] }>;
   /** For code that writes around `ctx`, such as a raw socket. */
   assertOwned(key: string): void;
   /** Deletes every trip this session created; throws if one could not be deleted. */
@@ -280,7 +301,7 @@ export async function openLiveSession(): Promise<LiveSession> {
   assertCookieShape(env["WANDERLOG_COOKIE"]);
   const ctx = createContext();
   const created = new Set<string>();
-  const { owned, setCurrency } = guardContext(ctx, created);
+  const { owned, setCurrency, lettingCurrencyChanges } = guardContext(ctx, created);
   const user = await assertTestAccount(ctx.rest, env["WANDERLOG_TEST_USERNAME"]);
   ctx.userId = user.id;
   const runId = env["WANDERLOG_TEST_RUN_ID"] ?? newRunId(env);
@@ -305,6 +326,7 @@ export async function openLiveSession(): Promise<LiveSession> {
       return key;
     },
     setTestCurrency: setCurrency,
+    lettingCurrencyChanges,
     assertOwned(key) {
       if (!owned.has(key)) {
         throw new Error("Live-test guard: refusing to touch a trip this run did not create");
