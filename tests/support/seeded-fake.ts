@@ -102,6 +102,20 @@ export async function startSeededFake() {
             bookingUrl: "https://example.com/h1",
           },
         },
+        {
+          // A second price: one alone is not taken as the account's currency
+          lodging: {
+            id: { type: "google", lodgingId: "h2" },
+            name: "Other Hotel",
+            location: { latitude: 13.8, longitude: 100.6 },
+          },
+          priceRate: {
+            site: "google",
+            amount: 150,
+            currencyCode: "USD",
+            bookingUrl: "https://example.com/h2",
+          },
+        },
       ],
     },
   ];

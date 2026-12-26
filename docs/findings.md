@@ -208,6 +208,22 @@ Revisit if a program or an MCP Apps view needs them: search_hotels and search_gu
 
 ## search_hotels and the currency preference (2026-12-25)
 
-`currency` is applied by `POST /api/sessionStore {key: "currencyPreference"}`, which outlasts the search. No request that reads the old value is known, so it is not put back; the description and the reply say so. If that POST itself times out or fails in Wanderlog, it may still have taken effect, and the reply says the preference may have been changed. Not confirmed live: whether the website shows the changed preference, and whether a search without it returns prices in the preference (if so, a search made first would reveal the old value, and it could be restored). Probe (g) asks the last of these; it changes the test account's preference, so it runs only with the probe.
+A hotel search's prices come in the account's saved currency preference, which `POST /api/sessionStore {key: "currencyPreference"}` sets and no known request reads. Confirmed live by probe (g), run 51866768981. So when `currency` is passed, `search_hotels` first searches without setting anything, reading to the end of the search and leaving out the price band, which is meant in the wanted currency:
 
-A lodging search can fail for a moment: run 51842957743 got one 502 from `POST /api/lodging/searchLodgings`, and a rerun passed. The POST only reads, so it is sent once more after a 502, 503 or 504 (after 1 s, or a `Retry-After` of up to 10 s), both sends and the wait within its 45 s. The currency POST above is never sent twice.
+- No offers at all: that is the result, and nothing is changed.
+- At least two offers show prices, all in the wanted currency: nothing is changed (with a price band, the search is repeated with it).
+- At least two, all in one other currency: the preference is switched, the search made, and the old one set back, also after a failure or a cancelled call. The way back is tried three times (3 s each, 0.5 s and 1 s apart).
+- Otherwise (fewer than two priced offers, several currencies, or a search that never finished): the old one can't be told, so it stays changed, and the reply says so, naming the currency an unfinished search showed. Filters that match one offer end up here.
+
+The reply also says when the switch went unanswered (it may still take effect, even after the old one was set back), when setting back failed ("is now" only if every try was refused, else "may still be"), and when the final prices are not all in the wanted currency.
+
+Time: MCP clients give up after 60 s by default (the SDK's `DEFAULT_REQUEST_TIMEOUT_MSEC`). The whole call stops searching at 40 s (a result's search returns the pages it has, as unfinished; the search for the old currency fails, with nothing changed); a switch sent just before may take 5 s more and setting back 10.5 s, 55.5 s at most. The one thing outside this is the sign-in check after a refused preference call. Searches that may switch take turns within a process, and the wait counts towards the 40 s; searches without `currency` run together.
+
+What is left open:
+
+- Another program or the website using the account during a switch sees the temporary currency. With two processes (two MCP clients, say) the wrong currency can stay for good: the second reads the first one's temporary value as the old one and sets it back last.
+- A server killed during a switch leaves it (shutdown waits 10 s for the call).
+- An account that never chose a currency may have one saved after the way back.
+- Not confirmed live: whether the website shows the preference. The switch and the way back are checked live by `tests/integration/search-hotels.integration.test.ts`, only with the probe input; not yet run.
+
+A lodging search can fail for a moment: run 51842957743 got one 502 from `POST /api/lodging/searchLodgings`, and a rerun passed. The POST only reads, so it is sent once more after a 502, 503 or 504 (after 1 s, or a `Retry-After` of up to 10 s), both sends and the wait within its 45 s. `RestClient` never resends the currency POST itself; only `search_hotels` repeats it, to set the old value back.

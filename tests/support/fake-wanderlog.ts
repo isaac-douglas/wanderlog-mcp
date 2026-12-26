@@ -1,4 +1,5 @@
 // Stateful stand-in for wanderlog.com on 127.0.0.1.
+// Observed live (probe (g)): a hotel search's prices come in the account's saved currency.
 // Observed live: init -> hs -> s {v,data}; acks are {a:"op",v,seq,src} with no op; a stale op is
 // transformed and the ops it missed are resent to the submitter even if already broadcast; a
 // simultaneous commit returns the loser's op with an error and no src, sometimes having applied it;
@@ -123,6 +124,8 @@ export class FakeWanderlog {
   goodGuideGeos: Geo[] = [];
   /** Successive answers to the hotel search; the last one repeats. */
   lodgingPages: LodgingSearchResponse[] = [{ isComplete: true, offers: [] }];
+  /** The account's saved currency, which every hotel price comes back in. */
+  currencyPreference = "EUR";
   subscribeCount = 0;
   fetchCount = 0;
   fetchMode: FetchMode = "answer";
@@ -783,10 +786,14 @@ export class FakeWanderlog {
     if (route === "GET /api/user") return { user: this.user };
     if (route === "GET /api/tripPlans/home") return this.home();
     if (route === "POST /api/tripPlans") return { data: this.createTrip(body as CreateTripBody) };
-    if (route === "POST /api/sessionStore") return {};
+    if (route === "POST /api/sessionStore") {
+      const { key, value } = body as { key: string; value: string };
+      if (key === "currencyPreference") this.currencyPreference = value;
+      return {};
+    }
     if (route === "POST /api/lodging/searchLodgings") {
       const page = this.lodgingPages.length > 1 ? this.lodgingPages.shift() : this.lodgingPages[0];
-      return { data: page };
+      return { data: page && this.inPreference(page) };
     }
     if (route === "GET /api/geo/geosWithGoodGuides") return { data: this.goodGuideGeos };
     if (match(/^GET \/api\/geo\/autocomplete\/(.+)$/))
@@ -845,6 +852,18 @@ export class FakeWanderlog {
       return { tripPlan, resources: { geos: trip.geos } };
     }
     return undefined;
+  }
+
+  private inPreference({ offers, ...page }: LodgingSearchResponse): LodgingSearchResponse {
+    const currencyCode = this.currencyPreference;
+    return {
+      ...page,
+      offers: offers.map(({ priceRate, priceRates, ...offer }) => ({
+        ...offer,
+        ...(priceRate && { priceRate: { ...priceRate, currencyCode } }),
+        ...(priceRates && { priceRates: priceRates.map((rate) => ({ ...rate, currencyCode })) }),
+      })),
+    };
   }
 
   private home(): object {
