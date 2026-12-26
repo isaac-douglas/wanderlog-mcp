@@ -96,7 +96,7 @@ Tool descriptions, parameter docs and error messages are prompts for other agent
 
 Also:
 
-- The default list is headed `""` or `"Places to visit"`; use `findPlacesToVisitSection`.
+- The default list is headed `"Places to visit"` (any case), or `""` only where it is the trip's one list; use `findPlacesToVisitSection`, which is null when it can't be told.
 - Rich-text lengths are in Quill units, where an embed counts as 1 (`quillLength`), not string length.
 
 ## While editing

@@ -71,7 +71,10 @@ describe("the default list", () => {
     ["add_place", { place: "Time Out Market" }],
     ["add_place", { place: "Time Out Market", section: "places" }],
   ])("%s says when what it added to is untitled: %j", async (tool, args) => {
-    const w = await startWorld({ trip: headings([S.places, ""]), geos: [LISBON] });
+    // Without a heading it is the default only as the trip's one list
+    const trip = headings([S.places, ""]);
+    trip.itinerary.sections.splice(S.food, 2);
+    const w = await startWorld({ trip, geos: [LISBON] });
     w.fake.places = CATALOG;
 
     const result = await w.call(`wanderlog_${tool}`, { trip_key: KEY, ...args });

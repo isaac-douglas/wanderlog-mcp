@@ -64,6 +64,11 @@ describe.each(DEFAULTING)("%s with %j", (tool, args) => {
 
 it.each<[string, TripPlan, string]>([
   [
+    "one unnamed list that holds something",
+    renamed([""], ["", true]),
+    '"Restaurants", "(untitled)"',
+  ],
+  [
     "two unnamed lists that hold something",
     renamed(["", true], ["", true]),
     '"Restaurants", "(untitled)"',
@@ -101,22 +106,55 @@ it("adds to a list really headed Places once the default list is renamed", async
   expect(result.text).toBe('Added note "Hi" to section "Places" in "Lisbon Getaway".');
 });
 
-it.each<[string, () => TripPlan, number]>([
-  ["the one unnamed list that holds something", () => renamed([""], ["", true]), 701],
-  [
-    "the only list of the trip, unnamed",
-    () => {
-      const trip = renamed([""]);
-      trip.itinerary.sections.splice(S.places, 1);
-      return trip;
-    },
-    700,
-  ],
-])("adds to %s", async (_what, make, id) => {
-  const result = await call(make(), "add_note", { text: "Hi" });
+it("adds to the trip's one list where that is unnamed", async () => {
+  const trip = renamed([""]);
+  trip.itinerary.sections.splice(S.places, 1);
+
+  const result = await call(trip, "add_note", { text: "Hi" });
 
   expect(result.isError, result.text).toBe(false);
-  expect(result.trip.itinerary.sections.find((s) => s.id === id)?.blocks.at(-1)).toMatchObject({
-    type: "note",
+  expect(result.trip.itinerary.sections.find((list) => list.id === 700)?.blocks).toHaveLength(1);
+});
+
+// The one unnamed list that holds something may be a list of the user's own
+it.each<[tool: string, args: Record<string, unknown>]>([
+  ["delete_section", { section: "Places", force: true }],
+  ["update_section", { section: "Places to visit", heading: "Later" }],
+  ["reorder_sections", { section: "places", position: 1 }],
+])("%s does not take an unnamed list for the default", async (tool, args) => {
+  const result = await call(renamed([""], ["", true]), tool, args);
+
+  expect(result.isError, result.text).toBe(true);
+  expect(result.text).toContain('Its lists: "Restaurants", "(untitled)".');
+  expect(result.ops).toEqual([]);
+});
+
+it("knows the default list however its heading is cased or spaced at the ends", async () => {
+  const trip = renamed([""], ["Bars"]);
+  must(trip.itinerary.sections[S.places]).heading = " Places To Visit ";
+
+  const result = await call(trip, "add_note", { text: "Hi" });
+
+  expect(result.isError, result.text).toBe(false);
+  expect(result.trip.itinerary.sections[S.places]?.blocks.at(-1)).toMatchObject({ type: "note" });
+});
+
+it("says why the hidden unnamed list cannot be renamed", async () => {
+  const result = await call(renamed([""], ["Bars"]), "update_section", {
+    section: "(untitled)",
+    heading: "Later",
   });
+
+  expect(result.text).toContain("it is the trip's default place list");
+  expect(result.ops).toEqual([]);
+});
+
+it("does not call a move failed for having put a list before the hidden one", async () => {
+  const result = await call(renamed([""], ["", true]), "reorder_sections", {
+    section: "(untitled)",
+    position: 1,
+  });
+
+  expect(result.isError, result.text).toBe(false);
+  expect(result.ops).toHaveLength(1);
 });

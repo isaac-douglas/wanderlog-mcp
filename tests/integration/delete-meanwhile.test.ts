@@ -61,6 +61,7 @@ it("says what became of a note added to a list as the list is deleted", async ()
     const doomed = must(sections[index]).id;
     const versions: { writtenFor?: number; added?: number } = {};
     let carried = "the log could not be read";
+    const ops = { allCarried: false };
 
     const client = ctx.pool.get(tripKey);
     const submit = client.submit.bind(client);
@@ -74,6 +75,7 @@ it("says what became of a note added to a list as the list is deleted", async ()
       const log = await client.fetchLog(versions.writtenFor);
       if (Array.isArray(log)) {
         const withOps = log.filter((entry) => Array.isArray(entry.op)).length;
+        ops.allCarried = withOps === log.length;
         carried = `${String(withOps)} of ${String(log.length)} log entries carry their ops`;
       }
     };
@@ -94,6 +96,7 @@ it("says what became of a note added to a list as the list is deleted", async ()
     expect(reply).toContain('Deleted section "Doomed"');
     expect(trip.itinerary.sections.map((s) => s.id)).not.toContain(doomed);
     expect(kept).toBe(false);
+    if (ops.allCarried) expect(named, reply).toBe(true);
   } finally {
     other.close();
   }

@@ -420,25 +420,22 @@ const defaultKind = (trip: TripPlan): SectionMatch[] =>
   );
 
 const headedPlaces = (lists: SectionMatch[]) =>
-  lists.find(({ section }) => section.heading === "Places to visit");
+  lists.find(({ section }) => oneLine(section.heading).toLowerCase() === "places to visit");
 
 /**
  * Finds the "Places to visit" section (the default normal+placeList section at the top of
  * every trip). Returns its index in trip.itinerary.sections.
  *
- * Once it is renamed on wanderlog.com nothing known marks which list it was. Then only a list
- * without a heading is taken: the trip's one list, or the one of them that holds something. An
- * empty one beside other lists may be the second default of a new trip, which get_trip hides.
+ * Once it is renamed on wanderlog.com nothing known marks which list it was. Then only the
+ * trip's one list is taken, if it has no heading: among several, an unnamed one may be a list
+ * of the user's own, or the empty second default of a new trip, which get_trip hides.
  */
 export function findPlacesToVisitSection(trip: TripPlan): SectionMatch | null {
   const lists = defaultKind(trip);
   const headed = headedPlaces(lists);
   if (headed) return headed;
-  const [only, ...others] = lists.filter(
-    ({ section }) =>
-      oneLine(section.heading) === "" && (lists.length === 1 || contents(section).length > 0),
-  );
-  return only && others.length === 0 ? only : null;
+  const [only, ...others] = lists;
+  return only && others.length === 0 && oneLine(only.section.heading) === "" ? only : null;
 }
 
 /** Why nothing stands for "Places to visit", where the trip has lists it could be. */

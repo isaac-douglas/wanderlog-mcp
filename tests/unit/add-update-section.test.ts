@@ -49,6 +49,15 @@ function makeFakeContext(trip: TripPlan): {
 // buildSectionObject
 // ---------------------------------------------------------------------------
 
+/** A default list without a heading is known for what it is only as the trip's one list. */
+function onlyList() {
+  const trip = headed("");
+  trip.itinerary.sections = trip.itinerary.sections.filter(
+    (section) => section.heading !== "Food" && section.heading !== "Sights",
+  );
+  return trip;
+}
+
 describe("buildSectionObject", () => {
   it("produces the correct shape with a heading", () => {
     const s = buildSectionObject("Food & Drink");
@@ -571,7 +580,7 @@ describe("update_section", () => {
   });
 
   it("names the default list when it has no heading", async () => {
-    const { result } = await rename("Places to visit", "x", headed(""));
+    const { result } = await rename("Places to visit", "x", onlyList());
 
     expect(result.text).toContain("default place list");
   });
@@ -672,7 +681,7 @@ describe("delete_section", () => {
   });
 
   it("calls a protected list with no heading untitled", async () => {
-    const { result } = await remove("places", headed(""));
+    const { result } = await remove("places", onlyList());
 
     expect(result).toEqual(failure(protectedSection("(untitled)")));
   });
