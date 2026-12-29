@@ -508,7 +508,8 @@ describe("TripCache work that arrives late", () => {
       const { cache } = makeCache();
 
       await expect(cache.read("tripA")).resolves.toMatchObject({ title: "tripA snapshot 1" });
-      expect(vi.getTimerCount()).toBe(0);
+      // Only the wait after which the unused trip is let go
+      expect(vi.getTimerCount()).toBe(1);
     } finally {
       vi.useRealTimers();
     }

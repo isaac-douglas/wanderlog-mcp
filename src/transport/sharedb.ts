@@ -84,6 +84,14 @@ export function askForLogsAgain(): void {
 /** A fetch given up for our own reasons has none, and says nothing about whether fetches work. */
 type FetchOutcome = "answered" | "unanswered" | "throttled";
 
+/** Often enough that a trip is not stale for long, rarely enough to be no load. */
+const PING_MS = 30_000;
+/** How many pings may bring nothing back, from a server that has never been seen to answer one. */
+const UNPROVEN_SILENT_PINGS = 20;
+
+/** Whether the server answers pings (RFC 6455 says it must; not seen live). For the process. */
+let pongSeen = false;
+
 export interface ShareDBClientEvents {
   /** A remote op (not one we submitted) was received. */
   remoteOp: [ops: Json0Op[], version: number];
@@ -145,6 +153,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   private connectPromise: Promise<void> | undefined;
   private subscribePromise: Promise<TripPlan> | undefined;
   private reconnectTimer: NodeJS.Timeout | undefined;
+  private heartbeat: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly config: Config,
@@ -231,6 +240,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       const succeed = () => {
         settled = true;
         connected = true;
+        this.startHeartbeat(ws);
         resolve();
       };
 
@@ -266,6 +276,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
       });
 
       ws.on("close", (code: number) => {
+        clearInterval(this.heartbeat);
         fail(
           new WanderlogError("WebSocket closed before ShareDB handshake completed", "ws_closed"),
         );
@@ -301,6 +312,33 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
         fail(socketError(err));
       });
     });
+  }
+
+  /**
+   * A connection can die without a word, and our copy of the trip would then pass for current for
+   * ever. Such a socket is terminated, so that it closes as any dropped one does.
+   */
+  private startHeartbeat(ws: WebSocket): void {
+    let silentPings = 0;
+    const heard = () => {
+      silentPings = 0;
+    };
+    ws.on("message", heard);
+    ws.on("pong", () => {
+      pongSeen = true;
+      heard();
+    });
+    this.heartbeat = setInterval(() => {
+      // Each of these has a shorter time limit of its own, and a write must not be cut under it
+      if (this.subscribePending || this.pendingFetch || this.pendingOps.size > 0) return;
+      if (silentPings >= (pongSeen ? 1 : UNPROVEN_SILENT_PINGS)) {
+        ws.terminate();
+        return;
+      }
+      silentPings++;
+      ws.ping();
+    }, PING_MS);
+    this.heartbeat.unref();
   }
 
   private retireSocket(): void {
@@ -666,6 +704,7 @@ export class ShareDBClient extends EventEmitter<ShareDBClientEvents> {
   close(): void {
     this.closedByUser = true;
     this.subscribed = false;
+    clearInterval(this.heartbeat);
     this.pendingFetch?.finish();
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = undefined;

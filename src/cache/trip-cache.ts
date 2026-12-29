@@ -5,6 +5,8 @@ import type { ShareDBClient, ShareDBPool } from "../transport/sharedb.js";
 import type { Geo, TripPlan } from "../types.js";
 
 const COLD_READ_TIMEOUT_MS = 5_000;
+/** A trip nothing has asked for in this long is let go: its socket, and our copy of it. */
+const IDLE_TRIP_MS = 10 * 60_000;
 const TIMED_OUT = Symbol("timed out");
 /** Waits before asking again for a snapshot that came back older than one we know of. */
 const OLD_COPY_RETRY_DELAYS_MS = [250, 750];
@@ -22,6 +24,8 @@ export interface CacheEntry {
   othersChanged?: boolean;
   /** A write is working from this entry, so a gap must not take its client away. */
   writing?: boolean;
+  /** Lets the trip go once it has been unused too long. */
+  idleTimer?: NodeJS.Timeout;
   remoteOpListener: (ops: Json0Op[], version: number) => void;
   closedListener: (code: number) => void;
 }
@@ -63,7 +67,10 @@ export class TripCache {
    */
   async read(tripKey: string, timeoutMs = COLD_READ_TIMEOUT_MS): Promise<TripPlan> {
     const warm = this.entries.get(tripKey);
-    if (warm && isLive(warm)) return warm.snapshot;
+    if (warm && isLive(warm)) {
+      this.keep(tripKey, warm);
+      return warm.snapshot;
+    }
 
     const subscribe = this.ensureEntry(tripKey);
     let timer: NodeJS.Timeout | undefined;
@@ -96,7 +103,10 @@ export class TripCache {
   private async ensureEntry(tripKey: string, knownGeos?: Geo[]): Promise<CacheEntry> {
     const existing = this.entries.get(tripKey);
     if (existing) {
-      if (isLive(existing)) return existing;
+      if (isLive(existing)) {
+        this.keep(tripKey, existing);
+        return existing;
+      }
       this.deleteEntry(tripKey);
     }
 
@@ -110,6 +120,16 @@ export class TripCache {
     } finally {
       this.subscribing.delete(tripKey);
     }
+  }
+
+  /** Puts off letting the trip go. A write under way holds it, however long it takes. */
+  private keep(tripKey: string, entry: CacheEntry): void {
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = setTimeout(() => {
+      if (entry.writing) this.keep(tripKey, entry);
+      else this.deleteEntry(tripKey);
+    }, IDLE_TRIP_MS);
+    entry.idleTimer.unref();
   }
 
   /** Records that `version` of the trip has existed, so that nothing older is current. */
@@ -191,6 +211,7 @@ export class TripCache {
         closedListener,
       };
       this.entries.set(tripKey, entry);
+      this.keep(tripKey, entry);
       return entry;
     } catch (err) {
       this.pool.evict(tripKey, client);
@@ -223,12 +244,15 @@ export class TripCache {
     this.invalidate(tripKey);
     const fresh = await this.ensureEntry(tripKey, entry.geos);
     this.entries.set(tripKey, Object.assign(entry, fresh, { outOfDate: false }));
+    // The wait that came with `fresh` would not see that `entry` is being written
+    this.keep(tripKey, entry);
   }
 
   private deleteEntry(tripKey: string): void {
     const entry = this.entries.get(tripKey);
     if (!entry) return;
     entry.outOfDate = true;
+    clearTimeout(entry.idleTimer);
     // Loaded snapshots and ops that revealed a gap count too, not only what we have applied
     this.sawVersion(tripKey, entry.client.latestVersion);
     entry.client.off("remoteOp", entry.remoteOpListener);

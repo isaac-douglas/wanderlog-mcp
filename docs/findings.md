@@ -162,8 +162,9 @@ Single-user mode (`WANDERLOG_ACCESS_KEY` set; `src/access-key.ts`) is the one me
 - The key is checked in front of Express, so a refused request has its body unread and reaches neither Wanderlog nor MCP. No `WWW-Authenticate`: Claude starts OAuth from a 401 with one, and without one probes `/.well-known/`, which is 404 ([Claude's docs](https://claude.com/docs/connectors/building/authentication)). Not tried against claude.ai yet.
 - Over 20 wrong keys a minute get 429 whoever sends them: Claude's requests share addresses, and the right key is never limited.
 - `GET /mcp` with the key is 405, as the server never writes to such a stream.
-- One context for the whole process, as under stdio: its trip cache is never trimmed. Measured 2026-12-29 (fake Wanderlog; 30 trips of 134 places, 600 calls, 8 at once): the image on Node 24 capped at 256 MB peaked at 162 MB RSS (idle 87 MB); Node 22 with no cap, 245 MB.
-- Not confirmed live: whether claude.ai sends an `Origin` (`fly.toml` allows `https://claude.ai`), and whether Wanderlog treats requests from Fly's addresses like those from home.
+- One context for the whole process, as under stdio. Measured 2026-12-29, before idle trips were let go (fake Wanderlog; 30 trips of 134 places, 600 calls, 8 at once): the image on Node 24 capped at 256 MB peaked at 162 MB RSS (idle 87 MB); Node 22 with no cap, 245 MB. `fly.toml` has 512 MB, for room to spare.
+- A WebSocket is pinged every 30 s and terminated if nothing arrived since the ping before; until a pong has ever been seen, only after 20 silent pings (10 minutes). A trip unused for 10 minutes is dropped. Not confirmed live: whether Wanderlog answers pings.
+- Not confirmed live: whether claude.ai sends an `Origin` (`fly.toml` allows `https://claude.ai` and `https://claude.com`), and whether Wanderlog treats requests from Fly's addresses like those from home.
 
 Without the key (one login per request), still open before that mode is hosted:
 
