@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
+import type { RequestListener } from "node:http";
 import { finished } from "node:stream";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { hostHeaderValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
 import type { NextFunction, Request, Response } from "express";
-import { normalizeCookie, type Config } from "./config.js";
+import { loadConfig, normalizeCookie, type Config } from "./config.js";
+import { createContext } from "./context.js";
+import { guard, readAccessKey } from "./access-key.js";
+import { VERSION } from "./version.js";
 import { RestClient } from "./transport/rest.js";
 import { ShareDBPool } from "./transport/sharedb.js";
 import { TripCache } from "./cache/trip-cache.js";
@@ -15,8 +19,9 @@ import {
   WanderlogError,
   WanderlogValidationError,
   loginFailureStatus,
+  useHostedLoginAdvice,
 } from "./errors.js";
-import { buildServer } from "./server.js";
+import { buildServer, checkAuth } from "./server.js";
 import { nonEmpty } from "./guards.js";
 import { isBusy, writesSettled } from "./lifecycle.js";
 
@@ -186,6 +191,31 @@ function release(key: string, session: Session): void {
   touch(key, session);
 }
 
+// --- single-user mode: one login, behind the server's own access key ---
+
+interface Owner {
+  accessKey: string;
+  ctx: AppContext;
+}
+
+/** Undefined without WANDERLOG_ACCESS_KEY: each request then brings its own login. */
+function singleUser(): Owner | undefined {
+  const raw = process.env["WANDERLOG_ACCESS_KEY"];
+  if (raw === undefined) return undefined;
+  const accessKey = readAccessKey(raw);
+  if (!process.env["WANDERLOG_COOKIE"]) {
+    throw new Error("WANDERLOG_COOKIE must be set when WANDERLOG_ACCESS_KEY is");
+  }
+  useHostedLoginAdvice();
+  return { accessKey, ctx: createContext(loadConfig()) };
+}
+
+/** An error's own text can quote a request, so a single-user server logs only its kind. */
+function report(what: string, err: unknown): void {
+  const hosted = process.env["WANDERLOG_ACCESS_KEY"] !== undefined;
+  console.error(`[wanderdog] ${what}:`, hosted ? (err as Error).name : err);
+}
+
 // --- extract cookie from Authorization header or query param ---
 
 function extractCookie(req: Pick<Request, "headers" | "url">): string | null {
@@ -254,15 +284,39 @@ function answerError(err: unknown, _req: Request, res: Response, _next: NextFunc
     sendError(res, status, message);
     return;
   }
-  console.error("[wanderdog] error handling request:", err);
+  report("error handling request", err);
   sendError(res, 500, "Internal server error", -32603);
 }
 
 // --- HTTP server ---
 
+/** Answers one authenticated MCP request from a context. */
+async function serve(ctx: AppContext, req: Request, res: Response): Promise<void> {
+  const server = buildServer(ctx);
+  // No sessionIdGenerator: stateless, one transport per request
+  const transport = new StreamableHTTPServerTransport({});
+
+  // Before handling: a GET stream is only handled once it has closed
+  finished(res, () => {
+    // An unhandled rejection here would take down every user's session
+    Promise.all([transport.close(), server.close()]).catch((error: unknown) => {
+      report("error closing request", error);
+    });
+  });
+
+  try {
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (error) {
+    report("error handling request", error);
+    if (!res.headersSent) sendError(res, 500, "Internal server error", -32603);
+  }
+}
+
 function main() {
   // Every interface by default, as a container must
   const host = process.env["HOST"] ?? "0.0.0.0";
+  const owner = singleUser();
   const app = createMcpExpressApp({ host });
   app.use("/mcp", checkOrigin(listed("WANDERLOG_ALLOWED_ORIGINS")));
   const hosts = listed("WANDERLOG_ALLOWED_HOSTS");
@@ -315,36 +369,13 @@ function main() {
         release(key, session);
       });
     } else release(key, session);
-    const server = buildServer(session.ctx);
-    // No sessionIdGenerator: stateless, one transport per request
-    const transport = new StreamableHTTPServerTransport({});
-
-    // Before handling: a GET stream is only handled once it has closed
-    finished(res, () => {
-      // An unhandled rejection here would take down every user's session
-      Promise.all([transport.close(), server.close()]).catch((error: unknown) => {
-        console.error("[wanderdog] error closing request:", error);
-      });
-    });
-
-    try {
-      await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
-    } catch (error) {
-      console.error("[wanderdog] error handling request:", error);
-      if (!res.headersSent) {
-        res.status(500).json({
-          jsonrpc: "2.0",
-          error: { code: -32603, message: "Internal server error" },
-          id: null,
-        });
-      }
-    }
+    await serve(session.ctx, req, res);
   };
 
-  app.post("/mcp", handleMcp);
-  app.get("/mcp", handleMcp);
-  app.delete("/mcp", handleMcp);
+  const route = owner ? (req: Request, res: Response) => serve(owner.ctx, req, res) : handleMcp;
+  app.post("/mcp", route);
+  app.get("/mcp", route);
+  app.delete("/mcp", route);
 
   // Health check for fly.io
   app.get("/health", (_req, res) => {
@@ -364,6 +395,18 @@ function main() {
       console.log(`[wanderdog] HTTP server listening on ${address}`);
     }
   });
+  if (owner) {
+    // In front of Express, whose first step is to read the body
+    const guarded: RequestListener = guard(owner.accessKey, VERSION, app);
+    server.removeAllListeners("request").on("request", guarded);
+    void checkAuth(owner.ctx).then((problem) => {
+      console.log(
+        problem
+          ? "[wanderdog] Wanderlog login check failed; tool calls will say why"
+          : "[wanderdog] Wanderlog login accepted",
+      );
+    });
+  }
   server.headersTimeout = HEADERS_TIMEOUT_MS;
   server.requestTimeout = REQUEST_TIMEOUT_MS;
   // Read when the server starts listening, which is after this
@@ -371,10 +414,15 @@ function main() {
 
   const shutdown = async (signal: string) => {
     console.log(`[wanderdog] ${signal} received, shutting down`);
-    await writesSettled();
+    if (!(await writesSettled())) {
+      console.error("[wanderdog] gave up waiting for a change still being saved");
+    }
+    // Lets the reply to a call that has just finished go out
+    await new Promise((resolve) => setImmediate(resolve));
     for (const session of sessions.values()) {
       session.ctx.pool.closeAll();
     }
+    owner?.ctx.pool.closeAll();
     process.exit(0);
   };
   process.on("SIGINT", () => {

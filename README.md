@@ -330,6 +330,50 @@ Ask your agent: _"What trips do I have in Wanderlog?"_
 
 It should call `wanderlog_list_trips` and return your account's trips. If it fails, see [Troubleshooting](#troubleshooting) below.
 
+## Host it for your phone
+
+The HTTP server (`dist/http.js`) can run on [Fly.io](https://fly.io) as your own private server, which you add to Claude as a custom connector. It then works on claude.ai and in the Claude mobile apps, with your computer off.
+
+With `WANDERLOG_ACCESS_KEY` set it serves one person: it signs in to Wanderlog with `WANDERLOG_COOKIE`, and answers only requests that carry the access key.
+
+| Variable               | Meaning                                                                                                  |
+| ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| `WANDERLOG_ACCESS_KEY` | A long random key that you make up, at least 32 printable characters with no spaces. Turns this mode on. |
+| `WANDERLOG_COOKIE`     | Your `connect.sid` cookie ([Step 1](#step-1--get-your-wanderlog-session-cookie)). Required in this mode. |
+
+### Deploy
+
+You need a Fly.io account, [flyctl](https://fly.io/docs/flyctl/install/) and a clone of this repository. App names are shared by all Fly users, so use your own in place of `YOUR-APP` (the `app` in `fly.toml` is a placeholder). Do not run `fly launch`, which rewrites `fly.toml`.
+
+```bash
+fly auth login
+fly apps create YOUR-APP
+openssl rand -hex 32                      # your access key: save it in a password manager
+fly secrets import --stage -a YOUR-APP    # type the two lines below, then press Ctrl-D
+# WANDERLOG_ACCESS_KEY=...
+# WANDERLOG_COOKIE=s%3A...
+fly deploy --ha=false -a YOUR-APP         # one machine
+curl https://YOUR-APP.fly.dev/healthz     # {"status":"ok",...}
+```
+
+`fly secrets import` keeps the values out of your shell history. The machine never stops, so Fly bills it for the whole month (see [Fly's prices](https://fly.io/docs/about/pricing)).
+
+### Add it to Claude
+
+On claude.ai, [add a custom connector](https://claude.com/docs/connectors/custom/add-unlisted) with the URL `https://YOUR-APP.fly.dev/mcp`. Choose **API key**, send it as `Authorization: Bearer`, and enter the access key. If the dialog has **Request headers** instead, add the header `authorization` with the value `Bearer ` followed by the key. The connector then appears in the mobile apps too.
+
+### Replacing the login
+
+When Wanderlog stops accepting the cookie, every tool call says that the login on the server has expired. Copy a new cookie ([Step 1](#step-1--get-your-wanderlog-session-cookie)), run `fly secrets import -a YOUR-APP`, enter `WANDERLOG_COOKIE=s%3A...` and press Ctrl-D. The machine restarts with it; the connector stays as it is.
+
+To change the access key, import a new `WANDERLOG_ACCESS_KEY` the same way, then remove the connector and add it again.
+
+### Risks
+
+- Whoever has the access key can read, edit and delete your trips. If it may have leaked, change it.
+- Your Wanderlog cookie is stored as a secret on Fly. Anyone who controls your Fly account can get it.
+- The server is on the public internet. Wrong keys are refused, and after 20 in a minute answered 429; the right key always works.
+
 ## Refreshing your cookie
 
 The cookie lasts about a year but can die sooner if you log out of wanderlog.com, change your password, or Wanderlog revokes the session. When that happens every tool call returns:
@@ -355,7 +399,7 @@ Ask for them: say that you want notes, times and checklists, not only places.
 ## Security
 
 - The cookie is stored only in your MCP client config, never committed or logged
-- wanderlog-mcp runs entirely on your machine — there's no relay server
+- wanderlog-mcp runs on your machine, or on a server you deploy yourself ([Host it for your phone](#host-it-for-your-phone)) — there's no relay server of ours
 - The startup auth probe validates your cookie without printing its value
 - To revoke access: log out of wanderlog.com (invalidates all sessions), then re-capture
 

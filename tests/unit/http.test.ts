@@ -98,7 +98,12 @@ afterEach(async () => {
   server?.closeAllConnections();
   server?.close();
   // Closes whatever sockets the cached contexts hold
+  // The exit comes a turn later, and must not land in the next test
+  const exited = exits.length;
   signals.get("SIGTERM")?.();
+  await vi.waitFor(() => {
+    if (signals.has("SIGTERM") && exits.length === exited) throw new Error("still running");
+  });
   await fake.close();
   vi.doUnmock(EXPRESS);
   vi.useRealTimers();

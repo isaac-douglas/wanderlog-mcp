@@ -155,10 +155,20 @@ Cost: a clean write sends two frames (`op`, `f`), up to four if the fetch is thr
 - Two bookings that differ only in what a reference cannot say (confirmation number, travellers, notes, a time a `... on <date>` cannot carry), with the same name or route and no date or time to order them. The tools change nothing and say to use wanderlog.com. Entries identical but for their id are not affected: an ordinal picks one as filed. If an expense is linked to one of them, the candidate list says which, so the user chooses.
 - Removing a booking does not touch a budget expense linked to it. `wanderlog_remove_place` deletes only the block, so the expense stays with a `blockId` that points to nothing, and the reply does not say so. Whether wanderlog.com would have removed it too has not been checked.
 
-## HTTP mode: decisions before it is hosted
+## HTTP mode
+
+Single-user mode (`WANDERLOG_ACCESS_KEY` set; `src/access-key.ts`) is the one meant to be hosted:
+
+- The key is checked in front of Express, so a refused request has its body unread and reaches neither Wanderlog nor MCP. No `WWW-Authenticate`: Claude starts OAuth from a 401 with one, and without one probes `/.well-known/`, which is 404 ([Claude's docs](https://claude.com/docs/connectors/building/authentication)). Not tried against claude.ai yet.
+- Over 20 wrong keys a minute get 429 whoever sends them: Claude's requests share addresses, and the right key is never limited.
+- `GET /mcp` with the key is 405, as the server never writes to such a stream.
+- One context for the whole process, as under stdio: its trip cache is never trimmed. Measured 2026-12-29 (fake Wanderlog; 30 trips of 134 places, 600 calls, 8 at once): the image on Node 24 capped at 256 MB peaked at 162 MB RSS (idle 87 MB); Node 22 with no cap, 245 MB.
+- Not confirmed live: whether claude.ai sends an `Origin` (`fly.toml` allows `https://claude.ai`), and whether Wanderlog treats requests from Fly's addresses like those from home.
+
+Without the key (one login per request), still open before that mode is hosted:
 
 - It binds every interface unless `HOST` says otherwise, and takes any `Host` unless `WANDERLOG_ALLOWED_HOSTS` names them.
-- A cookie is accepted as `?token=`, which proxies and access logs record.
+- A cookie is accepted as `?token=`, which proxies and access logs record, and which the MCP spec and Claude's docs forbid. Removing it would break 0.4.0's clients. Single-user mode never reads it.
 - No limit on failed logins per client: each new cookie costs one request to Wanderlog. A limit needs to know which proxy header to trust.
 - No limit on requests or open GET streams per session. The server never writes to such a stream, so it could answer 405.
 - Sessions: 3 per user and 100 in all, both guesses. A client that sends a fourth cookie value while three of the same user are mid-call gets 503 with `Retry-After: 5`.
