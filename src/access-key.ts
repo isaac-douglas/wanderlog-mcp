@@ -38,7 +38,7 @@ function refuse(res: ServerResponse, status: number, message: string, headers = 
 }
 
 /**
- * Lets through to `serve` only /mcp requests with `Authorization: Bearer <key>`. No refusal has a
+ * Lets through to `serve` only POST and DELETE on /mcp with `Authorization: Bearer <key>`. No refusal has a
  * WWW-Authenticate header, which would have Claude start an OAuth sign-in.
  */
 export function guard(key: string, version: string, serve: RequestListener): RequestListener {
@@ -73,7 +73,7 @@ export function guard(key: string, version: string, serve: RequestListener): Req
     }
 
     // Nothing is ever sent on a GET stream, which would only hold a connection open
-    if (req.method === "GET") {
+    if (req.method !== "POST" && req.method !== "DELETE") {
       refuse(res, 405, "Method not allowed", { Allow: "POST, DELETE" });
       return;
     }

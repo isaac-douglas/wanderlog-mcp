@@ -144,6 +144,14 @@ describe("guard", () => {
     expect(served).toEqual([]);
   });
 
+  it.each(["PUT", "PATCH", "OPTIONS"])("answers 405 to %s with the key", async (method) => {
+    await expect(ask("/mcp", { method })).resolves.toMatchObject({
+      status: 405,
+      body: refusal("Method not allowed"),
+    });
+    expect(served).toEqual([]);
+  });
+
   it.each(["/healthz", "/healthz?x=1"])("answers %s to anyone", async (path) => {
     const { status, body, headers } = await ask(path, { method: "GET", auth: null });
 

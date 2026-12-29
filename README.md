@@ -343,7 +343,7 @@ With `WANDERLOG_ACCESS_KEY` set it serves one person: it signs in to Wanderlog w
 
 ### Deploy
 
-You need a Fly.io account, [flyctl](https://fly.io/docs/flyctl/install/) and a clone of this repository. App names are shared by all Fly users, so use your own in place of `YOUR-APP` (the `app` in `fly.toml` is a placeholder). Do not run `fly launch`, which rewrites `fly.toml`.
+You need a Fly.io account, [flyctl](https://fly.io/docs/flyctl/install/) and a clone of this repository. App names are shared by all Fly users, so use your own in place of `YOUR-APP` (`-a` overrides the `app` in `fly.toml`). Do not run `fly launch`, which rewrites `fly.toml`.
 
 ```bash
 fly auth login
@@ -365,6 +365,8 @@ On claude.ai, [add a custom connector](https://claude.com/docs/connectors/custom
 ### Replacing the login
 
 When Wanderlog stops accepting the cookie, every tool call says that the login on the server has expired. Copy a new cookie ([Step 1](#step-1--get-your-wanderlog-session-cookie)), run `fly secrets import -a YOUR-APP`, enter `WANDERLOG_COOKIE=s%3A...` and press Ctrl-D. The machine restarts with it; the connector stays as it is.
+
+From a phone, you can set the secret on the app's **Secrets** page in the [Fly.io dashboard](https://fly.io/dashboard); if the app does not restart by itself, or ever hangs, restart its machine from the dashboard. Getting the cookie still needs a computer's browser, so before a trip replace it with a fresh one.
 
 To change the access key, import a new `WANDERLOG_ACCESS_KEY` the same way, then remove the connector and add it again.
 

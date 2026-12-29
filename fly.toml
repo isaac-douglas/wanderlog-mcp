@@ -1,8 +1,8 @@
 # A single-user server: README.md, "Host it for your phone".
 # See https://fly.io/docs/reference/configuration/
 
-# A placeholder: app names are shared by all of Fly, so choose your own
-app = 'isaac-wanderlog-mcp'
+# This repository's own app: app names are shared by all of Fly, so deploy yours with `-a`
+app = 'wanderlog-mcp-04ec2338'
 primary_region = 'iad'
 # The server waits up to 10 s for a change still being saved
 kill_signal = 'SIGTERM'
@@ -12,7 +12,7 @@ kill_timeout = '15s'
 
 [env]
   PORT = '3000'
-  WANDERLOG_ALLOWED_ORIGINS = 'https://claude.ai'
+  WANDERLOG_ALLOWED_ORIGINS = 'https://claude.ai,https://claude.com'
 
 [http_service]
   internal_port = 3000
@@ -29,6 +29,10 @@ kill_timeout = '15s'
     method = 'GET'
     path = '/healthz'
 
+# Also after an exit with status 0, which the default policy would leave stopped
+[[restart]]
+  policy = 'always'
+
 [[vm]]
   size = 'shared-cpu-1x'
-  memory = '256mb'
+  memory = '512mb'

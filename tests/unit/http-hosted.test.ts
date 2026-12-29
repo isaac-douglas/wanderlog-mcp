@@ -173,6 +173,36 @@ describe("hosted server", () => {
     await expect(post(`Bearer ${KEY}`)).resolves.toBe(400);
   });
 
+  it("takes a body of up to 1 MB, and only with the key", async () => {
+    await start();
+    const post = async (auth: string, bytes: number, method = "POST") => {
+      const response = await fetch(`${base}/mcp`, {
+        method,
+        headers: {
+          Authorization: auth,
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+        },
+        // Space after the message is still JSON, and counts to the size
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) + " ".repeat(bytes),
+      });
+      return [response.status, await response.text()];
+    };
+
+    await expect(post(`Bearer ${KEY}`, 900_000)).resolves.toEqual([
+      200,
+      expect.stringContaining('"result":{}'),
+    ]);
+    await expect(post(`Bearer ${KEY}`, 1_100_000)).resolves.toEqual([
+      413,
+      '{"jsonrpc":"2.0","error":{"code":-32000,"message":"Request body is too large"},"id":null}',
+    ]);
+    await expect(post("Bearer nope", 1_100_000)).resolves.toEqual([
+      401,
+      expect.stringContaining("Unauthorized"),
+    ]);
+  });
+
   it("answers the health check without asking Wanderlog again", async () => {
     await start();
     await vi.waitFor(() => {

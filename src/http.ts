@@ -5,7 +5,7 @@ import { finished } from "node:stream";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { hostHeaderValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
-import type { NextFunction, Request, Response } from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { loadConfig, normalizeCookie, type Config } from "./config.js";
 import { createContext } from "./context.js";
 import { guard, readAccessKey } from "./access-key.js";
@@ -234,6 +234,8 @@ function extractCookie(req: Pick<Request, "headers" | "url">): string | null {
 // Time to receive a request, not to answer it
 const HEADERS_TIMEOUT_MS = 15_000;
 const REQUEST_TIMEOUT_MS = 30_000;
+/** For the owner of a single-user server, whose notes and lists can pass Express's 100 kB. */
+const OWNER_BODY_LIMIT = "1mb";
 /** How often Node looks for requests over those limits; by default only every 30 s. */
 const TIMEOUT_CHECK_MS = 1_000;
 const LOCAL_HOSTNAMES = ["localhost", "127.0.0.1", "[::1]"];
@@ -397,7 +399,9 @@ function main() {
   });
   if (owner) {
     // In front of Express, whose first step is to read the body
-    const guarded: RequestListener = guard(owner.accessKey, VERSION, app);
+    // Express skips a body already read, so this limit replaces the app's own
+    const owned = express().use(express.json({ limit: OWNER_BODY_LIMIT }), app, answerError);
+    const guarded: RequestListener = guard(owner.accessKey, VERSION, owned);
     server.removeAllListeners("request").on("request", guarded);
     void checkAuth(owner.ctx).then((problem) => {
       console.log(
