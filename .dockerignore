@@ -1,17 +1,8 @@
-# flyctl launch added from .gitignore
+# Only what the Dockerfile copies reaches the builder
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src
 **/.env
 **/.env.*
-!**/.env.example
-**/node_modules
-**/dist
-**/*.har
-**/*.log
-**/.DS_Store
-**/docs
-**/evals
-**/AGENTS.md
-fly.toml
-reports
-.stryker-tmp
-coverage
-release
