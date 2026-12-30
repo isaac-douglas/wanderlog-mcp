@@ -3,13 +3,13 @@
 // and FLY_API_TOKEN. Env: TAG (vX.Y.Z), APP, SOURCE_DIR (the tag's checkout),
 // ALLOW_DOWNGRADE ("true" for a redeploy asked for by hand).
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 /**
- * @typedef {{ state?: string, config?: { image?: string }, image_ref?: { registry?: string, repository?: string, digest?: string } }} Machine
+ * @typedef {{ state?: string, image_ref?: { registry?: string, repository?: string, digest?: string } }} Machine
  */
 
 /** @returns {unknown} */
@@ -65,7 +65,8 @@ async function guarded() {
   try {
     const response = await request("/mcp", { method: "POST" });
     await response.body?.cancel();
-    return response.status === 401;
+    // 429 once anyone has sent 20 wrong keys within a minute
+    return response.status === 401 || response.status === 429;
   } catch {
     return false;
   }
@@ -83,7 +84,7 @@ async function check(expected) {
     const right = running !== undefined && (expected === undefined || running === expected);
     if (right && (await guarded())) return;
     if (Date.now() >= deadline) {
-      if (right) throw new Error("POST /mcp without a key was not answered 401");
+      if (right) throw new Error("POST /mcp without a key was not refused");
       throw new Error(
         `/healthz did not answer ok${expected === undefined ? "" : ` with version ${expected}`}`,
       );
@@ -128,30 +129,85 @@ function flyDeploy(args, timeout) {
   if (result.status !== 0) throw new Error("flyctl deploy failed or ran out of time");
 }
 
+/** The machines of the app, without destroyed ones. */
+const machines = () =>
+  /** @type {Machine[]} */ (query(["machine", "list", "--json"])).filter(
+    (machine) => machine.state !== "destroyed",
+  );
+
+/** @param {Machine} machine */
+function imageOf({ image_ref: ref }) {
+  const { registry, repository, digest } = ref ?? {};
+  if (registry === undefined || repository === undefined || digest === undefined) return undefined;
+  return `${registry}/${repository}@${digest}`;
+}
+
 /**
  * The image and config that run now, or undefined for an app with no machine.
  * @param {string} dir
  */
 function running(dir) {
-  const machines = /** @type {Machine[]} */ (query(["machine", "list", "--json"])).filter(
-    (machine) => machine.state !== "destroyed",
-  );
-  const machine = machines.find((one) => one.state === "started") ?? machines[0];
+  const all = machines();
+  const machine = all.find((one) => one.state === "started") ?? all[0];
   if (machine === undefined) return undefined;
 
-  const { registry, repository, digest } = machine.image_ref ?? {};
-  let image = machine.config?.image;
-  if (image === undefined && registry !== undefined && repository !== undefined) {
-    image = `${registry}/${repository}`;
-  }
-  if (image === undefined || (!image.includes("@") && digest === undefined)) {
-    throw new Error("Could not tell which image runs now");
-  }
-  if (!image.includes("@")) image = `${image}@${String(digest)}`;
+  const image = imageOf(machine);
+  if (image === undefined) throw new Error("Could not tell which image runs now");
 
   const config = join(dir, "fly.json");
   writeFileSync(config, JSON.stringify(query(["config", "show"])), { mode: 0o600 });
   return { image, config };
+}
+
+/**
+ * Whether a failed deploy left every machine on `image`, with the server still well.
+ * @param {string} image
+ */
+async function untouched(image) {
+  try {
+    const all = machines();
+    if (all.length === 0 || all.some((machine) => imageOf(machine) !== image)) return false;
+  } catch {
+    return false;
+  }
+  return (await healthy()) !== undefined && (await guarded());
+}
+
+/**
+ * Deploys what ran before, and always throws an error that says how that went.
+ * @param {{ image: string, config: string }} previous
+ * @param {string | undefined} before the version that answered before the deploy
+ */
+async function rollBack(previous, before) {
+  console.log(`Putting back ${previous.image}`);
+  let back = false;
+  // Twice: a killed or failed deploy can leave a machine leased for a moment
+  for (let attempt = 1; attempt <= 2 && !back; attempt++) {
+    try {
+      flyDeploy(
+        ["--remote-only", "--image", previous.image, "--config", previous.config],
+        ROLLBACK_MS,
+      );
+      back = true;
+    } catch (error) {
+      console.log(`::warning::Rollback attempt ${String(attempt)}: ${reason(error)}`);
+      if (attempt === 1) await sleep(POLL_MS);
+    }
+  }
+  const outcome = back ? "the previous image was deployed again" : "both rollback attempts failed";
+  try {
+    await check(before);
+  } catch (error) {
+    const now = await healthy();
+    const state = now === undefined ? "may be down" : `answers ok with version ${now}`;
+    throw new Error(`CHECK THE SERVER, it ${state}: ${outcome}, and ${reason(error)}`, {
+      cause: error,
+    });
+  }
+  if (!back) {
+    throw new Error(`${outcome}. The server is healthy, but which image it runs is not known`);
+  }
+  throw new Error(`${version} was not deployed; the previous image is back and healthy`);
 }
 
 /** @param {unknown} error */
@@ -159,7 +215,16 @@ const reason = (error) => (error instanceof Error ? error.message : "unknown err
 
 /** @param {string} dir */
 async function main(dir) {
-  if (!existsSync(join(source, "fly.toml"))) throw new Error(`${tag} has no fly.toml to deploy`);
+  // Older tags have a fly.toml too, without the check that only a hostable server passes
+  let toml = "";
+  try {
+    toml = readFileSync(join(source, "fly.toml"), "utf8");
+  } catch {
+    // no file: refused below
+  }
+  if (!/^\s*path\s*=\s*['"]\/healthz['"]/m.test(toml)) {
+    throw new Error(`${tag} cannot be hosted: its fly.toml has no /healthz check`);
+  }
 
   const before = await healthy();
   // A release finished late must not replace a newer one
@@ -184,25 +249,10 @@ async function main(dir) {
     }
   }
 
-  console.log(`Putting back ${previous.image}`);
-  // Twice: a killed or failed deploy can leave a machine leased for a moment
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      flyDeploy(["--image", previous.image, "--config", previous.config], ROLLBACK_MS);
-      break;
-    } catch (error) {
-      console.log(`::warning::Rollback attempt ${String(attempt)}: ${reason(error)}`);
-      if (attempt === 1) await sleep(POLL_MS);
-    }
+  if (await untouched(previous.image)) {
+    throw new Error(`${version} was not deployed; the server still runs the previous image`);
   }
-  try {
-    await check(before);
-  } catch (error) {
-    throw new Error(`THE SERVER MAY BE DOWN, the rollback failed too: ${reason(error)}`, {
-      cause: error,
-    });
-  }
-  throw new Error(`${version} was not deployed; the previous image is back and healthy`);
+  await rollBack(previous, before);
 }
 
 const dir = mkdtempSync(join(tmpdir(), "fly-deploy-"));

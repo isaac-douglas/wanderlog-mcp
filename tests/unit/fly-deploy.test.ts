@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const SCRIPT = fileURLToPath(new URL("../../scripts/fly-deploy.mjs", import.meta.url));
-const OLD = "registry.fly.io/app:deployment-1@sha256:abc";
+const REF = { registry: "registry.fly.io", repository: "app", digest: "sha256:abc" };
+const OLD = "registry.fly.io/app@sha256:abc";
+const HOSTABLE = "[[http_service.checks]]\n    path = '/healthz'\n";
 const SECRET = "value-that-must-not-be-logged";
 
 interface State {
@@ -18,8 +20,16 @@ interface State {
   mcp: number;
   calls: string[][];
   /** The outcome of each `flyctl deploy` in turn */
-  deploys: { exit: number; version: string | null; mcp?: number; hang?: boolean }[];
-  machines: object[];
+  deploys: {
+    exit: number;
+    version: string | null;
+    mcp?: number;
+    hang?: boolean;
+    keeps?: boolean;
+  }[];
+  machines: { state?: string; image_ref?: Partial<typeof REF> }[];
+  /** What the --config file of each rollback held */
+  configs: unknown[];
   listExit?: number;
 }
 
@@ -43,6 +53,13 @@ if (args[0] === "machine") {
   hang = next.hang === true;
   state.version = next.version;
   state.mcp = next.mcp ?? 401;
+  const config = args.indexOf("--config");
+  if (config !== -1) state.configs.push(JSON.parse(fs.readFileSync(args[config + 1], "utf8")));
+  if (!next.keeps) {
+    const image = args.indexOf("--image");
+    const digest = image === -1 ? "sha256:new" : args[image + 1].split("@")[1];
+    for (const machine of state.machines) machine.image_ref.digest = digest;
+  }
 }
 fs.writeFileSync(file, JSON.stringify(state));
 if (hang) setInterval(() => {}, 1000);
@@ -61,7 +78,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "fly-deploy-test-"));
   writeFileSync(join(dir, "flyctl"), FAKE);
   chmodSync(join(dir, "flyctl"), 0o755);
-  writeFileSync(join(dir, "fly.toml"), "app = 'app'\n");
+  writeFileSync(join(dir, "fly.toml"), HOSTABLE);
   server = createServer((req, res) => {
     const { version, mcp } = state();
     if (req.url === "/healthz") {
@@ -88,7 +105,8 @@ async function deploy(start: Partial<State>, env: Record<string, string> = {}) {
     mcp: 401,
     calls: [],
     deploys: [],
-    machines: [{ state: "started", config: { image: OLD }, image_ref: { digest: "sha256:abc" } }],
+    machines: [{ state: "started", image_ref: { ...REF } }],
+    configs: [],
     ...start,
   };
   writeFileSync(stateFile(), JSON.stringify(initial));
@@ -133,15 +151,44 @@ describe("fly-deploy", () => {
     expect(code).toBe(1);
     expect(output).toContain("the previous image is back and healthy");
     const rollback = deploys()[1];
-    expect(rollback?.slice(0, 7)).toEqual([
+    expect(rollback?.slice(0, 8)).toEqual([
       "deploy",
       "--app",
       "app",
       "--ha=false",
+      "--remote-only",
       "--image",
       OLD,
       "--config",
     ]);
+    expect(state().configs).toEqual([{ env: { A: SECRET } }]);
+  });
+
+  it("leaves alone a server that a failed deploy did not touch", async () => {
+    const { code, output } = await deploy({
+      deploys: [{ exit: 1, version: "1.0.0", keeps: true }],
+    });
+    expect(code).toBe(1);
+    expect(output).toContain("still runs the previous image");
+    expect(deploys()).toHaveLength(1);
+  });
+
+  it("rolls back an untouched image when the server does not answer", async () => {
+    await deploy({ deploys: [{ exit: 1, version: null, keeps: true }, restored] });
+    expect(deploys()).toHaveLength(2);
+  });
+
+  it("takes 429 as a refusal", async () => {
+    const { code } = await deploy({ deploys: [{ ...good, mcp: 429 }] });
+    expect(code).toBe(0);
+  });
+
+  it("does not claim a rollback that failed, though the server is healthy", async () => {
+    const failed = { exit: 1, version: "1.0.0" };
+    const { code, output } = await deploy({ deploys: [failed, failed, failed] });
+    expect(code).toBe(1);
+    expect(output).toContain("which image it runs is not known");
+    expect(output).not.toContain("is back");
   });
 
   it("kills a deploy that runs out of time, then rolls back", async () => {
@@ -158,29 +205,8 @@ describe("fly-deploy", () => {
     const down = { exit: 1, version: null };
     const { code, output } = await deploy({ deploys: [down, down, down] });
     expect(code).toBe(1);
-    expect(output).toContain("THE SERVER MAY BE DOWN");
+    expect(output).toContain("CHECK THE SERVER, it may be down: both rollback attempts failed");
     expect(deploys()).toHaveLength(3);
-  });
-
-  it("names the image by digest when the machine's config has none", async () => {
-    await deploy({
-      machines: [
-        {
-          state: "started",
-          image_ref: { registry: "registry.fly.io", repository: "app", digest: "sha256:def" },
-        },
-      ],
-      deploys: [{ exit: 1, version: null }, restored],
-    });
-    expect(deploys()[1]).toContain("registry.fly.io/app@sha256:def");
-  });
-
-  it("adds the digest to an image that is named by tag alone", async () => {
-    await deploy({
-      machines: [{ config: { image: "r/app:t" }, image_ref: { digest: "sha256:def" } }],
-      deploys: [{ exit: 1, version: null }, restored],
-    });
-    expect(deploys()[1]).toContain("r/app:t@sha256:def");
   });
 
   it("has nothing to put back on an app with no machine", async () => {
@@ -219,10 +245,15 @@ describe("fly-deploy", () => {
     expect(deploys()).toHaveLength(1);
   });
 
-  it("refuses a tag with no fly.toml", async () => {
-    const { code, output } = await deploy({}, { SOURCE_DIR: join(dir, "none") });
+  it.each([
+    ["no fly.toml", undefined],
+    ["a fly.toml without the /healthz check", "app = 'app'\n# path = '/healthz'\n"],
+  ])("refuses a tag with %s", async (_, toml) => {
+    if (toml === undefined) rmSync(join(dir, "fly.toml"));
+    else writeFileSync(join(dir, "fly.toml"), toml);
+    const { code, output } = await deploy({});
     expect(code).toBe(1);
-    expect(output).toContain("no fly.toml");
+    expect(output).toContain("cannot be hosted");
     expect(state().calls).toEqual([]);
   });
 });
