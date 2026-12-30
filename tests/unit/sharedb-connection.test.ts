@@ -757,7 +757,8 @@ describe("ShareDBClient errors name what went wrong", () => {
     await settlesAtOnce(
       expect(client.submit(change)).rejects.toThrow("WebSocket is not open — cannot send frame"),
     );
-    expect(vi.getTimerCount()).toBe(0);
+    // The heartbeat alone is left
+    expect(vi.getTimerCount()).toBe(1);
     client.close();
   });
 
@@ -798,7 +799,8 @@ describe("ShareDBClient socket and timer hygiene", () => {
     latestSocket().receive(opFrame(1));
     await settlesAtOnce(submitted);
 
-    expect(vi.getTimerCount()).toBe(0);
+    // The heartbeat alone is left
+    expect(vi.getTimerCount()).toBe(1);
     client.close();
   });
 
@@ -872,7 +874,8 @@ describe("ShareDBClient socket and timer hygiene", () => {
     latestSocket().receive({ code: 4001 });
     await settlesAtOnce(failed);
 
-    expect(vi.getTimerCount()).toBe(0);
+    // The heartbeat alone is left
+    expect(vi.getTimerCount()).toBe(1);
     client.close();
   });
 

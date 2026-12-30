@@ -98,7 +98,12 @@ afterEach(async () => {
   server?.closeAllConnections();
   server?.close();
   // Closes whatever sockets the cached contexts hold
+  // The exit comes a turn later, and must not land in the next test
+  const exited = exits.length;
   signals.get("SIGTERM")?.();
+  await vi.waitFor(() => {
+    if (signals.has("SIGTERM") && exits.length === exited) throw new Error("still running");
+  });
   await fake.close();
   vi.doUnmock(EXPRESS);
   vi.useRealTimers();
@@ -360,7 +365,13 @@ describe("HTTP authentication", () => {
 });
 
 describe("HTTP per-user contexts", () => {
-  const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  // In steps of a heartbeat, with time to hear each pong
+  const advance = async (ms: number) => {
+    for (let left = ms; left > 0; left -= 30_000) {
+      await vi.advanceTimersByTimeAsync(Math.min(left, 30_000));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
   const readTrip = () =>
     send("/mcp", { body: callTool("wanderlog_get_trip", { trip_key: queenstownTrip.key }) });
   /** Gives the server time to act on a close it has been sent. */

@@ -3,7 +3,7 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
 import { requestSignal } from "./cancellation.js";
 import type { AppContext } from "./context.js";
-import { COOKIE_STEPS, loginFailureStatus, WanderlogAuthError, WanderlogError } from "./errors.js";
+import { loginFailureStatus, loginReply, WanderlogAuthError, WanderlogError } from "./errors.js";
 import { trackCall, trackRead, trackWrite } from "./lifecycle.js";
 import { errorResult, type ToolResult } from "./tools/tool-result.js";
 import { VERSION } from "./version.js";
@@ -131,14 +131,14 @@ import {
 
 const RESTART_STEP = "Then restart Claude (or your MCP app).";
 
-const AUTH_ERROR_RESPONSE = errorResult(
-  `Wanderlog did not accept the sign-in cookie, so nothing was done. ${COOKIE_STEPS} ${RESTART_STEP}`,
-);
-
 const authProbes = new WeakMap<AppContext, Promise<ToolResult | undefined>>();
 
 function authFailure(err: unknown): ToolResult {
-  if (err instanceof WanderlogAuthError) return AUTH_ERROR_RESPONSE;
+  if (err instanceof WanderlogAuthError) {
+    return errorResult(
+      `Wanderlog did not accept the sign-in cookie, so nothing was done. ${loginReply()}`,
+    );
+  }
   const problem =
     loginFailureStatus(err) === 502
       ? "Could not reach Wanderlog"
@@ -150,7 +150,7 @@ function authFailure(err: unknown): ToolResult {
 }
 
 /** Undefined when signed in; else the reply to give instead of running the tool. */
-function checkAuth(ctx: AppContext): Promise<ToolResult | undefined> {
+export function checkAuth(ctx: AppContext): Promise<ToolResult | undefined> {
   if (ctx.setupProblem !== undefined) {
     return Promise.resolve(
       errorResult(

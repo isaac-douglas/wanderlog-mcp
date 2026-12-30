@@ -154,7 +154,10 @@ export class FakeWanderlog {
   private requestHolds: { path: string; arrived: () => void; released: Promise<void> }[] = [];
   private readonly sockets = new Map<WebSocket, { tripKey: string; subscribed: boolean }>();
   private readonly http: Server;
-  private readonly wss = new WebSocketServer({ noServer: true });
+  private readonly wss = new WebSocketServer({ noServer: true, autoPong: false });
+  /** Clear for a server that ignores pings, as none should (RFC 6455). */
+  answersPings = true;
+  pings = 0;
   private sessions = 0;
   private created = 0;
 
@@ -454,6 +457,10 @@ export class FakeWanderlog {
 
     ws.on("error", () => undefined);
     ws.on("close", () => this.sockets.delete(ws));
+    ws.on("ping", (data) => {
+      this.pings++;
+      if (this.answersPings) ws.pong(data);
+    });
     ws.on("message", (raw) => {
       const frame = parseFrame(rawText(raw));
       if (frame === null) {

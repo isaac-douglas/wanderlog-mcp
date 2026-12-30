@@ -7,6 +7,27 @@ export interface ErrorOptions {
 export const COOKIE_STEPS =
   "In your browser, sign in to wanderlog.com, press F12, open Application (Storage in Firefox) → Cookies → https://wanderlog.com and copy the value of connect.sid. Paste it as WANDERLOG_COOKIE in the settings of Claude (or your MCP app).";
 
+/** What a caller is told about replacing a refused login. */
+let loginAdvice = {
+  hint: COOKIE_STEPS,
+  followUp: "Ask the user to do this, then restart Claude (or their MCP app).",
+  reply: `${COOKIE_STEPS} Then restart Claude (or your MCP app).`,
+};
+
+const HOSTED_STEPS =
+  'The login on this server has expired or is wrong. Whoever runs the server replaces it, as README.md says under "Host it for your phone", "Replacing the login".';
+
+/** On a hosted server the caller has no settings to paste a cookie into. For the whole process. */
+export function useHostedLoginAdvice(): void {
+  loginAdvice = {
+    hint: HOSTED_STEPS,
+    followUp: "Tell the user this. Retrying will not help until the login is replaced.",
+    reply: HOSTED_STEPS,
+  };
+}
+
+export const loginReply = (): string => loginAdvice.reply;
+
 export class WanderlogError extends Error {
   readonly code: string;
   readonly hint?: string | undefined;
@@ -46,8 +67,8 @@ export class WanderlogError extends Error {
 export class WanderlogAuthError extends WanderlogError {
   constructor(message = "Wanderlog session invalid or expired") {
     super(message, "auth_expired", {
-      hint: COOKIE_STEPS,
-      followUps: ["Ask the user to do this, then restart Claude (or their MCP app)."],
+      hint: loginAdvice.hint,
+      followUps: [loginAdvice.followUp],
     });
     this.name = "WanderlogAuthError";
   }
