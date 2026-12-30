@@ -68,7 +68,7 @@ Releases are GitHub Releases; nothing is published to npm.
 
 If the tag and draft release exist but a later step failed, fix the cause on `main`, then run `gh workflow run release.yml -f tag=vX.Y.Z` (or Actions, Release, Run workflow): it repeats steps 3 and 4 with `main`'s workflows on the tag's code.
 
-To deploy a published release again, or an older one, run `gh workflow run release.yml -f deploy_tag=vX.Y.Z`. Only this input replaces a newer version on the server with an older one. A tag made before the server could be hosted has nothing to deploy.
+To deploy a published release again, or an older one, run `gh workflow run release.yml -f deploy_tag=vX.Y.Z`. Only this input replaces a newer version on the server with an older one. A tag made before the server could be hosted (its `fly.toml` has no `/healthz` check) is refused.
 
 See `.github/workflows/release.yml`.
 
