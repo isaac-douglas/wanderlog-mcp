@@ -166,6 +166,13 @@ Single-user mode (`WANDERLOG_ACCESS_KEY` set; `src/access-key.ts`) is the one me
 - A WebSocket is pinged every 30 s and terminated if nothing arrived since the ping before; until a pong has ever been seen, only after 20 silent pings (10 minutes). A trip unused for 10 minutes is dropped. Not confirmed live: whether Wanderlog answers pings.
 - Not confirmed live: whether claude.ai sends an `Origin` (`fly.toml` allows `https://claude.ai` and `https://claude.com`), and whether Wanderlog treats requests from Fly's addresses like those from home.
 
+Releases deploy themselves (`deploy` in `release.yml`, `scripts/fly-deploy.mjs`; built 2026-12-30, not yet run on GitHub or against Fly):
+
+- Tested only against a fake flyctl. Read from flyctl v0.5.44's source, not tried: the fields of `machine list --json`, that `config show` prints the deployed config, and that `deploy --image` takes `name:tag@sha256:...`.
+- A rollback puts back the image and the config, not secrets changed since.
+- Cancelling the run by hand, or a lost runner, stops a deploy with no rollback.
+- GitHub keeps one job waiting per concurrency group: a third deploy queued at once cancels the waiting one.
+
 Without the key (one login per request), still open before that mode is hosted:
 
 - It binds every interface unless `HOST` says otherwise, and takes any `Host` unless `WANDERLOG_ALLOWED_HOSTS` names them.
