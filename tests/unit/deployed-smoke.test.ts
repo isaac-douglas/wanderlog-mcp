@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { guard } from "../../src/access-key.js";
 import { loadConfig } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
@@ -27,6 +27,7 @@ let fake: FakeWanderlog;
 let server: Server;
 let url: string;
 let tools: string[];
+let hosted: ReturnType<typeof context>;
 
 const env = () => ({ WANDERLOG_COOKIE: SESSION_SECRET, WANDERLOG_BASE_URL: fake.baseUrl });
 const context = () =>
@@ -64,10 +65,10 @@ beforeEach(async () => {
   });
   tools = (await registered()).map((tool) => tool.name);
 
-  const ctx = context();
+  hosted = context();
   server = createServer(
     guard(KEY, VERSION, (req, res) => {
-      const mcp = buildServer(ctx);
+      const mcp = buildServer(hosted);
       const transport = new StreamableHTTPServerTransport({});
       void mcp.connect(transport).then(() => transport.handleRequest(req, res));
     }),
@@ -82,7 +83,9 @@ afterEach(async () => {
   await fake.close();
 });
 
-async function smoke(expected: { version?: string; tools?: string[] } = {}) {
+async function smoke(
+  expected: { version?: string; tools?: string[]; budgetMs?: number; limitMs?: number } = {},
+) {
   const given = { url, version: VERSION, tools, retryMs: 1, ...expected };
   const child = spawn(process.execPath, ["--input-type=module", "-"], {
     cwd: ROOT,
@@ -143,36 +146,69 @@ describe("deployed-smoke", () => {
     await expect(smoke({ tools: tools.slice(1) })).resolves.toContain("FAIL tools");
   });
 
-  it("fails a guide header that shows a missing value", async () => {
-    fake.guideContent.set("guidekey", { ...lisbonTrip(), title: "null → null" });
-    const lines = await smoke();
-    expect(lines).toContain("FAIL get-guide");
-    expect(lines.at(-1)).toBe("SMOKE failed");
-  });
-
   it("retries, so that one bad answer passes", async () => {
     fake.failNextRequest("/api/tripPlans/home", 500);
     expect((await smoke()).at(-1)).toBe("SMOKE ok");
   });
 
-  it("blames Wanderlog for an expired login", async () => {
-    fake.expireAuth();
+  it.each([
+    [
+      "an expired login",
+      () => {
+        fake.expireAuth();
+      },
+    ],
+    [
+      "errors from Wanderlog",
+      () => {
+        fake.failNextRequest("/api/tripPlans/home", 404);
+        fake.failNextRequest("/api/tripPlans/home", 404);
+      },
+    ],
+  ])("does not blame the release for %s", async (_, breakIt) => {
+    breakIt();
     const lines = await smoke();
-    expect(lines).toContain("FAIL list-trips (Wanderlog)");
+    expect(lines).toContain("FAIL list-trips");
     expect(lines.at(-1)).toBe("SMOKE unavailable");
   });
 
-  it("blames Wanderlog for its server errors", async () => {
-    for (let i = 0; i < 9; i++) fake.failNextRequest("/api/tripPlans/home", 500);
-    const lines = await smoke();
-    expect(lines).toContain("FAIL list-trips (Wanderlog)");
+  it("does not blame the release for a Wanderlog that hangs", async () => {
+    const held = fake.holdNextRequest("/api/tripPlans/home");
+    const lines = await smoke({ limitMs: 1_000 });
+    held.release();
+    expect(lines).toContain("FAIL list-trips");
+    expect(lines).toContain("PASS search-hotels");
     expect(lines.at(-1)).toBe("SMOKE unavailable");
   });
 
-  it("blames the release when Wanderlog answers but the tool fails", async () => {
-    for (let i = 0; i < 3; i++) fake.failNextRequest("/api/tripPlans/home", 404);
+  it("names the checks it had no time left for", async () => {
+    const held = fake.holdNextRequest("/api/tripPlans/home");
+    const lines = await smoke({ budgetMs: 2_000 });
+    held.release();
+    expect(lines).toEqual([
+      "PASS wrong-key",
+      "PASS initialize",
+      "PASS tools",
+      "FAIL list-trips",
+      "NOT RUN search-guides",
+      "SKIP get-guide",
+      "NOT RUN search-hotels",
+      "SMOKE unavailable",
+    ]);
+  });
+
+  it("blames the release for a tool that crashes", async () => {
+    vi.spyOn(hosted.rest, "listTrips").mockRejectedValue(new TypeError("boom"));
     const lines = await smoke();
     expect(lines).toContain("FAIL list-trips");
     expect(lines.at(-1)).toBe("SMOKE failed");
+  });
+
+  it("skips get-guide when the search shows no guide key", async () => {
+    fake.guides.set(LISBON.id, { geo: must(fake.geos[0]), guides: [] });
+    fake.goodGuideGeos = [];
+    const lines = await smoke();
+    expect(lines).toContain("SKIP get-guide");
+    expect(lines.at(-1)).toBe("SMOKE ok");
   });
 });

@@ -14,73 +14,62 @@ const ALLOWED = [
   "wanderlog_get_guide",
   "wanderlog_search_hotels",
 ];
-const ATTEMPTS = 3;
-// Under the 120 s that `flyctl machine exec` waits
-const BUDGET_MS = 100_000;
-const CALL_MS = 50_000;
+const ATTEMPTS = 2;
 
 /** @returns {unknown} */
 const parseJson = (/** @type {string} */ text) => JSON.parse(text);
-const { url, version, tools, retryMs } =
-  /** @type {{ url: string, version: string, tools: string[], retryMs?: number }} */ (
-    parseJson(Buffer.from(process.env["SMOKE"] ?? "", "base64").toString())
-  );
+// The limits are given only by tests
+const {
+  url,
+  version,
+  tools,
+  retryMs = 2_000,
+  budgetMs = 50_000,
+  limitMs,
+} = /** @type {{ url: string, version: string, tools: string[], retryMs?: number, budgetMs?: number, limitMs?: number }} */ (
+  parseJson(Buffer.from(process.env["SMOKE"] ?? "", "base64").toString())
+);
 const key = (process.env["WANDERLOG_ACCESS_KEY"] ?? "").replace(/[\r\n]+$/, "");
-const deadline = Date.now() + BUDGET_MS;
-const remaining = () => Math.max(1, Math.min(CALL_MS, deadline - Date.now()));
 const endpoint = new URL("/mcp", url);
+// The whole run stays well inside the time `flyctl machine exec` waits
+const deadline = Date.now() + budgetMs;
+let checkDeadline = deadline;
+/** What is left of the running check's time. */
+const remaining = () => Math.max(1, checkDeadline - Date.now());
 
-/**
- * Asked of Wanderlog directly, past the server under test: when this fails, the image
- * that ran before would fail too.
- */
-async function loginWorks() {
-  const cookie = (process.env["WANDERLOG_COOKIE"] ?? "").trim().replace(/^(set-)?cookie:\s*/i, "");
-  try {
-    const response = await fetch(
-      `${process.env["WANDERLOG_BASE_URL"] ?? "https://wanderlog.com"}/api/user`,
-      {
-        headers: {
-          Cookie: cookie.includes("connect.sid=") ? cookie : `connect.sid=${cookie}`,
-          "User-Agent": process.env["WANDERLOG_USER_AGENT"] ?? "Mozilla/5.0",
-        },
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
-    const body = /** @type {{ user?: { id?: unknown } | null }} */ (await response.json());
-    return typeof body.user?.id === "number";
-  } catch {
-    return false;
-  }
-}
-
-/** Who is at fault for the checks that failed. */
+/** Who is at fault for what did not pass. */
 const faults = new Set();
 
 /**
- * Runs a check up to ATTEMPTS times. What it throws is never printed: it can quote a reply.
+ * Runs a check within its own time limit, again after a quick failure if `attempts`
+ * allow. What it throws is never printed: it can quote a reply. A check that needs
+ * Wanderlog is the release's fault only when a tool crashed: anything else may be
+ * Wanderlog's, which the previous image would meet too.
  * @param {string} name
+ * @param {{ seconds: number, wanderlog?: boolean, attempts?: number }} options
  * @param {() => Promise<void>} run
- * @param {boolean} [usesWanderlog]
  */
-async function check(name, run, usesWanderlog = false) {
-  let failure = "";
-  for (let attempt = 1; attempt <= ATTEMPTS && Date.now() < deadline; attempt++) {
+async function check(name, { seconds, wanderlog = false, attempts = ATTEMPTS }, run) {
+  if (Date.now() >= deadline) {
+    console.log(`NOT RUN ${name}`);
+    faults.add("Wanderlog");
+    return false;
+  }
+  checkDeadline = Math.min(deadline, Date.now() + (limitMs ?? seconds * 1000));
+  let crashed = false;
+  for (let attempt = 1; attempt <= attempts && Date.now() < checkDeadline; attempt++) {
     try {
       await run();
       console.log(`PASS ${name}`);
       return true;
     } catch (error) {
-      failure = error instanceof Error ? error.message : "";
-      if (attempt < ATTEMPTS) await sleep(retryMs ?? 2_000);
+      // What runTool answers to anything that is not one of the server's own errors
+      crashed ||= error instanceof Error && error.message.startsWith("Unexpected error:");
+      if (attempt < attempts) await sleep(Math.min(retryMs, remaining()));
     }
   }
-  // A server error, a rate limit or silence from Wanderlog is not the release's doing
-  const outside =
-    usesWanderlog &&
-    (/server error 5\d\d|rate limiting|timed out after/.test(failure) || !(await loginWorks()));
-  faults.add(outside ? "Wanderlog" : "release");
-  console.log(`FAIL ${name}${outside ? " (Wanderlog)" : ""}`);
+  faults.add(wanderlog && !crashed ? "Wanderlog" : "release");
+  console.log(`FAIL ${name}`);
   return false;
 }
 
@@ -111,7 +100,7 @@ async function call(name, args = {}) {
 /** @param {number} days from today */
 const dateIn = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
-await check("wrong-key", async () => {
+await check("wrong-key", { seconds: 5 }, async () => {
   const response = await fetch(endpoint, {
     method: "POST",
     headers: { Authorization: `Bearer ${"x".repeat(40)}` },
@@ -122,7 +111,7 @@ await check("wrong-key", async () => {
   expect(response.status === 401 || response.status === 429);
 });
 
-const connected = await check("initialize", async () => {
+const connected = await check("initialize", { seconds: 10 }, async () => {
   await client.connect(
     new StreamableHTTPClientTransport(endpoint, {
       requestInit: { headers: { Authorization: `Bearer ${key}` } },
@@ -133,7 +122,7 @@ const connected = await check("initialize", async () => {
 });
 
 if (connected) {
-  await check("tools", async () => {
+  await check("tools", { seconds: 5 }, async () => {
     const listed = (await client.listTools(undefined, { timeout: remaining() })).tools;
     expect(
       listed
@@ -142,45 +131,29 @@ if (connected) {
         .join() === [...tools].sort().join(),
     );
   });
-  await check(
-    "list-trips",
-    async () => {
-      await call("wanderlog_list_trips");
-    },
-    true,
-  );
+  // Only `isError` is judged from here on: an older release may word its replies otherwise
+  await check("list-trips", { seconds: 10, wanderlog: true }, async () => {
+    await call("wanderlog_list_trips");
+  });
   let guide = "";
-  await check(
-    "search-guides",
-    async () => {
-      const text = await call("wanderlog_search_guides", { destination: "Tokyo" });
-      guide = /guide_key ([^\s:]+):/.exec(text)?.[1] ?? "";
-      expect(guide !== "");
-    },
-    true,
-  );
-  if (guide !== "") {
-    await check(
-      "get-guide",
-      async () => {
-        // The line after the warning about strangers' text: title · dates · days · places
-        const header = (await call("wanderlog_get_guide", { guide_key: guide })).split("\n")[2];
-        expect(header !== undefined && !/\bundefined\b|\bNaN\b|null →|→ null/.test(header));
-      },
-      true,
-    );
+  await check("search-guides", { seconds: 10, wanderlog: true }, async () => {
+    const text = await call("wanderlog_search_guides", { destination: "Tokyo" });
+    guide = /guide_key ([^\s:]+):/.exec(text)?.[1] ?? "";
+  });
+  if (guide === "") console.log("SKIP get-guide");
+  else {
+    await check("get-guide", { seconds: 10, wanderlog: true }, async () => {
+      await call("wanderlog_get_guide", { guide_key: guide });
+    });
   }
-  await check(
-    "search-hotels",
-    async () => {
-      await call("wanderlog_search_hotels", {
-        destination: "Tokyo",
-        check_in: dateIn(60),
-        check_out: dateIn(61),
-      });
-    },
-    true,
-  );
+  // Once: it can take 45 s
+  await check("search-hotels", { seconds: 45, wanderlog: true, attempts: 1 }, async () => {
+    await call("wanderlog_search_hotels", {
+      destination: "Tokyo",
+      check_in: dateIn(60),
+      check_out: dateIn(61),
+    });
+  });
 }
 
 await client.close();

@@ -43,7 +43,7 @@ const ROLLBACK_MS = duration("ROLLBACK_TIMEOUT_MS", 6 * 60_000);
 const HEALTH_MS = duration("HEALTH_TIMEOUT_MS", 3 * 60_000);
 const QUERY_MS = duration("QUERY_TIMEOUT_MS", 60_000);
 const POLL_MS = duration("POLL_MS", 5_000);
-const EXEC_MS = duration("EXEC_TIMEOUT_MS", 150_000);
+const EXEC_MS = duration("EXEC_TIMEOUT_MS", 120_000);
 const REQUEST_MS = 10_000;
 
 /** @param {string} path @param {RequestInit} [init] */
@@ -224,9 +224,9 @@ function releasedTools() {
 
 /**
  * Runs deployed-smoke.mjs in the machine, so that the access key never leaves it.
- * "unavailable" is a failure that the previous image would share.
+ * "failed" is the release's fault; "unavailable" may be Wanderlog's; "not run" says nothing.
  * @param {string[]} tools
- * @returns {"ok" | "failed" | "unavailable"}
+ * @returns {"ok" | "failed" | "unavailable" | "not run"}
  */
 function smoke(tools) {
   const script = readFileSync(new URL("./deployed-smoke.mjs", import.meta.url), "base64");
@@ -239,7 +239,7 @@ function smoke(tools) {
     const id = (all.find((one) => one.state === "started") ?? all[0])?.id ?? "";
     const result = spawnSync(
       "flyctl",
-      ["machine", "exec", id, command, "--app", app, "--timeout", "120", "--json"],
+      ["machine", "exec", id, command, "--app", app, "--timeout", "90", "--json"],
       {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "inherit"],
@@ -252,20 +252,20 @@ function smoke(tools) {
       // fly exits 0 even when the command fails, and leaves out fields that are empty or 0
       reply = /** @type {{ stdout?: string, exit_code?: number }} */ (parseJson(result.stdout));
     } catch {
-      console.log(`::warning::The smoke test did not run (attempt ${String(attempt)})`);
-      continue;
+      reply = {};
     }
     const lines = (reply.stdout ?? "").trim().split("\n");
     // Only lines of the script's own making: nothing else the machine says is logged
     for (const line of lines) {
-      if (/^(PASS|FAIL) [a-z-]+( \(Wanderlog\))?$/.test(line)) console.log(line);
+      if (/^(PASS|FAIL|SKIP|NOT RUN) [a-z-]+$/.test(line)) console.log(line);
     }
-    const last = lines.at(-1);
-    if ((reply.exit_code ?? 0) !== 0) return "failed";
-    if (last === "SMOKE ok") return "ok";
-    return last === "SMOKE unavailable" ? "unavailable" : "failed";
+    const verdict = /^SMOKE (ok|failed|unavailable)$/.exec(lines.at(-1) ?? "")?.[1];
+    if (verdict !== undefined && (reply.exit_code ?? 0) === 0) {
+      return /** @type {"ok" | "failed" | "unavailable"} */ (verdict);
+    }
+    console.log(`::warning::The smoke test gave no verdict (attempt ${String(attempt)})`);
   }
-  return "failed";
+  return "not run";
 }
 
 /** @param {unknown} error */
@@ -314,10 +314,12 @@ async function main(dir) {
     }
     await rollBack(previous, before);
   }
-  if (verdict === "unavailable") {
-    throw new Error(
-      `${version} is deployed and was NOT rolled back: the smoke test found Wanderlog down or its login expired, which the previous version would meet too. See README.md, "Replacing the login", then redeploy`,
-    );
+  if (verdict !== "ok") {
+    const why =
+      verdict === "not run"
+        ? "the smoke test did not run (/healthz and the key check had passed)"
+        : 'a smoke-test check failed. Wanderlog may be down, slow or rate-limiting, or the login may have expired (README.md, "Replacing the login")';
+    throw new Error(`${version} is deployed and was NOT rolled back: ${why}`);
   }
   console.log(`Deployed ${version}`);
 }

@@ -273,19 +273,29 @@ describe("fly-deploy", () => {
       Buffer.from(must(/SMOKE=([\w+/=]+)/.exec(must(call?.[3]))?.[1]), "base64").toString(),
     ) as unknown;
     expect(expected).toEqual({ url, version: "1.1.0", tools: ["wanderlog_list_trips"] });
-    expect(call?.slice(4)).toEqual(["--app", "app", "--timeout", "120", "--json"]);
+    expect(call?.slice(4)).toEqual(["--app", "app", "--timeout", "90", "--json"]);
+  });
+
+  it("rolls back when the smoke test blames the release", async () => {
+    const { code, output } = await deploy({
+      deploys: [good, restored],
+      execs: [exec("FAIL tools", "SMOKE failed")],
+    });
+    expect(code).toBe(1);
+    expect(output).toContain("the previous image is back and healthy");
   });
 
   it.each([
-    ["the smoke test fails", exec("FAIL list-trips", "SMOKE failed")],
-    ["the smoke test ends without a verdict", exec("PASS tools")],
-    ["the command exits with an error", JSON.stringify({ stdout: "SMOKE ok", exit_code: 1 })],
-    ["the command prints nothing", "{}"],
-    ["exec itself keeps failing", "Error: unavailable"],
-  ])("rolls back when %s", async (_, printed) => {
-    const { code, output } = await deploy({ deploys: [good, restored], execs: [printed] });
+    ["ends without a verdict", exec("PASS tools")],
+    ["exits with an error", JSON.stringify({ stdout: "SMOKE failed", exit_code: 1 })],
+    ["prints nothing", "{}"],
+    ["cannot be run", "Error: unavailable"],
+  ])("fails but keeps the release when the smoke test %s", async (_, printed) => {
+    const { code, output } = await deploy({ deploys: [good], execs: [printed] });
     expect(code).toBe(1);
-    expect(output).toContain("the previous image is back and healthy");
+    expect(output).toContain("the smoke test did not run");
+    expect(execCalls()).toHaveLength(2);
+    expect(deploys()).toHaveLength(1);
   });
 
   it("tries exec again when it did not run", async () => {
@@ -294,14 +304,15 @@ describe("fly-deploy", () => {
     expect(execCalls()).toHaveLength(2);
   });
 
-  it("fails without rolling back when Wanderlog is at fault", async () => {
+  it("fails without rolling back when Wanderlog may be at fault", async () => {
     const { code, output } = await deploy({
       deploys: [good],
-      execs: [exec("FAIL list-trips (Wanderlog)", "SMOKE unavailable")],
+      execs: [exec("FAIL list-trips", "NOT RUN search-hotels", "SMOKE unavailable")],
     });
     expect(code).toBe(1);
-    expect(output).toContain("FAIL list-trips (Wanderlog)");
+    expect(output).toContain("FAIL list-trips\nNOT RUN search-hotels\n");
     expect(output).toContain("NOT rolled back");
+    expect(output).toContain("Wanderlog may be down, slow or rate-limiting");
     expect(deploys()).toHaveLength(1);
   });
 

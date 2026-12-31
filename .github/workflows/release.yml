@@ -163,7 +163,7 @@ jobs:
       group: fly-deploy
       cancel-in-progress: false
     # Longer than every wait in scripts/fly-deploy.mjs together, rollback included
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - id: token
         env:
