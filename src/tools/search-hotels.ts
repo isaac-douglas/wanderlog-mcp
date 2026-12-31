@@ -14,7 +14,7 @@ import type {
   LodgingSearchResponse,
 } from "../types.js";
 import type { RestClient } from "../transport/rest.js";
-import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { WanderlogError, WanderlogValidationError, isPassingFailure } from "../errors.js";
 import { configuredCurrency, requireDate } from "./shared.js";
 import { absoluteUrl } from "../links.js";
 import { compareOffers, matches, ratingOf, type HotelSort } from "./hotel-results.js";
@@ -53,7 +53,7 @@ export const searchHotelsInputSchema = {
     .enum(SORT_VALUES)
     .default("ratings")
     .describe(
-      "'price_*' goes by each offer's lowest price; 'deals' puts marked-down prices first.",
+      "'ratings' puts scores from fewer than 20 reviews after the others; 'price_*' goes by each offer's lowest price; 'deals' puts marked-down prices first.",
     ),
   limit: z
     .number()
@@ -176,8 +176,15 @@ function validateArgs(args: SearchHotelsArgs): SearchHotelsArgs & {
       `check_out (${args.check_out}) must be after check_in (${args.check_in})`,
     );
   }
+  if (args.price_range && args.price_range[0] > args.price_range[1]) {
+    const [least, most] = args.price_range;
+    throw new WanderlogValidationError(
+      `price_range is [min, max]: ${String(least)} is more than ${String(most)}.`,
+    );
+  }
   return {
     ...args,
+    property_name: args.property_name?.trim(),
     adult_count: args.adult_count ?? 2,
     room_count: args.room_count ?? 1,
     children_ages: args.children_ages ?? [],
@@ -260,7 +267,7 @@ function dealOf(rate: LodgingPriceRate): HotelDeal {
           }
         : null,
     discount: price !== null && before > price ? (before - price) / before : 0,
-    url: absoluteUrl(rate.bookingUrl),
+    url: rate.bookingUrl ? absoluteUrl(rate.bookingUrl) : null,
     free_cancellation: rate.hasFreeCancellation ?? false,
     member_deal: rate.hasMemberDeal ?? false,
   };
@@ -386,6 +393,7 @@ export async function resolveGeo(
       geo: {
         geo_id: g.id,
         name: g.name,
+        ...(g.stateName ? { state: g.stateName } : {}),
         country: g.countryName ?? null,
         bounds: g.bounds ?? null,
       },
@@ -407,6 +415,7 @@ export async function resolveGeo(
   const alternatives = ranked.slice(1, 3).map((c) => ({
     geo_id: c.id,
     name: c.name,
+    ...(c.stateName ? { state: c.stateName } : {}),
     country: c.countryName ?? null,
     bounds: c.bounds ?? null,
   }));
@@ -414,6 +423,7 @@ export async function resolveGeo(
     geo: {
       geo_id: top.id,
       name: top.name,
+      ...(top.stateName ? { state: top.stateName } : {}),
       country: top.countryName ?? null,
       bounds: top.bounds ?? null,
     },
@@ -674,8 +684,8 @@ async function searchLodgings(
       ...(keep && { keep }),
     });
   };
-  // Out of time, what a result's search has found so far is still a result
-  const search = () => pages(late);
+  // What a result's search has found when it runs out of time or a poll fails is still a result
+  const search = () => pages((err) => late(err) || isPassingFailure(err));
   const wanted = args.currency;
   if (wanted === undefined) return search();
 
@@ -770,8 +780,8 @@ export async function searchHotels(ctx: AppContext, args: SearchHotelsArgs): Pro
   return { ...result, content: [{ type: "text", text }] };
 }
 
-function geoLabel({ name, country, geo_id }: HotelGeo): string {
-  return oneLine(`${[name, country].filter(Boolean).join(", ")} (geo_id ${String(geo_id)})`);
+function geoLabel({ name, state, country, geo_id }: HotelGeo): string {
+  return oneLine(`${[name, state, country].filter(Boolean).join(", ")} (geo_id ${String(geo_id)})`);
 }
 
 function priceText(deal: HotelDeal, fallback: string): string {
@@ -789,7 +799,8 @@ function formatDeal(deal: HotelDeal, fallback: string): string {
     deal.member_deal ? "member deal" : "",
   ].filter(Boolean);
   const extra = perks.length > 0 ? ` (${perks.join(", ")})` : "";
-  return `${deal.vendor} ${priceText(deal, fallback)}${extra}: ${deal.url}`;
+  const link = deal.url === null ? "" : `: ${deal.url}`;
+  return `${deal.vendor} ${priceText(deal, fallback)}${extra}${link}`;
 }
 
 /** Cheapest first where every price is there and in one currency, else as they came. */

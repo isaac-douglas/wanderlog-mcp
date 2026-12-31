@@ -72,6 +72,12 @@ const markdown = (offer: HotelOffer) => Math.max(0, ...offer.deals.map((deal) =>
 
 export type HotelSort = "ratings" | "price_low_to_high" | "price_high_to_low" | "deals";
 
+/** Under this the site says "Few reviews", and a score says little. */
+const FEW_REVIEWS = 20;
+
+/** Whether the offer's score rests on too few reviews to rank by, or on none. */
+const thin = (offer: HotelOffer) => offer.score === null || (offer.rating_count ?? 0) < FEW_REVIEWS;
+
 export function compareOffers(
   sort: HotelSort,
   currency: string,
@@ -79,7 +85,9 @@ export function compareOffers(
   switch (sort) {
     case "ratings":
       return (a, b) =>
-        byValue(a.score, b.score, -1) || (b.rating_count ?? 0) - (a.rating_count ?? 0);
+        Number(thin(a)) - Number(thin(b)) ||
+        byValue(a.score, b.score, -1) ||
+        (b.rating_count ?? 0) - (a.rating_count ?? 0);
     case "deals":
       return (a, b) => markdown(b) - markdown(a);
     case "price_low_to_high":

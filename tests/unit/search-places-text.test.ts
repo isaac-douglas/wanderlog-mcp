@@ -103,12 +103,12 @@ describe("search_places by text", () => {
     expect(world.kinds()).toEqual(["text", "autocomplete"]);
   });
 
-  it("reports the text search's failure when nothing else found anything", async () => {
+  it("says the wider search failed when nothing else found anything", async () => {
     for (const query of ["pizza", "Slice House"]) {
       const result = await setup([], down).search(query);
 
-      expect(result.isError).toBe(true);
-      expect(result.text).toContain("down");
+      expect(result.isError).toBe(false);
+      expect(result.text).toContain("The wider search failed");
     }
   });
 

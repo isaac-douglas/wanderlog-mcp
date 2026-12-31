@@ -544,6 +544,7 @@ export class RestClient {
   async getGeo(geoId: number): Promise<{
     id: number;
     name: string;
+    stateName?: string | null;
     countryName?: string | null;
     bounds?: [number, number, number, number];
   }> {
@@ -551,6 +552,7 @@ export class RestClient {
       data?: {
         id: number;
         name: string;
+        stateName?: string | null;
         countryName?: string | null;
         bounds?: [number, number, number, number];
       };

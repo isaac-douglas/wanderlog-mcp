@@ -1,4 +1,4 @@
-import { rankGeos } from "../resolvers/geo.js";
+import { destinationGeo } from "../resolvers/geo.js";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNetworkError, WanderlogValidationError } from "../errors.js";
@@ -60,7 +60,7 @@ export async function createTrip(ctx: AppContext, args: Args): Promise<ToolResul
     }
 
     const geos = await ctx.rest.geoAutocomplete(args.destination);
-    const [top] = rankGeos(geos, args.destination);
+    const top = destinationGeo(geos, args.destination);
     if (top === undefined) {
       throw new WanderlogError(
         `No location found for "${args.destination}"`,

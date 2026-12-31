@@ -707,6 +707,46 @@ describe.runIf(asked)("What the hotel and place searches send (live)", () => {
     );
     const rises = lows.filter((price, i) => i > 0 && price < must(lows[i - 1])).length;
     report("h", `lowestToHighest: ${String(lows.length)} prices, ${String(rises)} out of order`);
+
+    // Per room or for all of them: the same offer and vendor, asked for two rooms
+    const priced = (found: typeof offers) =>
+      new Map(
+        found.flatMap((o) =>
+          (o.priceRates ?? (o.priceRate ? [o.priceRate] : [])).map(
+            (r) => [`${o.lodging.id.lodgingId} ${r.site}`, r] as const,
+          ),
+        ),
+      );
+    const single = priced(offers);
+    const double = [...priced(await ask({ ...base, adultCount: 4, roomCount: 2 }))];
+    for (const [what, of] of [
+      ["amount", (r: (typeof rates)[number]) => r.amount],
+      ["total", (r: (typeof rates)[number]) => r.total?.amount],
+    ] as const) {
+      const ratios = double
+        .flatMap(([key, rate]) => {
+          const before = single.get(key);
+          const [one, two] = [before && of(before), of(rate)];
+          return one && two ? [two / one] : [];
+        })
+        .sort((a, b) => a - b);
+      const median = ratios[Math.floor(ratios.length / 2)]?.toFixed(2);
+      report(
+        "h",
+        `2 rooms against 1, ${what}: median ${String(median)} of ${String(ratios.length)}`,
+      );
+    }
+
+    // A cap shows as a narrower search finding offers the wide one did not send
+    const seen = new Set(offers.map((o) => o.lodging.id.lodgingId));
+    for (const hotelClass of [2, 5]) {
+      const narrow = await ask({ ...base, filters: { hotelClasses: [hotelClass] } });
+      const unseen = narrow.filter((o) => !seen.has(o.lodging.id.lodgingId)).length;
+      report(
+        "h",
+        `class ${String(hotelClass)}: ${String(narrow.length)} offers, ${String(unseen)} not among all ${String(offers.length)}`,
+      );
+    }
   });
 
   it("(i) the text place search", async () => {

@@ -91,6 +91,7 @@ export async function resolveGeo(
   const alternatives = ranked.slice(1, 3).map((c) => ({
     geo_id: c.id,
     name: c.name,
+    ...(c.stateName ? { state: c.stateName } : {}),
     country: c.countryName ?? null,
     subcategory: null,
   }));
@@ -98,6 +99,7 @@ export async function resolveGeo(
     geo: {
       geo_id: top.id,
       name: top.name,
+      ...(top.stateName ? { state: top.stateName } : {}),
       country: top.countryName ?? null,
       subcategory: null,
     },
@@ -163,6 +165,7 @@ function geoRef(g: GeoWithGoodGuides): GuideGeoRef {
   return {
     geo_id: g.id,
     name: g.name,
+    ...(g.stateName ? { state: g.stateName } : {}),
     country: g.countryName ?? null,
     subcategory: g.subcategory ?? null,
   };
@@ -215,8 +218,8 @@ export async function findGuides(ctx: AppContext, args: SearchGuidesArgs): Promi
   };
 }
 
-function geoLabel({ name, country, geo_id }: GuideGeoRef): string {
-  const named = [name, country].filter(Boolean).join(", ");
+function geoLabel({ name, state, country, geo_id }: GuideGeoRef): string {
+  const named = [name, state, country].filter(Boolean).join(", ");
   const id = `geo_id ${String(geo_id)}`;
   return oneLine(named ? `${named} (${id})` : id);
 }

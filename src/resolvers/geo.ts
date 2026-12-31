@@ -10,23 +10,58 @@ export function foldText(text: string): string {
   return text.normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+const nameForms = (geo: NamedGeo) => {
+  const name = foldText(geo.name);
+  return [name, name.replace(/ \([^()]*\)$/, "")];
+};
+
+const placesOf = (geo: NamedGeo) =>
+  [geo.stateName, geo.countryName].flatMap((part) => (part ? [foldText(part)] : []));
+
 /** Whether `wanted` names this geo, alone or followed by its state or country. */
 function isNamed(geo: NamedGeo, wanted: string): boolean {
-  const name = foldText(geo.name);
-  const names = [name, name.replace(/ \([^()]*\)$/, "")];
-  const places = [geo.stateName, geo.countryName].flatMap((part) => (part ? [foldText(part)] : []));
-  return names.some((n) => wanted === n || places.some((place) => wanted === `${n}, ${place}`));
+  const places = placesOf(geo);
+  return nameForms(geo).some(
+    (n) => wanted === n || places.some((place) => wanted === `${n}, ${place}`),
+  );
 }
 
 /**
- * Geos for a destination name: those it names exactly first, since the most popular match may be
- * another place (South Lake Tahoe against Lake Tahoe), then by popularity.
+ * Orders geos by how much of `wanted` they are named by: all of it, then the text before its first
+ * comma, and between those by how much of the rest they say of themselves.
+ */
+function byName(wanted: string): (a: NamedGeo, b: NamedGeo) => number {
+  const parts = wanted.split(",").map((part) => part.trim());
+  const rest = parts.slice(1);
+  const rank = (geo: NamedGeo) => {
+    if (isNamed(geo, wanted)) return [2, 0] as const;
+    if (!nameForms(geo).includes(String(parts[0]))) return [0, 0] as const;
+    return [1, placesOf(geo).filter((place) => rest.includes(place)).length] as const;
+  };
+  return (a, b) => {
+    const [first, second] = [rank(a), rank(b)];
+    return second[0] - first[0] || second[1] - first[1];
+  };
+}
+
+/**
+ * Geos for a destination name: those it names first, since the most popular match may be another
+ * place (South Lake Tahoe against Lake Tahoe), then by popularity.
  */
 export function rankGeos<T extends NamedGeo>(candidates: T[], destination: string): T[] {
+  const named = byName(foldText(destination));
+  return [...candidates].sort((a, b) => named(a, b) || (b.popularity ?? 0) - (a.popularity ?? 0));
+}
+
+/**
+ * The one geo to write to. Where none is named in full, popularity does not choose between them:
+ * Wanderlog's own order does ("Paris, TX" is not Paris, France).
+ */
+export function destinationGeo<T extends NamedGeo>(
+  candidates: T[],
+  destination: string,
+): T | undefined {
   const wanted = foldText(destination);
-  return [...candidates].sort(
-    (a, b) =>
-      Number(isNamed(b, wanted)) - Number(isNamed(a, wanted)) ||
-      (b.popularity ?? 0) - (a.popularity ?? 0),
-  );
+  if (candidates.some((geo) => isNamed(geo, wanted))) return rankGeos(candidates, destination)[0];
+  return [...candidates].sort(byName(wanted))[0];
 }

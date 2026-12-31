@@ -244,14 +244,17 @@ From the website's public bundles (build 7795a520; **not yet observed live**, pr
 - Prices: `priceRate.amount` is per `frequency` (`nightly` or `monthly`); `total` is `{amount, currencyCode}` for the stay, with `isTotalBeforeTaxes`. A rate without `frequency` is printed with no basis; `amount` is then probably nightly, as the site's price band and derived rates are.
 - Text place search: `GET /api/placesAPI/searchPlaces?request={query, latitude, longitude, radiusMeters}`, results with `placeId`, `name`, `latitude`, `longitude`.
 
-So `search_hotels` reads each search to its end and filters (price band, guest rating, property name, hotel class) and sorts itself. The other filters are passed on, and the reply says they were not checked. `price_range` is never sent: whether Wanderlog reads it in the response currency is unknown.
+So `ratings` sorts by score out of 10, then review count, with offers of fewer than 20 reviews (the site's "Few reviews", module 44657 of bundle `3820.main`), an unknown number or no score after the others. A later poll that fails (network, 429, 5xx, unreadable reply) keeps the offers already found, as an unfinished search; the search that tells the account's currency does not.
+
+`search_hotels` reads each search to its end and filters (price band, guest rating, property name, hotel class) and sorts itself. The other filters are passed on, and the reply says they were not checked. `price_range` is never sent: whether Wanderlog reads it in the response currency is unknown.
 
 Open:
 
-- Whether a search returns every match or is capped: a filter applied here only sees what was sent.
+- Whether a search returns every match or is capped: a filter applied here only sees what was sent. Probe (h) asks.
 - Whether Wanderlog applies the filters passed on, and whether the offers' amenity names (the reply's filter list) are the values the amenity filter takes.
-- `ratings` sorts by score out of 10, then review count, so a perfect score from one review comes first; the site calls a few reviews "Few reviews" (threshold not read).
-- `search_places` puts a query with "near", "best" or "cheap", or made only of kind words (`KINDS`), to the text search first; "near the hotel" is not resolved to the trip's hotel.
+- Whether `amount` and `total` are per room or for all of them when `room_count` is over 1; probe (h) asks. The reply does not say.
+- A `monthly` price is compared with nightly ones as a number, in `price_range` and the price sorts.
+- `search_places` puts a query to the text search first when the words before "near", "in" or "around" are kind words (`KINDS`) and "best", "cheap" or the like; "near the hotel" is not resolved to the trip's hotel.
 
 ## search_hotels and the currency preference (2026-12-25)
 

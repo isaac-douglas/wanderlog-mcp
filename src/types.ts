@@ -387,6 +387,7 @@ export interface GuidesForGeoResponse {
 export interface GuideGeoRef {
   geo_id: number;
   name: string;
+  state?: string;
   country: string | null;
   subcategory: string | null;
 }
@@ -427,7 +428,7 @@ export interface LodgingPriceRate {
   /** What `amount` is for: "nightly" or "monthly". */
   frequency?: string;
   site: string;
-  bookingUrl: string;
+  bookingUrl?: string | null;
   hasFreeCancellation?: boolean;
   hasMemberDeal?: boolean;
   nightlyStrikethrough?: number | { amount?: number; currencyCode?: string } | null;
@@ -479,7 +480,7 @@ export interface HotelDeal {
   total: { amount: number; currency: string; before_taxes: boolean } | null;
   /** The share taken off the price struck through; 0 without one. */
   discount: number;
-  url: string;
+  url: string | null;
   free_cancellation: boolean;
   member_deal: boolean;
 }
@@ -510,6 +511,7 @@ export interface HotelOffer {
 export interface HotelGeo {
   geo_id: number;
   name: string;
+  state?: string;
   country: string | null;
   bounds: [number, number, number, number] | null;
 }

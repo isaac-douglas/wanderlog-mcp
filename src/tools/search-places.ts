@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogValidationError } from "../errors.js";
+import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { foldText } from "../resolvers/geo.js";
 import type { PlaceSuggestion } from "../types.js";
 import type { TextSearchPlace } from "../transport/rest.js";
 import { findTripCenter } from "./shared.js";
@@ -53,12 +54,13 @@ export async function searchPlaces(ctx: AppContext, args: Args): Promise<ToolRes
       );
     }
 
-    const predictions = await findPlaces(ctx, args.query, center);
+    const { places: predictions, widerFailed } = await findPlaces(ctx, args.query, center);
 
     if (predictions.length === 0) {
-      return textResult(
-        `No results for "${args.query}" near ${titleText(trip.title)}. Try broadening the query.`,
-      );
+      const next = widerFailed
+        ? "The wider search failed, so try again later or a fuller name."
+        : "Try broadening the query.";
+      return textResult(`No results for "${args.query}" near ${titleText(trip.title)}. ${next}`);
     }
 
     const text = formatPredictions(predictions, args.response_format ?? "concise");
@@ -73,22 +75,29 @@ const KINDS = new Set(
   (
     "aquarium atm attraction bakery bank bar beach bike brewery breakfast brunch bus cafe " +
     "camping car club coffee dinner dispensary distillery diner food fuel gallery gas grocery " +
-    "gym hike hiking hospital hostel hotel landmark laundry lodging lunch market museum " +
+    "church eat view gym hike hiking hospital hostel hotel landmark laundry lodging lunch market museum " +
     "nightlife park parking pharmacy pizza playground pub ramen rental restaurant shop " +
     "shopping ski snowboard spa station store supermarket sushi taco tea temple thing to do " +
-    "tour trail viewpoint vineyard winery zoo " +
+    "swimming pool tour trail viewpoint vineyard winery zoo " +
     "american chinese french greek indian italian japanese korean mexican thai vietnamese " +
+    "bakeries breweries groceries galleries laundries wineries " +
     "burger bbq barbecue seafood steak steakhouse vegan vegetarian noodle dessert ice cream"
   ).split(" "),
 );
 
+/** Words that say which of a kind, and name nothing. */
+const MODIFIERS = new Set(["best", "cheap", "nearby"]);
+
 const singular = (word: string) => [word, word.replace(/s$/, ""), word.replace(/es$/, "")];
 
-/** Whether a query asks for a kind of place, which name completion does not find. */
+/**
+ * Whether a query asks for a kind of place, which name completion does not find: kinds, up to
+ * where it may go on to say whereabouts.
+ */
 export function isGenericQuery(query: string): boolean {
-  const folded = query.trim().toLowerCase();
-  if (/\b(near|nearby|best|cheap)\b/.test(folded)) return true;
-  return folded.split(/\s+/).every((word) => singular(word).some((form) => KINDS.has(form)));
+  const kind = foldText(query).replace(/ (?:near|nearby|in|around) .*/, "");
+  const words = kind.split(" ").filter((word) => !MODIFIERS.has(word));
+  return words.length > 0 && words.every((word) => singular(word).some((form) => KINDS.has(form)));
 }
 
 /** Name completion for a name, the text search for a kind, each standing in where the other is empty. */
@@ -96,7 +105,7 @@ async function findPlaces(
   ctx: AppContext,
   query: string,
   center: { lat: number; lng: number },
-): Promise<PlaceSuggestion[]> {
+): Promise<{ places: PlaceSuggestion[]; widerFailed: boolean }> {
   const byName = () =>
     ctx.rest.searchPlacesAutocomplete({
       input: query,
@@ -113,19 +122,24 @@ async function findPlaces(
     });
     return places.map((place) => suggestionOf(place, center));
   };
+  // The text search failing is not the whole search failing: name completion answered or will
+  let widerFailed = false;
+  const byTextIfItCan = () =>
+    byText().catch((error: unknown) => {
+      // A dead login or a cancelled call is the whole search's failure
+      if (error instanceof WanderlogError && ["auth_expired", "cancelled"].includes(error.code)) {
+        throw error;
+      }
+      widerFailed = true;
+      return [];
+    });
+  const found = (places: PlaceSuggestion[]) => ({ places, widerFailed });
   if (!isGenericQuery(query)) {
     const names = await byName();
-    return names.length > 0 ? names : byText();
+    return found(names.length > 0 ? names : await byTextIfItCan());
   }
-  let failed: { error: unknown } | undefined;
-  const texts = await byText().catch((error: unknown) => {
-    failed = { error };
-    return [];
-  });
-  if (texts.length > 0) return texts;
-  const names = await byName();
-  if (names.length === 0 && failed) throw failed.error;
-  return names;
+  const texts = await byTextIfItCan();
+  return found(texts.length > 0 ? texts : await byName());
 }
 
 function suggestionOf(
