@@ -270,11 +270,11 @@ Observed live by probes (h) and (i), 2026-12-31, one destination and one test ac
 - With 2 rooms the nightly `amount` halves (median 0.47) and the `total` stays (0.91): `amount` is per room per night, `total` is for all rooms.
 - `searchPlaces`: 20 places with `placeId`, name, latitude and longitude, categories, `numRatings`, rating, address.
 
-So `search_hotels` sends the price band, hotel class and low-to-high price sort to Wanderlog, and still filters (price band, guest rating, property name, hotel class) and sorts itself. High-to-low asks in `ratings` order, so that a cap does not leave only the cheapest. The band is left out of the search that tells the account's currency, and sent in one after. Counts are given as offers Wanderlog sent. The other filters are passed on, and the reply says they were not checked. A monthly rate is compared as total / nights / rooms, and not at all without a total. A total not flagged `isTotalBeforeTaxes` is not claimed either way: one line per reply says taxes are not stated.
+So `search_hotels` sends the price band, hotel class and low-to-high price sort to Wanderlog, and still filters (price band, guest rating, property name, hotel class) and sorts itself. High-to-low asks in `ratings` order, so that a cap does not leave only the cheapest. The band is left out of the search that tells the account's currency, and sent in one after. Which currency Wanderlog reads the band in is open (below), so a banded reply is checked in its own currency: if no priced offer is inside the band, or more than 5% are outside, the search is made again without it. Offers of an unbanded search already in hand in that currency are merged in by lodging id, and where the second search fails, what the first found is given as unfinished. A reply with no match says the band was sent. Counts are given as offers Wanderlog sent. The other filters are passed on, and the reply says they were not checked. A monthly rate is compared as total / nights / rooms, and not at all without a total. A total not flagged `isTotalBeforeTaxes` is not claimed either way: one line per reply says taxes are not stated.
 
 Open:
 
-- The currency Wanderlog reads `priceRange` in: taken to be the account's preference, which the reply's prices are in. If it is another, the band sent drops offers that the check here cannot bring back.
+- The currency Wanderlog reads `priceRange` in: open. Taken to be the account's preference, which the reply's prices are in. If it is another, the band drops offers; the check above catches a reply that is empty or strays, not one that keeps to the band while missing some of it (near-equal currencies). Live probe (h) in `probe.test.ts` settles it: run it, then either drop the guard or convert.
 - How large the cap is, and how Wanderlog chooses what it sends.
 - Whether Wanderlog applies the filters passed on, and whether the offers' amenity names (the reply's filter list) are the values the amenity filter takes.
 - `search_places` puts a query to the text search first when the words before "near", "in" or "around" are kind words (`KINDS`) and "best", "cheap" or the like; "near the hotel" is not resolved to the trip's hotel.
@@ -286,6 +286,10 @@ Open:
 - "only inside" advice offers "note: …" or "checklist: …" where one says the word and the tool takes it.
 - In `add_checklist`'s `existing`, a leading space means the start of a word, as in `remove_note`. The move tools already match from a word start.
 - `edit_flight`'s `flight` takes a route by city ("Newark to Lisbon"), as other tools do. `add_flight` and `edit_flight` take airports as IATA codes only.
+
+## Writes queued on a silent trip (2026-12-31)
+
+Writes to one trip run in turn, so their waits add up: on a trip that does not answer, four parallel writes failed at 20, 40, 60 and 80 s, and one was still sent after a client that waits 60 s had given up (reproduced with stubs). Each call's REST pre-check comes on top of the subscribe's waits. Now a call that was already queued when the connection failed gets that failure at once, and nothing is sent for a request cancelled before its first send. A sent op is never resent for either reason.
 
 ## search_hotels and the currency preference (2026-12-25)
 
