@@ -1,0 +1,32 @@
+name: Uptime
+
+# Asks the hosted server's health page from outside Fly. A failed run is what tells the owner:
+# GitHub mails it.
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  healthz:
+    if: github.repository == 'isaac-douglas/wanderlog-mcp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Ask for /healthz until it says ok
+        run: |
+          # The app's name is the one release.yml deploys to. No checkout: the repository is public
+          source="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/workflows/release.yml"
+          app=$(curl -fsSL --retry 3 --max-time 20 "$source" | sed -n 's/^ *APP: *//p')
+          [ -n "$app" ] || { echo "::error::No APP in release.yml"; exit 1; }
+          # The machine may be waking or deploying: 8 tries over about 4 minutes or more
+          for try in 1 2 3 4 5 6 7 8; do
+            if curl -fsS --max-time 20 "https://$app.fly.dev/healthz" | jq -e '.status == "ok"'; then
+              exit 0
+            fi
+            [ "$try" = 8 ] || sleep 30
+          done
+          echo "::error::https://$app.fly.dev/healthz never said status ok"
+          exit 1

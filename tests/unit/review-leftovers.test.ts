@@ -77,7 +77,7 @@ describe("a price band Wanderlog may read in another currency", () => {
   it.each<[string, LodgingOffer[]]>([
     ["is empty", []],
     ["has nothing priced", [hotel("x", null)]],
-    ["strays from it", [...many(9, 1500, "in"), hotel("out", 40)]],
+    ["is mostly outside it", [hotel("in", 1500), hotel("out", 40), hotel("out2", 50)]],
   ])("is left out where the reply %s", async (_case, reply1) => {
     const { ctx, banded } = world([reply1, all]);
 
@@ -100,17 +100,12 @@ describe("a price band Wanderlog may read in another currency", () => {
     });
   });
 
-  it("is not said to have been sent where the currency search found nothing", async () => {
-    const { ctx, banded } = world([[]]);
-
-    const said = reply(await searchHotels(ctx, { ...stay, ...range, currency: "THB" })).text;
-
-    expect(banded).toEqual([false]);
-    expect(said).not.toContain("sent to Wanderlog");
-  });
-
-  it("is kept where only a few in a hundred stray", async () => {
-    const { ctx, banded } = world([[...many(19, 1500, "in"), hotel("out", 40)]]);
+  // Wanderlog reads the band in the account's currency and still sends some offers outside it
+  it.each<[string, LodgingOffer[]]>([
+    ["a few stray", [...many(93, 1500, "in"), ...many(7, 40, "out")]],
+    ["half are outside it", [hotel("mid", 1500), hotel("out", 40)]],
+  ])("is kept where %s", async (_case, reply1) => {
+    const { ctx, banded } = world([reply1]);
 
     await find(ctx);
 
@@ -125,29 +120,17 @@ describe("a price band Wanderlog may read in another currency", () => {
     expect(banded).toEqual([true]);
   });
 
-  it("shows the price buckets and says it was sent when nothing matches", async () => {
+  it("shows the price buckets when nothing matches", async () => {
     const { ctx } = world([[], [hotel("cheap", 40)]]);
 
     const { text: said } = reply(await searchHotels(ctx, { ...stay, ...range }));
 
     expect(said).toContain("price_range, in THB: 40 or more (1)");
-    expect(said).toContain("price_range was also sent to Wanderlog");
-  });
-
-  it("does not say so where something matches, or there is no band", async () => {
-    const matched = world([[hotel("mid", 1500)]]);
-    const unbanded = world([[]]);
-
-    const texts = [
-      reply(await searchHotels(matched.ctx, { ...stay, ...range })).text,
-      reply(await searchHotels(unbanded.ctx, stay)).text,
-    ];
-
-    for (const each of texts) expect(each).not.toContain("sent to Wanderlog");
+    expect(said).not.toContain("sent to Wanderlog");
   });
 
   it("keeps the banded reply, unfinished, where the second search fails", async () => {
-    const { ctx } = world([[...many(1, 1500, "in"), hotel("out", 40)], upstream()]);
+    const { ctx } = world([[hotel("in0", 1500), hotel("out", 40), hotel("out2", 50)], upstream()]);
 
     const found = await find(ctx);
 
@@ -210,7 +193,11 @@ describe("a price band Wanderlog may read in another currency", () => {
     });
 
     it.each<[string, Answer[], Partial<SearchHotelsArgs>]>([
-      ["without the band", [[hotel("mid", 1500), hotel("out", 40)], "hangs"], {}],
+      [
+        "without the band",
+        [[hotel("mid", 1500), hotel("out", 40), hotel("out2", 50)], "hangs"],
+        {},
+      ],
       ["with it", [[hotel("mid", 1500), hotel("out", 40)], "hangs"], { currency: "THB" }],
     ])(
       "gives the first result, unfinished, when the search %s hangs",

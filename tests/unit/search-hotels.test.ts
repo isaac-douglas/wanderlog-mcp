@@ -763,7 +763,6 @@ describe("search_hotels request and reply", () => {
       applied_filters: {},
       passed_filters: {},
       unknown_scale_left_out: 0,
-      band_sent: false,
       other_currency: 0,
       available_filters: {
         hotel_classes: {},

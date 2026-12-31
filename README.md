@@ -368,6 +368,8 @@ fly tokens create deploy -a YOUR-APP --name "GitHub release deploy" --expiry 876
 
 It expires after a year; run the command again to replace it. In a fork, change the repository and app names in the `deploy` job first.
 
+Every six hours [uptime.yml](.github/workflows/uptime.yml) also asks this repository's own server for `/healthz`, and GitHub mails the owner if it never says it is ok. It does nothing in a fork.
+
 ### Add it to Claude
 
 On claude.ai, [add a custom connector](https://claude.com/docs/connectors/custom/add-unlisted) with the URL `https://YOUR-APP.fly.dev/mcp`. Choose **API key**, send it as `Authorization: Bearer`, and enter the access key. If the dialog has **Request headers** instead, add the header `authorization` with the value `Bearer ` followed by the key. The connector then appears in the mobile apps too.
