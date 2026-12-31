@@ -358,6 +358,16 @@ curl https://YOUR-APP.fly.dev/healthz     # {"status":"ok",...}
 
 `fly secrets import` keeps the values out of your shell history. The machine never stops, so Fly bills it for the whole month (see [Fly's prices](https://fly.io/docs/about/pricing)).
 
+### Deploy each release from GitHub
+
+The last job of [release.yml](.github/workflows/release.yml) deploys every release to this repository's own app. It checks that `/healthz` reports the new version and that `/mcp` refuses a request without a key. It then runs [a short read-only smoke test](scripts/deployed-smoke.mjs) inside the machine, against the public address: the version and tool list, a wrong key, your trip list (not printed), a guide search, one guide and a hotel search. If the wrong key, the version or the tool list fails, the previous image is put back. Any other failure fails the job and keeps the release, as Wanderlog may be down, slow or rate-limiting, or the login may have expired; so does a smoke test that could not run. It needs the repository secret `FLY_API_TOKEN`, a token that can deploy this one app; without it the job does nothing. Make it on your own computer, which passes it to GitHub without showing it:
+
+```bash
+fly tokens create deploy -a YOUR-APP --name "GitHub release deploy" --expiry 8760h | gh secret set FLY_API_TOKEN -R OWNER/REPO
+```
+
+It expires after a year; run the command again to replace it. In a fork, change the repository and app names in the `deploy` job first.
+
 ### Add it to Claude
 
 On claude.ai, [add a custom connector](https://claude.com/docs/connectors/custom/add-unlisted) with the URL `https://YOUR-APP.fly.dev/mcp`. Choose **API key**, send it as `Authorization: Bearer`, and enter the access key. If the dialog has **Request headers** instead, add the header `authorization` with the value `Bearer ` followed by the key. The connector then appears in the mobile apps too.
