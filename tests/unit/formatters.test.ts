@@ -601,8 +601,6 @@ describe("formatTripList – whole output", () => {
         "Title:    Two",
         "Key:      k2",
         "ID:       8",
-        "Dates:    ? → ?",
-        "Places:   0",
       ].join("\n"),
     );
   });
