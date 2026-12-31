@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterAll, beforeAll, describe, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { findHotels } from "../../src/tools/search-hotels.ts";
 import { findPlacesToVisitSection } from "../../src/tools/shared.ts";
@@ -510,6 +510,24 @@ describe.runIf(asked)("How Wanderlog answers where write checks depend on it (li
         `${times((n) => n === 0)} missing, ${times((n) => n > 1)} doubled`,
     );
     last.close();
+  });
+
+  // Whether the client's heartbeat on a silent socket is answered (sharedb.ts)
+  it("(j) sends a ping frame", { timeout: 60_000 }, async () => {
+    const socket = await open();
+    try {
+      expect(socket.ws.readyState).toBe(WebSocket.OPEN);
+      let ms: number | undefined;
+      const sent = performance.now();
+      socket.ws.once("pong", () => {
+        ms = Math.round(performance.now() - sent);
+      });
+      socket.ws.ping();
+      while (ms === undefined && performance.now() - sent < ANSWER_MS) await sleep(10);
+      report("j", ms === undefined ? "no pong within 10 s" : `pong after ${String(ms)} ms`);
+    } finally {
+      socket.close();
+    }
   });
 });
 

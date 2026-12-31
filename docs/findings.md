@@ -170,7 +170,7 @@ Single-user mode (`WANDERLOG_ACCESS_KEY` set; `src/access-key.ts`) is the one me
 - Over 20 wrong keys a minute get 429 whoever sends them: Claude's requests share addresses, and the right key is never limited.
 - `GET /mcp` with the key is 405, as the server never writes to such a stream.
 - One context for the whole process, as under stdio. Measured 2026-12-29, before idle trips were let go (fake Wanderlog; 30 trips of 134 places, 600 calls, 8 at once): the image on Node 24 capped at 256 MB peaked at 162 MB RSS (idle 87 MB); Node 22 with no cap, 245 MB. `fly.toml` has 512 MB, for room to spare.
-- A WebSocket is pinged every 30 s and terminated if nothing arrived since the ping before; until a pong has ever been seen, only after 20 silent pings (10 minutes). A trip unused for 10 minutes is dropped. Not confirmed live: whether Wanderlog answers pings.
+- A WebSocket is pinged every 30 s and terminated if nothing arrived since the ping before; until a pong has ever been seen, only after 20 silent pings (10 minutes). A trip unused for 10 minutes is dropped. Not confirmed live: whether Wanderlog answers pings (probe (j) in `probe.test.ts` prints it).
 - Not confirmed live: whether claude.ai sends an `Origin` (`fly.toml` allows `https://claude.ai` and `https://claude.com`), and whether Wanderlog treats requests from Fly's addresses like those from home.
 
 Releases deploy themselves (`deploy` in `release.yml`, `scripts/fly-deploy.mjs`; built 2026-12-30; the workflow has not yet run on GitHub):
