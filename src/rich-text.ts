@@ -1,3 +1,4 @@
+import { absoluteUrl } from "./links.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Json0Op } from "./ot/apply.js";
 import type { QuillDelta, RichText } from "./types.js";
@@ -413,7 +414,7 @@ function renderText(segment: Segment, struck: boolean): string {
     typeof segment.attributes["link"] === "string" ? segment.attributes["link"] : undefined;
   if (!link) return escapeMarkdown(segment.text, struck);
   if (segment.bare === true) return link;
-  return `[${escapeMarkdown(segment.text, struck)}](${link})`;
+  return `[${escapeMarkdown(segment.text, struck)}](${absoluteUrl(link)})`;
 }
 
 function escapeMarkdown(text: string, struck: boolean): string {
