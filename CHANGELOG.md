@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.2](https://github.com/isaac-douglas/wanderlog-mcp/compare/v0.5.1...v0.5.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* guard the hotel price band, far namesakes and queued writes on a silent trip ([6a148af](https://github.com/isaac-douglas/wanderlog-mcp/commit/6a148af5abe309c4681864eff9482fbf3ad4a790))
+* keep the first result, share only slow connection failures, recheck before sending ([4b82ebd](https://github.com/isaac-douglas/wanderlog-mcp/commit/4b82ebd49c5b4f3c8fa00f79af57505d8b242c5e))
+* **search_hotels:** search again without the band only when most offers are outside it ([2d62a8b](https://github.com/isaac-douglas/wanderlog-mcp/commit/2d62a8be8c06f9a55a01977acd5d792f24176208))
+* send a capped hotel search its filters, label prices, and ask where a name is unclear ([d810f7c](https://github.com/isaac-douglas/wanderlog-mcp/commit/d810f7c6e9e7811b689a092c57f33fee9056051b))
+* try an unanswered handshake or subscribe once more on a new connection ([36a0640](https://github.com/isaac-douglas/wanderlog-mcp/commit/36a064028fd8e966e73dda94ef0348f162ab8eb2))
+
 ## [0.5.1](https://github.com/isaac-douglas/wanderlog-mcp/compare/v0.5.0...v0.5.1) (2026-12-31)
 
 
