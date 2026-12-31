@@ -169,6 +169,7 @@ Single-user mode (`WANDERLOG_ACCESS_KEY` set; `src/access-key.ts`) is the one me
 Releases deploy themselves (`deploy` in `release.yml`, `scripts/fly-deploy.mjs`; built 2026-12-30; the workflow has not yet run on GitHub):
 
 - Tested against a fake flyctl. Tried on the live app: the `image_ref` fields of `machine list --json`; `deploy --ha=false --remote-only --image registry/repository@sha256:... --config fly.json` with the saved `config show` output (machine healthy, secrets kept); and the smoke test by `machine exec ... --json` (9,984 characters, 20 s; all checks but `get-guide` passed, which hit the null guide header then).
+- Of the smoke checks, only the wrong key, the version and the tool list can roll back. A tool that crashes only fails the job: malformed Wanderlog data gives the same `Unexpected error:`.
 - A rollback puts back the image and the config, not secrets changed since.
 - Cancelling the run by hand, or a lost runner, stops a deploy with no rollback.
 - GitHub keeps one job waiting per concurrency group: a third deploy queued at once cancels the waiting one.

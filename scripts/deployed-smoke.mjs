@@ -43,8 +43,8 @@ const faults = new Set();
 /**
  * Runs a check within its own time limit, again after a quick failure if `attempts`
  * allow. What it throws is never printed: it can quote a reply. A check that needs
- * Wanderlog is the release's fault only when a tool crashed: anything else may be
- * Wanderlog's, which the previous image would meet too.
+ * Wanderlog is never taken as the release's fault: the failure may be Wanderlog's,
+ * which the previous image would meet too.
  * @param {string} name
  * @param {{ seconds: number, wanderlog?: boolean, attempts?: number }} options
  * @param {() => Promise<void>} run
@@ -56,19 +56,16 @@ async function check(name, { seconds, wanderlog = false, attempts = ATTEMPTS }, 
     return false;
   }
   checkDeadline = Math.min(deadline, Date.now() + (limitMs ?? seconds * 1000));
-  let crashed = false;
   for (let attempt = 1; attempt <= attempts && Date.now() < checkDeadline; attempt++) {
     try {
       await run();
       console.log(`PASS ${name}`);
       return true;
-    } catch (error) {
-      // What runTool answers to anything that is not one of the server's own errors
-      crashed ||= error instanceof Error && error.message.startsWith("Unexpected error:");
+    } catch {
       if (attempt < attempts) await sleep(Math.min(retryMs, remaining()));
     }
   }
-  faults.add(wanderlog && !crashed ? "Wanderlog" : "release");
+  faults.add(wanderlog ? "Wanderlog" : "release");
   console.log(`FAIL ${name}`);
   return false;
 }

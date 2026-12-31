@@ -235,20 +235,20 @@ function smoke(tools) {
 
   // Twice: exec itself can fail on a machine that has only just started
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const all = machines();
-    const id = (all.find((one) => one.state === "started") ?? all[0])?.id ?? "";
-    const result = spawnSync(
-      "flyctl",
-      ["machine", "exec", id, command, "--app", app, "--timeout", "90", "--json"],
-      {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "inherit"],
-        timeout: EXEC_MS,
-        killSignal: "SIGKILL",
-      },
-    );
     let reply;
     try {
+      const all = machines();
+      const id = (all.find((one) => one.state === "started") ?? all[0])?.id ?? "";
+      const result = spawnSync(
+        "flyctl",
+        ["machine", "exec", id, command, "--app", app, "--timeout", "90", "--json"],
+        {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "inherit"],
+          timeout: EXEC_MS,
+          killSignal: "SIGKILL",
+        },
+      );
       // fly exits 0 even when the command fails, and leaves out fields that are empty or 0
       reply = /** @type {{ stdout?: string, exit_code?: number }} */ (parseJson(result.stdout));
     } catch {

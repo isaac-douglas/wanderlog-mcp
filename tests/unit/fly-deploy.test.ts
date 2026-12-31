@@ -32,6 +32,8 @@ interface State {
   /** What the --config file of each rollback held */
   configs: unknown[];
   listExit?: number;
+  /** `listExit` from the first deploy on */
+  listExitAfterDeploy?: number;
   /** What each `flyctl machine exec` in turn prints; the last repeats */
   execs: string[];
 }
@@ -54,6 +56,7 @@ if (args[1] === "exec") {
   process.stdout.write(JSON.stringify({ env: { A: "${SECRET}" } }));
 } else {
   const next = state.deploys.shift();
+  state.listExit = state.listExitAfterDeploy ?? state.listExit;
   exit = next.exit;
   hang = next.hang === true;
   state.version = next.version;
@@ -295,6 +298,14 @@ describe("fly-deploy", () => {
     expect(code).toBe(1);
     expect(output).toContain("the smoke test did not run");
     expect(execCalls()).toHaveLength(2);
+    expect(deploys()).toHaveLength(1);
+  });
+
+  it("keeps the release when the machines cannot be listed for the smoke test", async () => {
+    const { code, output } = await deploy({ deploys: [good], listExitAfterDeploy: 1 });
+    expect(code).toBe(1);
+    expect(output).toContain("the smoke test did not run");
+    expect(execCalls()).toEqual([]);
     expect(deploys()).toHaveLength(1);
   });
 
