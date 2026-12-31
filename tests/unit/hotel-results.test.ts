@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  aggregateFacets,
   buildSearchBody,
+  projectOffer,
   findHotels,
   searchHotels,
   type SearchHotelsArgs,
@@ -365,5 +367,60 @@ describe("parts Wanderlog leaves out", () => {
 
     expect(text).toContain("2 offers whose score has no known scale were left out.");
     expect(text).toContain("2 offers are priced only in another currency than USD");
+  });
+});
+
+describe("one deal", () => {
+  const deal = (more: Partial<LodgingPriceRate>) =>
+    must(projectOffer(hotel("A", [rate(90, more)])).deals[0]);
+
+  it("is marked down by the share below the struck price only", () => {
+    expect(deal({ nightlyStrikethrough: 120 }).discount).toBe(0.25);
+    expect(deal({ nightlyStrikethrough: 90 }).discount).toBe(0);
+    expect(deal({ nightlyStrikethrough: null }).discount).toBe(0);
+    expect(deal({ amount: null as never, nightlyStrikethrough: 120 }).discount).toBe(0);
+  });
+
+  it("keeps the total's own currency", () => {
+    expect(deal({ total: { amount: 1.234, currencyCode: "EUR" } }).total).toEqual({
+      amount: 1.23,
+      currency: "EUR",
+      before_taxes: false,
+    });
+  });
+
+  it("compares in the wanted currency where any rate is in it", () => {
+    const offer = hotel("A", [rate(5, { currencyCode: "EUR" }), rate(10), rate(12)]);
+
+    expect(projectOffer(offer, "USD")).toMatchObject({ price_min: 10, price_max: 12 });
+    expect(projectOffer(offer, "GBP")).toMatchObject({ price_min: 5, currency: "EUR" });
+  });
+});
+
+describe("what is said of other currencies and missing prices", () => {
+  it("says nothing of other currencies where price plays no part", async () => {
+    expect((await context(PRICES).find()).other_currency).toBe(0);
+  });
+
+  it("says no price on the line of an offer without deals", async () => {
+    expect(await context([hotel("Bare", [])]).text()).toContain("1. Bare · at 1,2 · no price");
+  });
+});
+
+describe("buckets and facet order", () => {
+  it("buckets the wanted currency only", () => {
+    expect(aggregateFacets(PRICES, "EUR").price_buckets.filter((b) => b.count > 0)).toEqual([
+      { min: 1, max: null, count: 1 },
+    ]);
+  });
+
+  it("keeps the order of the other lists", async () => {
+    const world = context([
+      hotel("A", [rate(1, { site: "kayak" })]),
+      hotel("B", [rate(1)]),
+      hotel("C", [rate(1)]),
+    ]);
+
+    expect(await world.text()).toContain("sources: kayak (1), google (2)");
   });
 });

@@ -229,11 +229,6 @@ export function buildSearchBody(
   };
 }
 
-/** Amounts compare only within one currency. */
-function oneCurrency(rates: LodgingPriceRate[]): boolean {
-  return new Set(rates.map((r) => r.currencyCode)).size <= 1;
-}
-
 function ratesOf(offer: LodgingOffer): LodgingPriceRate[] {
   if (offer.priceRates && offer.priceRates.length > 0) return offer.priceRates;
   return offer.priceRate ? [offer.priceRate] : [];
@@ -248,8 +243,8 @@ const cents = (amount: number) => Math.round(amount * 100) / 100;
 function dealOf(rate: LodgingPriceRate): HotelDeal {
   const price = hasAmount(rate) ? cents(rate.amount) : null;
   const struck = rate.nightlyStrikethrough;
-  const before = typeof struck === "number" ? struck : struck?.amount;
-  const total = rate.total?.amount;
+  const before = typeof struck === "number" ? struck : (struck?.amount ?? 0);
+  const { amount: total, currencyCode: totalCurrency } = rate.total ?? {};
   const per = { nightly: "night", monthly: "month" } as const;
   return {
     vendor: rate.site,
@@ -260,11 +255,11 @@ function dealOf(rate: LodgingPriceRate): HotelDeal {
       typeof total === "number"
         ? {
             amount: cents(total),
-            currency: rate.total?.currencyCode ?? rate.currencyCode,
+            currency: totalCurrency ?? rate.currencyCode,
             before_taxes: rate.isTotalBeforeTaxes ?? false,
           }
         : null,
-    discount: price !== null && before && before > price ? (before - price) / before : 0,
+    discount: price !== null && before > price ? (before - price) / before : 0,
     url: absoluteUrl(rate.bookingUrl),
     free_cancellation: rate.hasFreeCancellation ?? false,
     member_deal: rate.hasMemberDeal ?? false,
@@ -334,26 +329,15 @@ function quartileBuckets(prices: number[]): HotelPriceBucket[] {
     [q2, q3],
     [q3, null],
   ];
-  return ranges.map(([lo, hi], idx, all) => {
-    if (idx === all.length - 1) {
-      return {
-        min: lo,
-        max: hi,
-        count: prices.filter((p) => p >= lo).length,
-      };
-    }
-    return {
-      min: lo,
-      max: hi,
-      count: prices.filter((p) => {
-        if (hi === null) return p >= lo;
-        return p >= lo && p < hi;
-      }).length,
-    };
-  });
+  // The last range has no upper end
+  return ranges.map(([lo, hi]) => ({
+    min: lo,
+    max: hi,
+    count: prices.filter((p) => p >= lo && (hi === null || p < hi)).length,
+  }));
 }
 
-export function aggregateFacets(offers: LodgingOffer[], currency?: string): HotelAvailableFilters {
+export function aggregateFacets(offers: LodgingOffer[], currency: string): HotelAvailableFilters {
   const hotelClasses: Record<string, number> = {};
   const amenities: Record<string, number> = {};
   const lodgingTypes: Record<string, number> = {};
@@ -374,13 +358,11 @@ export function aggregateFacets(offers: LodgingOffer[], currency?: string): Hote
     for (const site of sitesInThisOffer) inc(sources, site);
   }
 
-  // Each offer's lowest, as price_range and the price sorts go by
-  const inBuckets = (rate: LodgingPriceRate) =>
-    hasAmount(rate) && (currency === undefined || (rate.currencyCode || currency) === currency);
+  // Each offer's lowest in the one currency, as price_range and the price sorts go by
   const lowestPrices = offers.flatMap((offer) => {
     const amounts = ratesOf(offer)
-      .filter(inBuckets)
-      .map((r) => cents(r.amount));
+      .filter((rate) => hasAmount(rate) && (rate.currencyCode || currency) === currency)
+      .map((rate) => cents(rate.amount));
     return amounts.length > 0 ? [Math.min(...amounts)] : [];
   });
 
@@ -390,10 +372,7 @@ export function aggregateFacets(offers: LodgingOffer[], currency?: string): Hote
     lodging_types: lodgingTypes,
     accommodation_types: accommodationTypes,
     sources,
-    // Buckets of amounts in different currencies would mean nothing
-    price_buckets: oneCurrency(offers.flatMap(ratesOf).filter(inBuckets))
-      ? quartileBuckets(lowestPrices)
-      : [],
+    price_buckets: quartileBuckets(lowestPrices),
   };
 }
 

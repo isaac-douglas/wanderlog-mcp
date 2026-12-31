@@ -47,11 +47,22 @@ describe("isGenericQuery", () => {
     "hiking trail",
     "coffee near the hotel",
     "best view in town",
+    "Best view",
+    "ski  rental",
+    "beaches",
+    "churches near me",
+    "museum",
+    "Park",
+    "vegan restaurant",
+    "ice cream",
+    "zoo",
+    "thai food",
+    "  coffee ",
   ])("takes %s for a kind of place", (query) => {
     expect(isGenericQuery(query)).toBe(true);
   });
 
-  it.each(["Coffee Lab", "Time Out Market", "Senso-ji", "Pizza Hut", ""])(
+  it.each(["Coffee Lab", "Time Out Market", "Senso-ji", "Pizza Hut", "Esbar", ""])(
     "takes %s for a name",
     (query) => {
       expect(isGenericQuery(query)).toBe(false);
@@ -125,6 +136,22 @@ describe("a place with neither address nor position", () => {
     const world = setup([], [{ placeId: "p", name: "Nowhere", latitude: 1 }]);
 
     expect(await world.search("pizza")).toEqual(success("1. Nowhere"));
+  });
+});
+
+describe("the distance to a place", () => {
+  it("is measured over the globe", async () => {
+    const far = { placeId: "p", name: "Far", latitude: 48.7, longitude: 0.9 };
+
+    expect(await setup([], [far]).search("pizza")).toEqual(
+      success("1. Far — 1369.6 km from the trip's centre"),
+    );
+  });
+
+  it("is left out with only a longitude", async () => {
+    const half = { placeId: "p", name: "Half", longitude: 1 };
+
+    expect(await setup([], [half]).search("pizza")).toEqual(success("1. Half"));
   });
 });
 

@@ -139,7 +139,7 @@ function suggestionOf(
     description: place.name,
     structured_formatting: {
       main_text: place.name,
-      ...(where === undefined ? {} : { secondary_text: where }),
+      secondary_text: where ?? "",
     },
   };
 }

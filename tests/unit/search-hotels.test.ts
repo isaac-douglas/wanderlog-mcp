@@ -236,7 +236,7 @@ describe("aggregateFacets", () => {
         rates: [{ amount: 50, site: "Airbnb" }],
       }),
     ];
-    const f = aggregateFacets(offers);
+    const f = aggregateFacets(offers, "USD");
     expect(f.hotel_classes).toEqual({ "4": 2, "5": 1 });
     expect(f.amenities).toEqual({ pool: 2, wifi: 2, gym: 1 });
     expect(f.lodging_types).toEqual({ hotel: 2, hostel: 1 });
@@ -251,7 +251,7 @@ describe("aggregateFacets", () => {
     const offers: LodgingOffer[] = Array.from({ length: 8 }, (_, i) =>
       offerWith({ rates: [{ amount: (i + 1) * 100, site: "Google" }] }),
     );
-    const f = aggregateFacets(offers);
+    const f = aggregateFacets(offers, "USD");
     expect(f.price_buckets).toHaveLength(4);
     expect(f.price_buckets[0]?.min).toBe(100);
     expect(f.price_buckets[3]?.max).toBeNull();
@@ -260,7 +260,7 @@ describe("aggregateFacets", () => {
   });
 
   it("returns an empty/zero-valued facets shape for an empty offer list", () => {
-    const f = aggregateFacets([]);
+    const f = aggregateFacets([], "USD");
     expect(f.hotel_classes).toEqual({});
     expect(f.amenities).toEqual({});
     expect(f.lodging_types).toEqual({});
@@ -959,7 +959,7 @@ describe("offer projection edges", () => {
       lodging_type: null,
       accommodation_type: null,
     });
-    expect(aggregateFacets([offer]).sources).toEqual({ Google: 1 });
+    expect(aggregateFacets([offer], "USD").sources).toEqual({ Google: 1 });
   });
 
   it("links the first of two equally cheap deals", () => {
@@ -1001,7 +1001,7 @@ describe("offer projection edges", () => {
 
 describe("facets", () => {
   it("counts nothing for a property that reports nothing", () => {
-    expect(aggregateFacets([bare("x")])).toEqual({
+    expect(aggregateFacets([bare("x")], "USD")).toEqual({
       hotel_classes: {},
       amenities: {},
       lodging_types: {},
@@ -1018,11 +1018,10 @@ describe("price buckets", () => {
 
   it("splits unsorted prices at the quartiles", () => {
     // Offers with no price must not take up places in the ranking
-    const f = aggregateFacets([
-      bare("none"),
-      ...priced([80, 10, 50, 30, 70, 20, 60, 40]),
-      bare("none either"),
-    ]);
+    const f = aggregateFacets(
+      [bare("none"), ...priced([80, 10, 50, 30, 70, 20, 60, 40]), bare("none either")],
+      "INR",
+    );
 
     expect(f.price_buckets).toEqual([
       { min: 10, max: 30, count: 2 },
@@ -1033,10 +1032,10 @@ describe("price buckets", () => {
   });
 
   it("buckets only the offers that have a price, taken from either rate field", () => {
-    const f = aggregateFacets([
-      bare("none"),
-      bare("single", { priceRates: [], priceRate: rate(40, "Google") }),
-    ]);
+    const f = aggregateFacets(
+      [bare("none"), bare("single", { priceRates: [], priceRate: rate(40, "Google") })],
+      "INR",
+    );
 
     expect(f.sources).toEqual({ Google: 1 });
     expect(f.price_buckets).toEqual([
@@ -1052,7 +1051,7 @@ describe("price buckets", () => {
       '{"amount":null,"currencyCode":"USD","site":"G","bookingUrl":"u"}',
     ) as ReturnType<typeof rate>;
 
-    expect(aggregateFacets([bare("x", { priceRate: wire })]).price_buckets).toEqual([]);
+    expect(aggregateFacets([bare("x", { priceRate: wire })], "USD").price_buckets).toEqual([]);
   });
 });
 
