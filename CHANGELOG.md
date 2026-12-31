@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.1](https://github.com/isaac-douglas/wanderlog-mcp/compare/v0.5.0...v0.5.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* do not take a state for the city named before it ([b3d9fd2](https://github.com/isaac-douglas/wanderlog-mcp/commit/b3d9fd28e664c103e84985b9ba115c563a9f43f6))
+* rank thin ratings last, and keep what a failed search part had found ([2c7024d](https://github.com/isaac-douglas/wanderlog-mcp/commit/2c7024d2bd7b8610ef4ec8b4c95205d968bd63e6))
+
 ## [0.5.0](https://github.com/isaac-douglas/wanderlog-mcp/compare/v0.4.0...v0.5.0) (2026-12-31)
 
 
