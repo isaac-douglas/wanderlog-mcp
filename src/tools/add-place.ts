@@ -2,9 +2,10 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import { fold, holdsWords, normalize, withoutArticle } from "../resolvers/booking.js";
 import { resolveDay } from "../resolvers/day.js";
 import { NOTE_MARKDOWN_HINT, richTextEdit, toDelta } from "../rich-text.js";
-import type { Block, PlaceData, RichText } from "../types.js";
+import type { Block, PlaceData, PlaceSuggestion, RichText } from "../types.js";
 import {
   buildNoteReplaceDelta,
   buildPlaceBlock,
@@ -33,7 +34,7 @@ export const addPlaceInputSchema = {
     .min(1)
     .optional()
     .describe(
-      "Name of the place to add. Examples: 'Sensō-ji', 'a ramen place in Shinjuku', 'Louvre'. Will be matched against Google Places near the trip's destination; if multiple match, the top result is used. Required unless 'place_id' is provided.",
+      "Name of the place to add. Examples: 'Sensō-ji', 'a ramen place in Shinjuku', 'Louvre'. Will be matched against Google Places near the trip's destination by name, and the top result used. Where only a wider search finds it, it is added if one result is called just that, else the candidates come back. Required unless 'place_id' is provided.",
     ),
   place_id: z
     .string()
@@ -115,6 +116,63 @@ interface Args {
   position?: string | undefined;
 }
 
+const nameOf = (found: PlaceSuggestion) =>
+  found.structured_formatting?.main_text ?? found.description;
+
+const SEARCH_RADIUS_METERS = 15000;
+
+/**
+ * The text search's one place called what was asked for, since this writes: else its
+ * candidates are refused with, and nothing where it has none.
+ */
+async function calledSo(
+  ctx: AppContext,
+  query: string,
+  center: { lat: number; lng: number },
+): Promise<string | undefined> {
+  const places = await ctx.rest.searchPlacesByText({
+    query,
+    latitude: center.lat,
+    longitude: center.lng,
+    radiusMeters: SEARCH_RADIUS_METERS,
+  });
+  const loose = (text: string) => withoutArticle(normalize(fold(text)));
+  const [match, ...others] = places.filter((each) => loose(each.name) === loose(query));
+  if (match && others.length === 0) return match.placeId;
+  if (places.length === 0) return undefined;
+  const lines = places.slice(0, 8).map((each, i) => {
+    const address = each.formattedAddress ?? each.formatted_address ?? each.vicinity;
+    const named = [each.name, address].filter(Boolean).join(", ");
+    return `  ${String(i + 1)}. ${oneLine(named)} (place_id ${oneLine(each.placeId)})`;
+  });
+  throw new WanderlogValidationError(
+    `No place is clearly called "${query}", so nothing was added:\n${lines.join("\n")}`,
+    "Call again with the place_id of the one you mean.",
+  );
+}
+
+/**
+ * Refuses a name typed without accents that fits, as well as the first result, one spelled with
+ * them: "pho" is Pho 24 as written and Phở Thìn as meant. A result called just that is meant.
+ */
+function refuseLookAlikes(query: string, found: PlaceSuggestion[]): void {
+  const loose = (text: string) => normalize(fold(text));
+  const wanted = loose(query);
+  if (wanted !== normalize(query) || found.some((each) => loose(nameOf(each)) === wanted)) return;
+  const fits = found.filter((each) => holdsWords(loose(nameOf(each)), wanted));
+  const asTyped = fits.filter((each) => holdsWords(normalize(nameOf(each)), wanted));
+  const [top] = found;
+  if (!top || !fits.includes(top) || asTyped.length === 0 || asTyped.length === fits.length) return;
+  const lines = fits.map(
+    (each, i) =>
+      `  ${String(i + 1)}. ${oneLine(each.description)} (place_id ${oneLine(each.place_id)})`,
+  );
+  throw new WanderlogValidationError(
+    `Several places match "${query}", so nothing was added:\n${lines.join("\n")}`,
+    "Call again with the place_id of the one you mean.",
+  );
+}
+
 export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult> {
   return runTool(async () => {
     validateTimeInputs(args.start_time, args.end_time);
@@ -140,10 +198,12 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         input: query,
         sessionToken: crypto.randomUUID(),
         location: { latitude: center.lat, longitude: center.lng },
-        radius: 15000,
+        radius: SEARCH_RADIUS_METERS,
       });
       const [topPrediction] = predictions;
-      if (topPrediction === undefined) {
+      refuseLookAlikes(query, predictions);
+      const placeId = topPrediction?.place_id ?? (await calledSo(ctx, query, center));
+      if (placeId === undefined) {
         throw new WanderlogError(
           `No place found matching "${query}" near ${titleText(entry.snapshot.title)}`,
           "place_not_found",
@@ -156,7 +216,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
           },
         );
       }
-      detail = await ctx.rest.getPlaceDetails(topPrediction.place_id);
+      detail = await ctx.rest.getPlaceDetails(placeId);
     }
     const imageKeys = await ctx.rest.getPlacePhotos(detail);
 

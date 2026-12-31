@@ -17,7 +17,14 @@ import type { RestClient } from "../transport/rest.js";
 import { WanderlogError, WanderlogValidationError, isPassingFailure } from "../errors.js";
 import { configuredCurrency, requireDate } from "./shared.js";
 import { absoluteUrl } from "../links.js";
-import { compareOffers, matches, ratingOf, type HotelSort } from "./hotel-results.js";
+import {
+  compareOffers,
+  matches,
+  ratingOf,
+  type HotelSort,
+  amountOf,
+  markdown,
+} from "./hotel-results.js";
 import { counted } from "../formatters/trip-summary.js";
 import { nonEmpty, oneLine, defined } from "../guards.js";
 import { rankGeos } from "../resolvers/geo.js";
@@ -72,7 +79,9 @@ export const searchHotelsInputSchema = {
   price_range: z
     .tuple([z.number().min(0), z.number().min(0)])
     .optional()
-    .describe("[min, max] for an offer's lowest price, in the response currency."),
+    .describe(
+      "[min, max] for an offer's lowest price per room per night, in the response currency.",
+    ),
   hotel_classes: z
     .array(z.number().int().min(1).max(5))
     .optional()
@@ -211,11 +220,13 @@ export function buildSearchBody(
     roomCount: args.room_count ?? 1,
     childrenAges: args.children_ages ?? [],
     // The website has no descending or deals order: offers are ordered here
-    sortBy: args.sort_by?.startsWith("price") ? "lowestToHighest" : "ratings",
+    sortBy: args.sort_by === "price_low_to_high" ? "lowestToHighest" : "ratings",
     sources: args.sources,
     filters: {
-      // Applied here, on everything found
-      priceRange: null,
+      // Sent since a search is capped, and applied here as well
+      priceRange: args.price_range
+        ? { minPrice: args.price_range[0], maxPrice: args.price_range[1] }
+        : null,
       hotelClasses: args.hotel_classes ?? null,
       minGuestRating: args.min_guest_rating ?? null,
       propertyTypes: {
@@ -247,7 +258,29 @@ function hasAmount(rate: LodgingPriceRate): boolean {
 
 const cents = (amount: number) => Math.round(amount * 100) / 100;
 
-function dealOf(rate: LodgingPriceRate): HotelDeal {
+/** The nights and rooms a total is for. */
+interface Stay {
+  nights: number;
+  rooms: number;
+}
+
+const ONE_NIGHT: Stay = { nights: 1, rooms: 1 };
+
+function stayOf(args: ReturnType<typeof validateArgs>): Stay {
+  const nights = (Date.parse(args.check_out) - Date.parse(args.check_in)) / 86_400_000;
+  return { nights, rooms: args.room_count };
+}
+
+/** A night for one room of a monthly rate: its total is for all of both. */
+function nightlyOf(rate: LodgingPriceRate, stay: Stay): number | null {
+  const { amount, currencyCode } = rate.total ?? {};
+  if (typeof amount !== "number" || (currencyCode ?? rate.currencyCode) !== rate.currencyCode) {
+    return null;
+  }
+  return cents(amount / stay.nights / stay.rooms);
+}
+
+function dealOf(rate: LodgingPriceRate, stay: Stay): HotelDeal {
   const price = hasAmount(rate) ? cents(rate.amount) : null;
   const struck = rate.nightlyStrikethrough;
   const before = typeof struck === "number" ? struck : (struck?.amount ?? 0);
@@ -258,6 +291,7 @@ function dealOf(rate: LodgingPriceRate): HotelDeal {
     price,
     currency: rate.currencyCode,
     per: rate.frequency === "nightly" || rate.frequency === "monthly" ? per[rate.frequency] : null,
+    ...(rate.frequency === "monthly" ? { nightly: nightlyOf(rate, stay) } : {}),
     total:
       typeof total === "number"
         ? {
@@ -275,21 +309,25 @@ function dealOf(rate: LodgingPriceRate): HotelDeal {
 
 /** The deals priced in one currency: `wanted` if any is, else the first price's. */
 function comparable(deals: HotelDeal[], wanted: string | undefined): HotelDeal[] {
-  const priced = deals.filter((d) => d.price !== null);
+  const priced = deals.filter((d) => amountOf(d) !== null);
   const currency = priced.some((d) => d.currency === wanted) ? wanted : priced[0]?.currency;
   return priced.filter((d) => d.currency === currency);
 }
 
 /** The first of the cheapest, so that a tie goes by Wanderlog's order. */
 function cheapest(deals: HotelDeal[]): HotelDeal | undefined {
-  return [...deals].sort((a, b) => defined(a.price) - defined(b.price))[0];
+  return [...deals].sort((a, b) => defined(amountOf(a)) - defined(amountOf(b)))[0];
 }
 
-export function projectOffer(offer: LodgingOffer, currency?: string): HotelOffer {
-  const deals = ratesOf(offer).map(dealOf);
+export function projectOffer(
+  offer: LodgingOffer,
+  currency?: string,
+  stay: Stay = ONE_NIGHT,
+): HotelOffer {
+  const deals = ratesOf(offer).map((rate) => dealOf(rate, stay));
   const compared = comparable(deals, currency);
   const primary = cheapest(compared) ?? deals[0];
-  const prices = compared.map((d) => defined(d.price));
+  const prices = compared.map((d) => defined(amountOf(d)));
   const { rating, scale, score } = ratingOf(offer.lodging);
   const thumbnail = offer.lodging.images?.[0]?.thumbnailUrl;
   // Wanderlog returns amenities as objects {name, category}; surface the name strings.
@@ -344,7 +382,11 @@ function quartileBuckets(prices: number[]): HotelPriceBucket[] {
   }));
 }
 
-export function aggregateFacets(offers: LodgingOffer[], currency: string): HotelAvailableFilters {
+export function aggregateFacets(
+  offers: LodgingOffer[],
+  currency: string,
+  stay: Stay = ONE_NIGHT,
+): HotelAvailableFilters {
   const hotelClasses: Record<string, number> = {};
   const amenities: Record<string, number> = {};
   const lodgingTypes: Record<string, number> = {};
@@ -368,8 +410,11 @@ export function aggregateFacets(offers: LodgingOffer[], currency: string): Hotel
   // Each offer's lowest in the one currency, as price_range and the price sorts go by
   const lowestPrices = offers.flatMap((offer) => {
     const amounts = ratesOf(offer)
-      .filter((rate) => hasAmount(rate) && (rate.currencyCode || currency) === currency)
-      .map((rate) => cents(rate.amount));
+      .map((rate) => dealOf(rate, stay))
+      .flatMap((deal) => {
+        const amount = (deal.currency || currency) === currency ? amountOf(deal) : null;
+        return amount === null ? [] : [amount];
+      });
     return amounts.length > 0 ? [Math.min(...amounts)] : [];
   });
 
@@ -675,8 +720,8 @@ async function searchLodgings(
   say: Say,
   late: Late,
 ): Promise<Searched> {
-  const pages = (keep?: Late) => {
-    const body = buildSearchBody(args, geo);
+  const pages = (keep?: Late, asked = args) => {
+    const body = buildSearchBody(asked, geo);
     return pollSearch({
       fetchPage: () => ctx.rest.searchLodgings(body),
       sleep: defaultSleep,
@@ -701,7 +746,9 @@ async function searchLodgings(
   };
 
   // Prices come in the account's preference, so a search shows what that is
-  const asSet = await pages().catch((err: unknown) => {
+  // No band yet: it would be read in the old currency
+  const unbanded = { ...args, price_range: undefined };
+  const asSet = await pages(undefined, unbanded).catch((err: unknown) => {
     if (!late(err)) throw err;
     throw outOfTime(
       "Nothing was changed. Try again, or leave out currency to see prices in the saved one.",
@@ -709,7 +756,7 @@ async function searchLodgings(
   });
   if (asSet.complete && asSet.offers.length === 0) return asSet;
   const was = asSet.complete ? agreedCurrency(asSet.offers) : undefined;
-  if (was === wanted) return asSet;
+  if (was === wanted) return args.price_range ? inWanted(search()) : asSet;
   // Not sure enough to set back, but worth telling: the user can
   const before = asSet.complete ? undefined : soleCurrency(asSet.offers);
   const seen = before === wanted ? undefined : before;
@@ -735,7 +782,8 @@ export async function findHotels(
 
   const currency =
     norm.currency ?? offers.flatMap(ratesOf).find((r) => r.currencyCode)?.currencyCode ?? fallback;
-  const all = offers.map((raw) => ({ raw, offer: projectOffer(raw, currency) }));
+  const stay = stayOf(norm);
+  const all = offers.map((raw) => ({ raw, offer: projectOffer(raw, currency, stay) }));
   const kept = all.filter(({ offer }) => matches(offer, norm, currency));
   const order = compareOffers(norm.sort_by, currency);
   const sorted = kept.map(({ offer }) => offer).sort(order);
@@ -744,6 +792,7 @@ export async function findHotels(
   const facets = aggregateFacets(
     (kept.length > 0 ? kept : all).map(({ raw }) => raw),
     currency,
+    stay,
   );
   const unknownScale = !norm.min_guest_rating
     ? 0
@@ -784,38 +833,41 @@ function geoLabel({ name, state, country, geo_id }: HotelGeo): string {
   return oneLine(`${[name, state, country].filter(Boolean).join(", ")} (geo_id ${String(geo_id)})`);
 }
 
-function priceText(deal: HotelDeal, fallback: string): string {
+function priceText(deal: HotelDeal, fallback: string, rooms: number): string {
   if (deal.price === null) return "no price";
-  const basis = deal.per === null ? "" : `/${deal.per}`;
+  const several = rooms > 1;
+  const basis = `${deal.per === null ? "" : `/${deal.per}`}${several ? " per room" : ""}`;
   const total = deal.total
-    ? ` (total ${nonEmpty(deal.total.currency) ?? fallback} ${String(deal.total.amount)}${deal.total.before_taxes ? " before taxes" : ""})`
+    ? ` (total ${nonEmpty(deal.total.currency) ?? fallback} ${String(deal.total.amount)}${deal.total.before_taxes ? " before taxes" : ""}${several ? " for all rooms" : ""})`
     : "";
   return `${nonEmpty(deal.currency) ?? fallback} ${String(deal.price)}${basis}${total}`;
 }
 
-function formatDeal(deal: HotelDeal, fallback: string): string {
+function formatDeal(deal: HotelDeal, fallback: string, rooms: number): string {
   const perks = [
     deal.free_cancellation ? "free cancellation" : "",
     deal.member_deal ? "member deal" : "",
   ].filter(Boolean);
   const extra = perks.length > 0 ? ` (${perks.join(", ")})` : "";
   const link = deal.url === null ? "" : `: ${deal.url}`;
-  return `${deal.vendor} ${priceText(deal, fallback)}${extra}${link}`;
+  return `${deal.vendor} ${priceText(deal, fallback, rooms)}${extra}${link}`;
 }
 
 /** Cheapest first where every price is there and in one currency, else as they came. */
 function inOrder(deals: HotelDeal[]): HotelDeal[] {
   const allCompare =
-    deals.every((d) => d.price !== null) && new Set(deals.map((d) => d.currency)).size <= 1;
-  return allCompare ? [...deals].sort((a, b) => defined(a.price) - defined(b.price)) : deals;
+    deals.every((d) => amountOf(d) !== null) && new Set(deals.map((d) => d.currency)).size <= 1;
+  return allCompare
+    ? [...deals].sort((a, b) => defined(amountOf(a)) - defined(amountOf(b)))
+    : deals;
 }
 
 /** The cheapest offer in `currency`, its link, and how many other vendors there are. */
-function bestDeal(deals: HotelDeal[], currency: string): string[] {
+function bestDeal(deals: HotelDeal[], currency: string, rooms: number): string[] {
   const best = cheapest(comparable(deals, currency)) ?? deals[0];
   if (!best) return ["no price"];
   const others = new Set(deals.map((d) => d.vendor).filter((v) => v !== best.vendor)).size;
-  const line = formatDeal(best, currency);
+  const line = formatDeal(best, currency, rooms);
   return others > 0 ? [line, `+${counted(others, "other vendor")} (detailed lists all)`] : [line];
 }
 
@@ -826,10 +878,15 @@ function ratingText({ rating, rating_scale, rating_count }: HotelOffer): string 
   return `rated ${String(rating)}${scale}${reviews}`;
 }
 
-function formatOffer(offer: HotelOffer, currency: string, detailed: boolean): string {
+function formatOffer(
+  offer: HotelOffer,
+  currency: string,
+  detailed: boolean,
+  rooms: number,
+): string {
   const { lat, lng } = offer.location;
   const head = [offer.name, ratingText(offer), `at ${String(lat)},${String(lng)}`].filter(Boolean);
-  if (!detailed) return oneLine([...head, ...bestDeal(offer.deals, currency)].join(" · "));
+  if (!detailed) return oneLine([...head, ...bestDeal(offer.deals, currency, rooms)].join(" · "));
   const lines = [oneLine(head.join(" · "))];
   const more = (line: string) => lines.push(`   ${oneLine(line)}`);
   const kind = [
@@ -841,7 +898,7 @@ function formatOffer(offer: HotelOffer, currency: string, detailed: boolean): st
   if (offer.amenities.length > 0) more(`Amenities: ${offer.amenities.join(", ")}`);
   if (offer.thumbnail) more(`Photo: ${offer.thumbnail}`);
   if (offer.deals.length === 0) more("no price");
-  for (const deal of inOrder(offer.deals)) more(`- ${formatDeal(deal, currency)}`);
+  for (const deal of inOrder(offer.deals)) more(`- ${formatDeal(deal, currency, rooms)}`);
   return lines.join("\n");
 }
 
@@ -886,13 +943,14 @@ function formatHotels(result: HotelSearchResult, args: SearchHotelsArgs): string
   const unfinished = complete
     ? ""
     : " (Wanderlog had not finished searching: asking again may find more)";
-  const matching =
+  // A search is capped, so these are never said to be all there are
+  const counts =
     total_results < found_results
-      ? ` matching the filters (Wanderlog found ${String(found_results)})`
-      : "";
+      ? `${counted(total_results, "offer")} matching the filters, of the ${String(found_results)} Wanderlog sent`
+      : `${counted(total_results, "offer")} Wanderlog sent`;
   const head = [
     `${geoLabel(result.geo)} · ${args.check_in} → ${args.check_out}`,
-    `${String(result.returned)} of ${counted(total_results, "offer")}${matching}${unfinished}`,
+    `${String(result.returned)} of ${counts}${unfinished}`,
   ];
   if (alternative_geos.length > 0) {
     head.push(`Other matches for that name: ${alternative_geos.map(geoLabel).join("; ")}`);
@@ -915,7 +973,17 @@ function formatHotels(result: HotelSearchResult, args: SearchHotelsArgs): string
   }
 
   const detailed = args.response_format === "detailed";
-  const listed = offers.map((o, i) => `${String(i + 1)}. ${formatOffer(o, currency, detailed)}`);
+  const untaxed = offers.some((offer) =>
+    offer.deals.some((deal) => deal.price !== null && !deal.total?.before_taxes),
+  );
+  if (untaxed) head.push("Taxes not stated unless a total says before taxes.");
+  const [first] = offers;
+  if (args.sort_by === "deals" && first && markdown(first) === 0) {
+    head.push("No offer is marked down, so they are in Wanderlog's order.");
+  }
+  const listed = offers.map(
+    (o, i) => `${String(i + 1)}. ${formatOffer(o, currency, detailed, args.room_count ?? 1)}`,
+  );
   const facets = formatFacets(
     result.available_filters,
     oneLine(currency),

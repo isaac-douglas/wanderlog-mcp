@@ -45,7 +45,7 @@ export function retryAdvice(
   const counted = (of: string) => candidates.map((_, i) => `${ordinalLabel(i + 1)} ${of}`);
 
   const paid = candidates.map((c) => (hasExpense(trip, c.block) ? " [has a linked expense]" : ""));
-  const inOrder = counted(ref);
+  const inOrder = counted(ref.replace(/^(?:the|my) /i, ""));
   if (candidates.every((c, i) => reaches(String(inOrder[i]), c))) {
     return { notes: paid, advice: null };
   }

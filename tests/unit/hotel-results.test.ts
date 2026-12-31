@@ -69,7 +69,7 @@ describe("the request sent to Wanderlog", () => {
     ["ratings", "ratings"],
     ["deals", "ratings"],
     ["price_low_to_high", "lowestToHighest"],
-    ["price_high_to_low", "lowestToHighest"],
+    ["price_high_to_low", "ratings"],
   ] as const)("asks for %s as the website's %s", (sort_by, sent) => {
     expect(body({ sort_by }).sortBy).toBe(sent);
   });
@@ -80,8 +80,8 @@ describe("the request sent to Wanderlog", () => {
     );
   });
 
-  it("sends no price band, which is applied here", () => {
-    expect(body({ price_range: [1, 2] }).filters?.priceRange).toBeNull();
+  it("sends the price band in the website's form", () => {
+    expect(body({ price_range: [1, 2] }).filters?.priceRange).toEqual({ minPrice: 1, maxPrice: 2 });
   });
 });
 
@@ -135,7 +135,7 @@ describe("price_range", () => {
   it("shows the filters of everything found when nothing matches", async () => {
     const text = await context(PRICES).text({ price_range: [1000, 2000] });
 
-    expect(text).toContain("0 of 0 offers matching the filters (Wanderlog found 6)");
+    expect(text).toContain("0 of 0 offers matching the filters, of the 6 Wanderlog sent");
     expect(text).toContain("Filters for everything found (offers with each):");
     expect(text).toContain("price_range, in USD:");
   });

@@ -255,7 +255,9 @@ describe("a later poll that fails", () => {
     const result = await later(error);
 
     expect(result.isError).toBe(false);
-    expect(result.text).toContain("1 of 1 offer (Wanderlog had not finished searching");
+    expect(result.text).toContain(
+      "1 of 1 offer Wanderlog sent (Wanderlog had not finished searching",
+    );
     expect(result.text).toContain("Kept");
   });
 

@@ -165,8 +165,17 @@ export function refuseNoName(
  * A `trip` cut down to one section still reads days and known names from the `whole` one.
  */
 export function findPlaceRefs(trip: TripPlan, ref: string, whole = trip): PlaceRefMatch[] {
-  const written = findAsWritten(trip, ref, whole);
-  return written.length > 0 ? written : findFolded(trip, ref, whole, findAsWritten);
+  const either = (words: string) => {
+    const written = findAsWritten(trip, words, whole);
+    return written.length > 0 ? written : findFolded(trip, words, whole, findAsWritten);
+  };
+  const found = either(ref);
+  if (found.length > 0) return found;
+  // "the Louvre" means Louvre, where nothing is called that with its article. A kind word keeps
+  // it: "the car" is not the Car Museum
+  const phrase = splitCompound(whole, ref)?.left ?? normalize(ref);
+  if (KINDS.some(([words]) => words.includes(phrase))) return found;
+  return either(ref.trim().replace(/^the /i, ""));
 }
 
 function findAsWritten(trip: TripPlan, ref: string, whole: TripPlan): PlaceRefMatch[] {
@@ -239,7 +248,7 @@ const listOf = ({ date, heading }: Section) =>
  * inside a word: "market" may mean "Supermarket Pingo", and may mean a note about the
  * market. A note or checklist that says an ordinal phrase whole ("first aid") is meant.
  */
-export function refuseInsideAWord(trip: TripPlan, ref: string): void {
+export function refuseInsideAWord(trip: TripPlan, ref: string, takesNotes = false): void {
   const phrase = withoutArticle(splitCompound(trip, ref)?.left ?? normalize(ref));
   const ordinal = parseOrdinal(phrase);
   const target = ordinal?.rest ?? phrase;
@@ -255,9 +264,16 @@ export function refuseInsideAWord(trip: TripPlan, ref: string): void {
   const inside = matchNames(trip, (name) => loose(name).includes(loose(target)));
   if (inside.length === 0) return;
   const held = inside.map((m) => `${blockName(m.block)} (${listOf(m.section)})`).join(", ");
+  const says = startingAWord(target);
+  const [worded] = takesNotes
+    ? matchBlocks(trip, (block) => !isPlaceBlock(block) && words(block).some(says))
+    : [];
+  const orWords = worded
+    ? `, or "${worded.block.type}: ${target}" for what a ${worded.block.type} says`
+    : "";
   throw new WanderlogValidationError(
     `"${target}" is only inside: ${held}, so nothing was changed.`,
-    "Call again with the full name of the one you mean.",
+    `Call again with the full name of the one you mean${orWords}.`,
   );
 }
 

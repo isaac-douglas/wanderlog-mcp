@@ -79,7 +79,7 @@ describe("buildSearchBody", () => {
     expect(body.childrenAges).toEqual([4, 9]);
     expect(body.sortBy).toBe("lowestToHighest");
     expect(body.sources).toEqual(["expedia"]);
-    expect(body.filters?.priceRange).toBeNull();
+    expect(body.filters?.priceRange).toEqual({ minPrice: 50, maxPrice: 500 });
     expect(body.filters?.hotelClasses).toEqual([4, 5]);
     expect(body.filters?.minGuestRating).toBe(8);
     expect(body.filters?.propertyTypes?.lodgingTypes).toEqual(["hotel"]);
@@ -679,9 +679,9 @@ describe("searchHotels (handler)", () => {
 
     expect(detailed).toEqual(expect.arrayContaining(detail));
     expect(concise).toEqual([
-      ...detailed.slice(0, 3),
+      ...detailed.slice(0, 4),
       "1. Hotel Pattaya · at 0,0 · Google USD 100: u",
-      ...detailed.slice(3 + detail.length + 2),
+      ...detailed.slice(4 + detail.length + 2),
     ]);
   });
 });
@@ -1160,9 +1160,10 @@ describe("search_hotels as the assistant reads it", () => {
       success(
         [
           "Pattaya, Thailand (geo_id 80) · 2026-06-01 → 2026-06-03",
-          "1 of 1 offer matching the filters (Wanderlog found 2)",
+          "1 of 1 offer matching the filters, of the 2 Wanderlog sent",
           "Other matches for that name: Pattaya Bay (geo_id 81); Pattani (geo_id 82)",
           "Filters applied: min_guest_rating 0; hotel_classes 4, 5",
+          "Taxes not stated unless a total says before taxes.",
           "",
           "1. Sea 2. View · rated 4.5/5 (1 review) · at 1.5,2 · expedia EUR 100 (free cancellation, member deal): https://e · +1 other vendor (detailed lists all)",
           "",
@@ -1245,7 +1246,7 @@ describe("search_hotels as the assistant reads it", () => {
       success(
         [
           "Pattaya, Thailand (geo_id 80) · 2026-06-01 → 2026-06-03",
-          "0 of 0 offers (Wanderlog had not finished searching: asking again may find more)",
+          "0 of 0 offers Wanderlog sent (Wanderlog had not finished searching: asking again may find more)",
           "Other matches for that name: Pattaya Bay (geo_id 81); Pattani (geo_id 82)",
           "",
           SET,
@@ -1748,13 +1749,13 @@ describe("search_hotels in a currency the account is not set to", () => {
   });
   const nothingPriced = () => Promise.resolve(priced(undefined));
 
-  it("sends no price band, and searches once when the currency already fits", async () => {
+  it("sends the price band only once the currency is known to fit", async () => {
     const { ctx, bodies, log } = account();
 
     await searched(ctx, { currency: "USD", price_range: [1, 2] });
 
-    expect(log).toEqual(["search in USD"]);
-    expect(bodies.map((b) => b.filters?.priceRange)).toEqual([null]);
+    expect(log).toEqual(["search in USD", "search in USD"]);
+    expect(bodies.map((b) => b.filters?.priceRange)).toEqual([null, { minPrice: 1, maxPrice: 2 }]);
   });
 
   const LATE =
@@ -1839,7 +1840,9 @@ describe("search_hotels in a currency the account is not set to", () => {
     const result = reply(await done);
 
     expect(result.isError).toBe(false);
-    expect(result.text).toContain("2 of 2 offers (Wanderlog had not finished searching");
+    expect(result.text).toContain(
+      "2 of 2 offers Wanderlog sent (Wanderlog had not finished searching",
+    );
     expect(log).toEqual(calls);
   });
 
