@@ -10,6 +10,8 @@ const IDLE_TRIP_MS = 10 * 60_000;
 const TIMED_OUT = Symbol("timed out");
 /** Waits before asking again for a snapshot that came back older than one we know of. */
 const OLD_COPY_RETRY_DELAYS_MS = [250, 750];
+/** A handshake or a subscribe left unanswered: nothing but the request to read has gone out. */
+const UNANSWERED_CODES = new Set(["ws_timeout", "subscribe_timeout"]);
 
 export interface CacheEntry {
   snapshot: TripPlan;
@@ -137,21 +139,29 @@ export class TripCache {
     this.versions.set(tripKey, Math.max(version, this.versions.get(tripKey) ?? 0));
   }
 
+  /** Subscribes, going to a new connection up to `retries` times where one does not answer. */
+  private async subscribe(tripKey: string, retries: number) {
+    for (let retried = 0; ; retried++) {
+      const client = this.pool.get(tripKey);
+      try {
+        return { client, snapshot: await client.subscribe(), retried };
+      } catch (err) {
+        this.pool.evict(tripKey, client);
+        const unanswered = err instanceof WanderlogError && UNANSWERED_CODES.has(err.code);
+        if (!unanswered || retried >= retries) throw err;
+      }
+    }
+  }
+
   /**
    * A subscribed client and its snapshot. Wanderlog can serve a copy older than what it has
    * already acknowledged, so such a one is asked for again, a bounded number of times. The
    * last is used even so, and said so: edits sent for it are transformed, and it beats nothing.
    */
-  private async subscribeCurrent(tripKey: string) {
+  private async subscribeCurrent(tripKey: string, retries: number) {
     for (let attempt = 0; ; attempt++) {
-      const client = this.pool.get(tripKey);
-      let snapshot: TripPlan;
-      try {
-        snapshot = await client.subscribe();
-      } catch (err) {
-        this.pool.evict(tripKey, client);
-        throw err;
-      }
+      const { client, snapshot, retried } = await this.subscribe(tripKey, retries);
+      retries -= retried;
       if (client.version >= (this.versions.get(tripKey) ?? 0)) return { client, snapshot };
       const delay = OLD_COPY_RETRY_DELAYS_MS[attempt];
       if (delay === undefined) {
@@ -170,7 +180,8 @@ export class TripCache {
     // WebSocket snapshot doesn't include — we store them for search biasing.
     const geos = knownGeos ?? (await this.rest.getTripWithResources(tripKey)).geos;
 
-    const { client, snapshot } = await this.subscribeCurrent(tripKey);
+    // Only a refresh knows the geos, and its caller tries it twice itself
+    const { client, snapshot } = await this.subscribeCurrent(tripKey, knownGeos ? 0 : 1);
     try {
       const remoteOpListener = (ops: Json0Op[], version: number) => {
         const current = this.entries.get(tripKey);

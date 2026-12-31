@@ -22,8 +22,14 @@ Observed on a throwaway trip; causes are inferred. Paths are under src/.
 
 Fixed on baseline: #6 (add/edit flight; shows "? (KBV)"), #7, #16, #19, #20. Not reproduced: #10 (10/10 cold reads, 1.0-1.9 s; one cold annotate took 10 s), #18.
 
+- #10: an unanswered handshake or subscribe is tried once more on a new connection (`TripCache`), before anything of a write is sent. A refresh after a send is not (`write-check.ts` already tries it twice). Never reproduced live. No time limit covers a whole call: two silent tries take 20 to 40 s.
+
 Still open:
 
+- #8: the gaps log says the website can pin a custom place, its bundles show none (see "From the website's code"). Unsettled: look on the site.
+- #6: a flight gets airline and airport names only where the trip already uses those codes
+- #11: nothing in `src` writes "[Omitted long context line]", so it is probably the MCP client's. The concise view cuts long notes and says so
+- #14-16: how the website shows links and edits made here is not seen, nor what its own edits send; no tool returns or takes item ids
 - #2 nothing known marks which list was the default once it is renamed, so adds that name no list take an unnamed one only if it is the trip's one list, and are refused otherwise (`findPlacesToVisitSection`). Look in a live trip for a field that tells it apart. Two lists sharing a heading cannot be told apart by any tool
 - edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
 - edit_note line breaks all end like the first changed line, so replacing across a list of mixed kinds (bulleted, then numbered) gives later new lines the first kind (rich-text.ts `replaceInDelta`)

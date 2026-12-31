@@ -135,6 +135,9 @@ export class FakeWanderlog {
   private fetchHolds: Promise<void>[] = [];
   private fetchLimits = 0;
   private subscribeLimits = 0;
+  private readonly silences = { hs: 0, s: 0 };
+  /** How many handshakes and subscribes have been left without an answer. */
+  unanswered = 0;
   /**
    * Refuse to commit a resent op twice, as ShareDB does by its `src` and `seq`. Not observed of
    * Wanderlog, so tests of what a client does without it turn this off.
@@ -439,6 +442,11 @@ export class FakeWanderlog {
 
   // ---- ShareDB ------------------------------------------------------------
 
+  /** Leaves the next `count` handshakes ("hs") or subscribes ("s") without any answer. */
+  leaveUnanswered(frame: "hs" | "s", count: number): void {
+    this.silences[frame] += count;
+  }
+
   private accept(ws: WebSocket, tripKey: string, authorized: boolean): void {
     const session = `session-${String(++this.sessions)}`;
     const state = { tripKey, subscribed: false };
@@ -470,7 +478,10 @@ export class FakeWanderlog {
       }
       if (!greeted) return void this.problems.push(`frame before init ${rawText(raw)}`);
       queue = queue.then(async () => {
-        if (frame.a === "hs") {
+        if ((frame.a === "hs" || frame.a === "s") && this.silences[frame.a] > 0) {
+          this.silences[frame.a]--;
+          this.unanswered++;
+        } else if (frame.a === "hs") {
           send({ a: "hs", ...hello });
         } else if (frame.a === "s") {
           const trip = frame.d === undefined ? undefined : this.trips.get(frame.d);
