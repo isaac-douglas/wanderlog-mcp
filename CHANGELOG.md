@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0](https://github.com/isaac-douglas/wanderlog-mcp/compare/v0.4.0...v0.5.0) (2026-12-31)
+
+
+### Features
+
+* **http:** add a single-user mode behind an access key ([652ab5f](https://github.com/isaac-douglas/wanderlog-mcp/commit/652ab5f998f193a8466bbde0dce60d92b49c5ba3))
+
+
+### Bug Fixes
+
+* **deps:** update ws to 8.23.4 for four security advisories ([0971440](https://github.com/isaac-douglas/wanderlog-mcp/commit/0971440472b9985cb867aeb658ddc1d94b073547))
+* **http:** answer other methods 405, take 1 MB bodies, restart on Fly ([6f965c1](https://github.com/isaac-douglas/wanderlog-mcp/commit/6f965c10c178d46977bc627b69b0a0e1b45e2b49))
+* stop serving old trips over a connection that died silently ([9ff8033](https://github.com/isaac-douglas/wanderlog-mcp/commit/9ff8033aac5ab12b5f47057b9388d80af41ecd47))
+
 ## [0.4.0](https://github.com/isaac-douglas/wanderlog-mcp/compare/v0.3.1...v0.4.0) (2026-12-26)
 
 
