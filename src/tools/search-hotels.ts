@@ -18,6 +18,7 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { configuredCurrency, requireDate } from "./shared.js";
 import { counted } from "../formatters/trip-summary.js";
 import { nonEmpty, oneLine, defined } from "../guards.js";
+import { rankGeos } from "../resolvers/geo.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -110,8 +111,8 @@ export const searchHotelsInputSchema = {
 export const searchHotelsDescription = `
 Searches Wanderlog's hotel aggregator (airbnb, expedia, google, kayak) for a destination and
 dates. Returns ranked offers with each vendor's price and link, and the filters that would narrow
-them. Give exactly one of destination or geo_id; for a destination name the most popular match is
-used and up to 2 others are listed.
+them. Give exactly one of destination or geo_id; for a destination name an exact name match is used, else the most
+popular, and up to 2 others are listed.
 
 Passing currency gets prices in it. If the currency preference of the Wanderlog login differs, it
 is switched for the search and then set back. Where the old one can't be told (fewer than two
@@ -359,7 +360,7 @@ export async function resolveGeo(
   }
   const destination = defined(args.destination);
   const candidates = await ctx.rest.geoAutocomplete(destination);
-  const ranked = [...candidates].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+  const ranked = rankGeos(candidates, destination);
   const [top] = ranked;
   if (top === undefined) {
     throw new WanderlogError(`No geo found matching "${destination}"`, "destination_not_found", {
