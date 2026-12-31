@@ -38,7 +38,7 @@ export function amountOf(deal: HotelDeal): number | null {
 }
 
 /** The offer's lowest price, if it has one in `currency`. */
-function comparablePrice(offer: HotelOffer, currency: string): number | null {
+export function comparablePrice(offer: HotelOffer, currency: string): number | null {
   return (offer.currency || currency) === currency ? offer.price_min : null;
 }
 

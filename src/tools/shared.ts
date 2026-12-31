@@ -1,6 +1,7 @@
 import { quoted } from "./tool-result.js";
 import type { AppContext } from "../context.js";
 import type { CacheEntry } from "../cache/trip-cache.js";
+import { requestSignal } from "../cancellation.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { type DaySection, resolveDay } from "../resolvers/day.js";
@@ -50,6 +51,38 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
   return next;
 }
 
+/** A connection that could not be had, which the next one in line would only wait for again. */
+const UNREACHED = new Set([
+  "ws_timeout",
+  "subscribe_timeout",
+  "ws_closed",
+  "ws_error",
+  "ws_upgrade_failed",
+  "network",
+]);
+
+/** How many writes have been asked for, and per trip the last failure to connect. */
+let asked = 0;
+const unreached = new Map<string, { asked: number; error: WanderlogError }>();
+
+/**
+ * The entry for the write that was `turn`th to be asked for. One already waiting when the
+ * connection failed gets that failure too: MCP clients give up after 60 s, which a few full
+ * waits in a row pass.
+ */
+async function entryFor(ctx: AppContext, tripKey: string, turn: number): Promise<CacheEntry> {
+  const failed = unreached.get(tripKey);
+  if (failed && turn <= failed.asked) throw failed.error;
+  try {
+    return await ctx.tripCache.getEntry(tripKey);
+  } catch (error) {
+    if (error instanceof WanderlogError && UNREACHED.has(error.code)) {
+      unreached.set(tripKey, { asked, error });
+    }
+    throw error;
+  }
+}
+
 /**
  * Run a mutation transaction against a fresh cache entry while holding the
  * per-trip lock. The callback resolves targets and constructs paths from the
@@ -67,19 +100,27 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
  * - A callback that throws after a submit succeeded invalidates it too: whatever it noticed, the
  *   cached copy is not to be trusted.
  * - Failures before the op was processed, and callback errors before any write, leave it intact.
+ * - Nothing is sent for a request given up before the first send, as its caller may try again.
  */
 export async function submitOp<T>(
   ctx: AppContext,
   tripKey: string,
   mutate: (entry: CacheEntry, submit: (ops: Json0Op[]) => Promise<void>) => Promise<T> | T,
 ): Promise<T> {
+  const turn = ++asked;
   return withSubmitLock(tripKey, async () => {
-    const entry = await ctx.tripCache.getEntry(tripKey);
+    const entry = await entryFor(ctx, tripKey, turn);
     // Once for the call: a tool checks its result after all its steps
     entry.othersChanged = false;
     const link = { client: ctx.pool.get(tripKey) };
     const sent: { landed?: boolean } = {};
     const submit = async (ops: Json0Op[]): Promise<void> => {
+      if (!sent.landed && requestSignal.getStore()?.aborted) {
+        throw new WanderlogError(
+          "The request was cancelled before anything was sent, so nothing was changed.",
+          "cancelled",
+        );
+      }
       try {
         await checkedSubmit(ctx, tripKey, entry, link, ops);
         sent.landed = true;

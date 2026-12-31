@@ -26,6 +26,7 @@ import { quoted, runTool, type ToolResult } from "./tool-result.js";
 import { Added } from "./added.js";
 import { defined, oneLine, titleText } from "../guards.js";
 import { blockInsertion, POSITION_HELP } from "./items.js";
+import { kilometresBetween } from "./search-places.js";
 
 export const addPlaceInputSchema = {
   trip_key: z.string().min(1).describe("The trip to add to."),
@@ -34,7 +35,7 @@ export const addPlaceInputSchema = {
     .min(1)
     .optional()
     .describe(
-      "Name of the place to add. Examples: 'Sensō-ji', 'a ramen place in Shinjuku', 'Louvre'. Will be matched against Google Places near the trip's destination by name, and the top result used. Where only a wider search finds it, it is added if one result is called just that, else the candidates come back. Required unless 'place_id' is provided.",
+      "Name of the place to add. Examples: 'Sensō-ji', 'a ramen place in Shinjuku', 'Louvre'. Will be matched against Google Places near the trip's destination by name, and the top result used. Where only a wider search finds it, it is added if one result is called just that and is within 50 km of the trip, else the candidates come back. Required unless 'place_id' is provided.",
     ),
   place_id: z
     .string()
@@ -120,10 +121,12 @@ const nameOf = (found: PlaceSuggestion) =>
   found.structured_formatting?.main_text ?? found.description;
 
 const SEARCH_RADIUS_METERS = 15000;
+/** The text search only leans towards the trip, so it can answer from another city. */
+const NEAR_KM = 50;
 
 /**
- * The text search's one place called what was asked for, since this writes: else its
- * candidates are refused with, and nothing where it has none.
+ * The text search's one place near the trip called what was asked for, since this writes:
+ * else its candidates are refused with, and nothing where it has none.
  */
 async function calledSo(
   ctx: AppContext,
@@ -138,7 +141,10 @@ async function calledSo(
   });
   const loose = (text: string) => withoutArticle(normalize(fold(text)));
   const [match, ...others] = places.filter((each) => loose(each.name) === loose(query));
-  if (match && others.length === 0) return match.placeId;
+  if (match && others.length === 0) {
+    const km = Math.round(kilometresBetween(center, match) ?? Infinity);
+    if (km <= NEAR_KM) return match.placeId;
+  }
   if (places.length === 0) return undefined;
   const lines = places.slice(0, 8).map((each, i) => {
     const address = each.formattedAddress ?? each.formatted_address ?? each.vicinity;
@@ -146,23 +152,29 @@ async function calledSo(
     return `  ${String(i + 1)}. ${oneLine(named)} (place_id ${oneLine(each.placeId)})`;
   });
   throw new WanderlogValidationError(
-    `No place is clearly called "${query}", so nothing was added:\n${lines.join("\n")}`,
+    `No place is clearly called "${query}" near the trip, so nothing was added:\n${lines.join("\n")}`,
     "Call again with the place_id of the one you mean.",
   );
 }
 
 /**
- * Refuses a name typed without accents that fits, as well as the first result, one spelled with
- * them: "pho" is Pho 24 as written and Phở Thìn as meant. A result called just that is meant.
+ * The result a name means: one called just that, else the first. Refuses a name typed without accents that fits, as well as the first result, one spelled with
+ * them: "pho" is Pho 24 as written and Phở Thìn as meant.
  */
-function refuseLookAlikes(query: string, found: PlaceSuggestion[]): void {
+function meantBy(query: string, found: PlaceSuggestion[]): PlaceSuggestion | undefined {
   const loose = (text: string) => normalize(fold(text));
   const wanted = loose(query);
-  if (wanted !== normalize(query) || found.some((each) => loose(nameOf(each)) === wanted)) return;
+  const [top] = found;
+  if (wanted !== normalize(query)) return top;
+  const exact =
+    found.find((each) => normalize(nameOf(each)) === wanted) ??
+    found.find((each) => loose(nameOf(each)) === wanted);
+  if (exact) return exact;
   const fits = found.filter((each) => holdsWords(loose(nameOf(each)), wanted));
   const asTyped = fits.filter((each) => holdsWords(normalize(nameOf(each)), wanted));
-  const [top] = found;
-  if (!top || !fits.includes(top) || asTyped.length === 0 || asTyped.length === fits.length) return;
+  if (!top || !fits.includes(top) || asTyped.length === 0 || asTyped.length === fits.length) {
+    return top;
+  }
   const lines = fits.map(
     (each, i) =>
       `  ${String(i + 1)}. ${oneLine(each.description)} (place_id ${oneLine(each.place_id)})`,
@@ -183,6 +195,7 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
     const entry = await ctx.tripCache.getEntry(args.trip_key);
 
     let detail: PlaceData;
+    let fromTextSearch = false;
     if (args.place_id) {
       detail = await ctx.rest.getPlaceDetails(args.place_id);
     } else {
@@ -200,9 +213,9 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         location: { latitude: center.lat, longitude: center.lng },
         radius: SEARCH_RADIUS_METERS,
       });
-      const [topPrediction] = predictions;
-      refuseLookAlikes(query, predictions);
-      const placeId = topPrediction?.place_id ?? (await calledSo(ctx, query, center));
+      const meant = meantBy(query, predictions);
+      fromTextSearch = !meant;
+      const placeId = meant?.place_id ?? (await calledSo(ctx, query, center));
       if (placeId === undefined) {
         throw new WanderlogError(
           `No place found matching "${query}" near ${titleText(entry.snapshot.title)}`,
@@ -335,9 +348,14 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
       };
     });
 
-    const added = args.display_name
-      ? `${args.display_name} (Google's "${oneLine(detail.name)}", ${oneLine(detail.formatted_address ?? "no address")})`
-      : oneLine(detail.name);
+    const address = oneLine(detail.formatted_address ?? "no address");
+    let added = oneLine(detail.name);
+    if (args.display_name) {
+      added = `${args.display_name} (Google's "${added}", ${address})`;
+    } else if (fromTextSearch) {
+      // The one thing that tells this from a namesake
+      added = `${added} (${address})`;
+    }
     const parts = [`Added ${added} to ${mutation.labelList} in "${mutation.tripTitle}".`];
     if (args.start_time || args.end_time) {
       parts.push(`Scheduled: ${describeTimes(args.start_time, args.end_time)}.`);

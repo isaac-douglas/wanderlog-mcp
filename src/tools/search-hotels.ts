@@ -18,6 +18,7 @@ import { WanderlogError, WanderlogValidationError, isPassingFailure } from "../e
 import { configuredCurrency, requireDate } from "./shared.js";
 import { absoluteUrl } from "../links.js";
 import {
+  comparablePrice,
   compareOffers,
   matches,
   ratingOf,
@@ -477,6 +478,32 @@ export async function resolveGeo(
 }
 
 const POLL_INTERVAL_MS = 800;
+/** The share of a banded reply's prices outside the band that shows it was read otherwise. */
+const STRAY_SHARE = 0.05;
+
+/**
+ * Whether Wanderlog read the band in `currency`, which is not known to be how it reads one:
+ * read in another, it drops offers that nothing here can bring back.
+ */
+function bandHeld(
+  offers: LodgingOffer[],
+  band: [number, number],
+  currency: string,
+  stay: Stay,
+): boolean {
+  const priced = offers
+    .map((raw) => projectOffer(raw, currency, stay))
+    .filter((offer) => comparablePrice(offer, currency) !== null);
+  const inside = priced.filter((offer) => matches(offer, { price_range: band }, currency)).length;
+  return inside > 0 && priced.length - inside <= priced.length * STRAY_SHARE;
+}
+
+/** Both searches' offers, one of each lodging. */
+function merged(first: LodgingOffer[], second: LodgingOffer[]): LodgingOffer[] {
+  const key = ({ lodging }: LodgingOffer) => JSON.stringify(lodging.id);
+  const seen = new Set(first.map(key));
+  return [...first, ...second.filter((offer) => !seen.has(key(offer)))];
+}
 
 export async function pollSearch(opts: {
   fetchPage: () => Promise<LodgingSearchResponse>;
@@ -708,7 +735,10 @@ async function withPreference<T>(
   }
 }
 
-type Searched = Awaited<ReturnType<typeof pollSearch>>;
+type Searched = Awaited<ReturnType<typeof pollSearch>> & {
+  /** A price band was asked for, and no search sent it. */
+  bandUnsent?: true;
+};
 
 /** A search is read to its end: offers are filtered and ordered here, and prices decide a write. */
 const MAX_RETRIES = 10;
@@ -730,9 +760,45 @@ async function searchLodgings(
     });
   };
   // What a result's search has found when it runs out of time or a poll fails is still a result
-  const search = () => pages((err) => late(err) || isPassingFailure(err));
+  const passing = (err: unknown) => late(err) || isPassingFailure(err);
+  const search = () => pages(passing);
   const wanted = args.currency;
-  if (wanted === undefined) return search();
+  const band = args.price_range;
+
+  /**
+   * The search with the band, which `unbanded`, a search without one in the same currency,
+   * can only add to. Where the band was not read as meant, one without it is made. A search
+   * that fails leaves what the other found, as unfinished.
+   */
+  const banded = async (unbanded?: Searched): Promise<Searched> => {
+    if (!band) return search();
+    let found: Searched;
+    try {
+      found = await search();
+    } catch (err) {
+      if (!unbanded || !passing(err)) throw err;
+      return { offers: unbanded.offers, complete: false };
+    }
+    // With no priced offer the name matches none, and the band has not held
+    const currency =
+      wanted ?? String(found.offers.flatMap(ratesOf).find((r) => r.currencyCode)?.currencyCode);
+    const held = bandHeld(found.offers, band, currency, stayOf(args));
+    let other = unbanded;
+    if (!held && !other?.complete) {
+      try {
+        other = await pages(passing, { ...args, price_range: undefined });
+      } catch (err) {
+        if (!passing(err)) throw err;
+        return { offers: merged(found.offers, other?.offers ?? []), complete: false };
+      }
+    }
+    if (!other) return found;
+    return {
+      offers: merged(found.offers, other.offers),
+      complete: held ? found.complete : other.complete,
+    };
+  };
+  if (wanted === undefined) return banded();
 
   /** The search itself, checked against what was asked for. */
   const inWanted = async (found: Promise<Searched>) => {
@@ -754,13 +820,14 @@ async function searchLodgings(
       "Nothing was changed. Try again, or leave out currency to see prices in the saved one.",
     );
   });
-  if (asSet.complete && asSet.offers.length === 0) return asSet;
+  if (asSet.complete && asSet.offers.length === 0) return { ...asSet, bandUnsent: true };
   const was = asSet.complete ? agreedCurrency(asSet.offers) : undefined;
-  if (was === wanted) return args.price_range ? inWanted(search()) : asSet;
+  const inHand = soleCurrency(asSet.offers) === wanted ? asSet : undefined;
+  if (was === wanted) return band ? inWanted(banded(inHand)) : asSet;
   // Not sure enough to set back, but worth telling: the user can
   const before = asSet.complete ? undefined : soleCurrency(asSet.offers);
   const seen = before === wanted ? undefined : before;
-  return withPreference(ctx, { wanted, was, seen }, () => inWanted(search()), say);
+  return withPreference(ctx, { wanted, was, seen }, () => inWanted(banded(inHand)), say);
 }
 
 export async function findHotels(
@@ -772,13 +839,15 @@ export async function findHotels(
   const norm = { ...valid, currency: valid.currency?.toUpperCase() };
   // Passing `currency` can change the account, so it is not offered as the remedy
   const fallback = norm.currency ?? configuredCurrency(ctx, "Correct that setting.");
-  const { geo, alternative_geos, offers, complete } = await withDeadline(async (late) => {
-    const place = await resolveGeo(ctx, norm);
-    const found = await inTurn(String(ctx.userId), norm.currency !== undefined, () =>
-      searchLodgings(ctx, norm, place.geo, say, late),
-    );
-    return { ...place, ...found };
-  });
+  const { geo, alternative_geos, offers, complete, bandUnsent } = await withDeadline(
+    async (late) => {
+      const place = await resolveGeo(ctx, norm);
+      const found = await inTurn(String(ctx.userId), norm.currency !== undefined, () =>
+        searchLodgings(ctx, norm, place.geo, say, late),
+      );
+      return { ...place, ...found };
+    },
+  );
 
   const currency =
     norm.currency ?? offers.flatMap(ratesOf).find((r) => r.currencyCode)?.currencyCode ?? fallback;
@@ -810,6 +879,7 @@ export async function findHotels(
     applied_filters: given(norm, CHECKED),
     passed_filters: given(norm, PASSED),
     unknown_scale_left_out: unknownScale,
+    band_sent: norm.price_range !== undefined && !bandUnsent,
     other_currency: priceMatters
       ? all.filter(({ offer }) => (offer.currency || currency) !== currency).length
       : 0,
@@ -959,6 +1029,11 @@ function formatHotels(result: HotelSearchResult, args: SearchHotelsArgs): string
   if (applied) head.push(`Filters applied: ${applied}`);
   const passed = filterList(result.passed_filters);
   if (passed) head.push(`Asked of Wanderlog, not checked here: ${passed}`);
+  if (total_results === 0 && result.band_sent) {
+    head.push(
+      "price_range was also sent to Wanderlog, and it is not confirmed which currency Wanderlog reads it in.",
+    );
+  }
   const unknown = result.unknown_scale_left_out;
   if (unknown > 0) {
     head.push(

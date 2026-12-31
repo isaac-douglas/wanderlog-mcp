@@ -170,12 +170,22 @@ export function findPlaceRefs(trip: TripPlan, ref: string, whole = trip): PlaceR
     return written.length > 0 ? written : findFolded(trip, words, whole, findAsWritten);
   };
   const found = either(ref);
-  if (found.length > 0) return found;
-  // "the Louvre" means Louvre, where nothing is called that with its article. A kind word keeps
-  // it: "the car" is not the Car Museum
+  // "the Louvre" means Louvre, where nothing is called that with its article: a name that only
+  // holds the words may not be meant. A kind word keeps it: "the car" is not the Car Museum
+  const loose = (text: string) => normalize(fold(text));
   const phrase = splitCompound(whole, ref)?.left ?? normalize(ref);
-  if (KINDS.some(([words]) => words.includes(phrase))) return found;
-  return either(ref.trim().replace(/^the /i, ""));
+  if (
+    KINDS.some(([words]) => words.includes(phrase)) ||
+    found.some((m) => isPlaceBlock(m.block) && loose(writtenName(m.block)) === loose(phrase))
+  ) {
+    return found;
+  }
+  const bare = either(ref.trim().replace(/^the /i, ""));
+  const isIn = (list: PlaceRefMatch[]) => (m: PlaceRefMatch) =>
+    list.some((f) => f.sectionIndex === m.sectionIndex && f.blockIndex === m.blockIndex);
+  // In the order found, which an ordinal goes by
+  if (bare.every(isIn(found))) return found;
+  return matchBlocks(trip, () => true).filter(isIn([...found, ...bare]));
 }
 
 function findAsWritten(trip: TripPlan, ref: string, whole: TripPlan): PlaceRefMatch[] {

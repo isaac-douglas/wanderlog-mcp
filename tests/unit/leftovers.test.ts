@@ -424,7 +424,7 @@ describe("add_place where name completion finds nothing", () => {
     expect(result.added).toEqual([]);
     expect(result.submitted).toEqual([]);
     expect(result.text).toContain(
-      `No place is clearly called "${query}", so nothing was added:\n  1. ${must(results[0]).name}, 1 Rua Nova (place_id a)\n  2. ${must(results[1]).name} (place_id b)`,
+      `No place is clearly called "${query}" near the trip, so nothing was added:\n  1. ${must(results[0]).name}, 1 Rua Nova (place_id a)\n  2. ${must(results[1]).name} (place_id b)`,
     );
     expect(result.text).toContain("Call again with the place_id of the one you mean.");
   });
