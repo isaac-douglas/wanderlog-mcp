@@ -549,8 +549,6 @@ export interface HotelSearchResult {
   passed_filters: Record<string, unknown>;
   unknown_scale_left_out: number;
   other_currency: number;
-  /** A price band was sent to Wanderlog. */
-  band_sent: boolean;
   available_filters: HotelAvailableFilters;
   offers: HotelOffer[];
 }
