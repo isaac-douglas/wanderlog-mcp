@@ -77,9 +77,9 @@ describe("buildSearchBody", () => {
       GEO,
     );
     expect(body.childrenAges).toEqual([4, 9]);
-    expect(body.sortBy).toBe("price_low_to_high");
+    expect(body.sortBy).toBe("lowestToHighest");
     expect(body.sources).toEqual(["expedia"]);
-    expect(body.filters?.priceRange).toEqual([50, 500]);
+    expect(body.filters?.priceRange).toBeNull();
     expect(body.filters?.hotelClasses).toEqual([4, 5]);
     expect(body.filters?.minGuestRating).toBe(8);
     expect(body.filters?.propertyTypes?.lodgingTypes).toEqual(["hotel"]);
@@ -236,7 +236,7 @@ describe("aggregateFacets", () => {
         rates: [{ amount: 50, site: "Airbnb" }],
       }),
     ];
-    const f = aggregateFacets(offers);
+    const f = aggregateFacets(offers, "USD");
     expect(f.hotel_classes).toEqual({ "4": 2, "5": 1 });
     expect(f.amenities).toEqual({ pool: 2, wifi: 2, gym: 1 });
     expect(f.lodging_types).toEqual({ hotel: 2, hostel: 1 });
@@ -251,7 +251,7 @@ describe("aggregateFacets", () => {
     const offers: LodgingOffer[] = Array.from({ length: 8 }, (_, i) =>
       offerWith({ rates: [{ amount: (i + 1) * 100, site: "Google" }] }),
     );
-    const f = aggregateFacets(offers);
+    const f = aggregateFacets(offers, "USD");
     expect(f.price_buckets).toHaveLength(4);
     expect(f.price_buckets[0]?.min).toBe(100);
     expect(f.price_buckets[3]?.max).toBeNull();
@@ -260,7 +260,7 @@ describe("aggregateFacets", () => {
   });
 
   it("returns an empty/zero-valued facets shape for an empty offer list", () => {
-    const f = aggregateFacets([]);
+    const f = aggregateFacets([], "USD");
     expect(f.hotel_classes).toEqual({});
     expect(f.amenities).toEqual({});
     expect(f.lodging_types).toEqual({});
@@ -286,7 +286,7 @@ function fakeCtx(overrides: Partial<AppContext["rest"]> = {}): AppContext {
 }
 
 describe("resolveGeo", () => {
-  it("auto-picks highest-popularity candidate and returns top 2 as alternatives", async () => {
+  it("auto-picks the exact, then most popular, candidate and lists 2 alternatives", async () => {
     const { resolveGeo } = await import("../../src/tools/search-hotels.ts");
     const ctx = fakeCtx({
       geoAutocomplete: () =>
@@ -315,7 +315,7 @@ describe("resolveGeo", () => {
     expect(result.geo.geo_id).toBe(2);
     expect(result.geo.country).toBe("Thailand");
     expect(result.geo.bounds).toEqual([1, 2, 3, 4]);
-    expect(result.alternative_geos.map((g: { geo_id: number }) => g.geo_id)).toEqual([3, 1]);
+    expect(result.alternative_geos.map((g: { geo_id: number }) => g.geo_id)).toEqual([1, 3]);
   });
 
   it("throws destination_not_found when geoAutocomplete returns []", async () => {
@@ -371,32 +371,12 @@ describe("pollSearch", () => {
           offers: [makeOffer("A")],
         });
       },
-      limit: 10,
       maxRetries: 3,
       sleep: () => Promise.resolve(undefined),
     });
     expect(calls).toBe(1);
     expect(result.complete).toBe(true);
     expect(result.offers).toHaveLength(1);
-  });
-
-  it("stops early when offers.length >= limit even if incomplete", async () => {
-    let calls = 0;
-    const result = await pollSearch({
-      fetchPage: () => {
-        calls++;
-        return Promise.resolve({
-          isComplete: false,
-          offers: [makeOffer("A"), makeOffer("B"), makeOffer("C")],
-        });
-      },
-      limit: 2,
-      maxRetries: 3,
-      sleep: () => Promise.resolve(undefined),
-    });
-    expect(calls).toBe(1);
-    expect(result.complete).toBe(false);
-    expect(result.offers).toHaveLength(3);
   });
 
   it("polls up to maxRetries then returns complete:false", async () => {
@@ -409,7 +389,6 @@ describe("pollSearch", () => {
           offers: [makeOffer("A")],
         });
       },
-      limit: 10,
       maxRetries: 3,
       sleep: () => Promise.resolve(undefined),
     });
@@ -699,7 +678,11 @@ describe("searchHotels (handler)", () => {
     const concise = await lines();
 
     expect(detailed).toEqual(expect.arrayContaining(detail));
-    expect(concise).toEqual(detailed.filter((line) => !detail.includes(line)));
+    expect(concise).toEqual([
+      ...detailed.slice(0, 3),
+      "1. Hotel Pattaya · at 0,0 · Google USD 100: u",
+      ...detailed.slice(3 + detail.length + 2),
+    ]);
   });
 });
 
@@ -775,8 +758,12 @@ describe("search_hotels request and reply", () => {
       currency: "USD",
       complete: true,
       total_results: 0,
+      found_results: 0,
       returned: 0,
       applied_filters: {},
+      passed_filters: {},
+      unknown_scale_left_out: 0,
+      other_currency: 0,
       available_filters: {
         hotel_classes: {},
         amenities: {},
@@ -819,7 +806,14 @@ describe("search_hotels request and reply", () => {
 
     const result = await findHotels(ctx, { geo_id: 80, ...STAY, ...filters });
 
-    expect(result.applied_filters).toEqual(filters);
+    const { price_range, hotel_classes, min_guest_rating, property_name, ...passed } = filters;
+    expect(result.applied_filters).toStrictEqual({
+      price_range,
+      min_guest_rating,
+      property_name,
+      hotel_classes,
+    });
+    expect(result.passed_filters).toStrictEqual(passed);
   });
 
   it("leaves an empty property name out of the applied filters", async () => {
@@ -939,6 +933,8 @@ describe("offer projection edges", () => {
       name: "x",
       url: "u",
       rating: null,
+      rating_scale: null,
+      score: null,
       rating_count: null,
       price_min: 10,
       price_max: 10,
@@ -950,6 +946,9 @@ describe("offer projection edges", () => {
           vendor: "Google",
           price: 10,
           currency: "USD",
+          per: null,
+          total: null,
+          discount: 0,
           url: "u",
           free_cancellation: false,
           member_deal: false,
@@ -960,7 +959,7 @@ describe("offer projection edges", () => {
       lodging_type: null,
       accommodation_type: null,
     });
-    expect(aggregateFacets([offer]).sources).toEqual({ Google: 1 });
+    expect(aggregateFacets([offer], "USD").sources).toEqual({ Google: 1 });
   });
 
   it("links the first of two equally cheap deals", () => {
@@ -1002,7 +1001,7 @@ describe("offer projection edges", () => {
 
 describe("facets", () => {
   it("counts nothing for a property that reports nothing", () => {
-    expect(aggregateFacets([bare("x")])).toEqual({
+    expect(aggregateFacets([bare("x")], "USD")).toEqual({
       hotel_classes: {},
       amenities: {},
       lodging_types: {},
@@ -1019,11 +1018,10 @@ describe("price buckets", () => {
 
   it("splits unsorted prices at the quartiles", () => {
     // Offers with no price must not take up places in the ranking
-    const f = aggregateFacets([
-      bare("none"),
-      ...priced([80, 10, 50, 30, 70, 20, 60, 40]),
-      bare("none either"),
-    ]);
+    const f = aggregateFacets(
+      [bare("none"), ...priced([80, 10, 50, 30, 70, 20, 60, 40]), bare("none either")],
+      "INR",
+    );
 
     expect(f.price_buckets).toEqual([
       { min: 10, max: 30, count: 2 },
@@ -1034,10 +1032,10 @@ describe("price buckets", () => {
   });
 
   it("buckets only the offers that have a price, taken from either rate field", () => {
-    const f = aggregateFacets([
-      bare("none"),
-      bare("single", { priceRates: [], priceRate: rate(40, "Google") }),
-    ]);
+    const f = aggregateFacets(
+      [bare("none"), bare("single", { priceRates: [], priceRate: rate(40, "Google") })],
+      "INR",
+    );
 
     expect(f.sources).toEqual({ Google: 1 });
     expect(f.price_buckets).toEqual([
@@ -1053,12 +1051,12 @@ describe("price buckets", () => {
       '{"amount":null,"currencyCode":"USD","site":"G","bookingUrl":"u"}',
     ) as ReturnType<typeof rate>;
 
-    expect(aggregateFacets([bare("x", { priceRate: wire })]).price_buckets).toEqual([]);
+    expect(aggregateFacets([bare("x", { priceRate: wire })], "USD").price_buckets).toEqual([]);
   });
 });
 
 describe("pollSearch waits", () => {
-  const poll = async (maxRetries: number, limit = 10) => {
+  const poll = async (maxRetries: number) => {
     const waits: number[] = [];
     let calls = 0;
     const result = await pollSearch({
@@ -1066,7 +1064,6 @@ describe("pollSearch waits", () => {
         calls++;
         return Promise.resolve({ isComplete: false, offers: [makeOffer(String(calls))] });
       },
-      limit,
       maxRetries,
       sleep: (ms) => {
         waits.push(ms);
@@ -1082,10 +1079,6 @@ describe("pollSearch waits", () => {
     expect(calls).toBe(4);
     expect(waits).toEqual([800, 800, 800]);
     expect(result).toEqual({ offers: [makeOffer("4")], complete: false });
-  });
-
-  it("stops as soon as the page reaches the limit exactly", async () => {
-    expect((await poll(3, 1)).calls).toBe(1);
   });
 
   it("returns nothing when no attempt is allowed", async () => {
@@ -1167,25 +1160,34 @@ describe("search_hotels as the assistant reads it", () => {
       success(
         [
           "Pattaya, Thailand (geo_id 80) · 2026-06-01 → 2026-06-03",
-          "2 of 2 offers",
+          "1 of 1 offer matching the filters (Wanderlog found 2)",
           "Other matches for that name: Pattaya Bay (geo_id 81); Pattani (geo_id 82)",
-          "Filters applied: hotel_classes 4, 5; min_guest_rating 0",
+          "Filters applied: min_guest_rating 0; hotel_classes 4, 5",
           "",
-          "1. Sea 2. View · rated 4.5 (1 review) · at 1.5,2",
-          "   - expedia EUR 100 (free cancellation, member deal): https://e",
-          "   - kayak EUR 120: https://k",
-          "",
-          "2. Plain · at 1.5,2",
-          "   - google EUR 300: https://g",
+          "1. Sea 2. View · rated 4.5/5 (1 review) · at 1.5,2 · expedia EUR 100 (free cancellation, member deal): https://e · +1 other vendor (detailed lists all)",
           "",
           "Filters for these results (offers with each):",
           "  hotel_classes: 4 (1)",
           "  amenities: pool (1)",
           "  lodging_types: hotel (1)",
-          "  sources: kayak (1), expedia (1), google (1)",
-          "  price_range, in EUR: 120 to 300 (1), 300 or more (1)",
+          "  sources: kayak (1), expedia (1)",
+          "  price_range, in EUR: 100 or more (1)",
         ].join("\n"),
       ),
+    );
+  });
+
+  it("lists every vendor, cheapest first, when detailed", async () => {
+    const result = reply(await searchHotels(ctx(), { ...ARGS, response_format: "detailed" }));
+
+    expect(result.text).toContain(
+      [
+        "1. Sea 2. View · rated 4.5/5 (1 review) · at 1.5,2",
+        "   4-star · hotel",
+        "   Amenities: pool",
+        "   - expedia EUR 100 (free cancellation, member deal): https://e",
+        "   - kayak EUR 120: https://k",
+      ].join("\n"),
     );
   });
 
@@ -1226,7 +1228,7 @@ describe("search_hotels as the assistant reads it", () => {
 
     const result = reply(await searchHotels(unlabelled, ARGS));
 
-    expect(result.text).toContain("   - google CHF 7: https://g");
+    expect(result.text).toContain("· google CHF 7: https://g");
     expect(result.text).toContain("price_range, in CHF: 7 or more (1)");
   });
 
@@ -1325,15 +1327,15 @@ describe("search_hotels as the assistant reads it", () => {
       searchLodgings: () => Promise.resolve({ isComplete: true, offers: mixed }),
     });
 
-    const result = reply(await searchHotels(searched, ARGS));
+    const result = reply(await searchHotels(searched, { ...ARGS, response_format: "detailed" }));
 
     expect(result.text.split("\n\n").slice(1, 4)).toEqual([
       "1. Mixed · at 1.5,2\n   - kayak THB 900: https://k\n   - expedia USD 30: https://e",
       "2. Unpriced · at 1.5,2\n   no price",
       "3. Half · at 1.5,2\n   - google no price: https://g\n   - kayak USD 5: https://k2",
     ]);
-    // Price buckets across currencies would mean nothing
-    expect(result.text).not.toContain("price_range");
+    // Buckets hold one currency's prices, never a mix
+    expect(result.text).toContain("price_range, in THB: 900 or more (1)");
   });
 
   it("keeps everything Wanderlog's partners wrote to its own line", async () => {
@@ -1729,7 +1731,7 @@ describe("search_hotels in a currency the account is not set to", () => {
     const result = await searched(ctx);
 
     expect(result.text).toContain(
-      `\n\nNot every price here is in GBP: another program may have changed the ${LOGIN} during the search, so a price_range may not fit.`,
+      `\n\nNot every price here is in GBP: another program may have changed the ${LOGIN} during the search.`,
     );
   });
 
@@ -1746,21 +1748,13 @@ describe("search_hotels in a currency the account is not set to", () => {
   });
   const nothingPriced = () => Promise.resolve(priced(undefined));
 
-  it("looks for the currency without the price band, which is in the other one", async () => {
-    const { ctx, bodies } = account();
-
-    await searched(ctx, { price_range: [1, 2] });
-
-    expect(bodies.map((b) => b.filters?.priceRange)).toEqual([null, [1, 2]]);
-  });
-
-  it("searches again with the price band when the currency already fits", async () => {
+  it("sends no price band, and searches once when the currency already fits", async () => {
     const { ctx, bodies, log } = account();
 
     await searched(ctx, { currency: "USD", price_range: [1, 2] });
 
-    expect(log).toEqual(["search in USD", "search in USD"]);
-    expect(bodies.map((b) => b.filters?.priceRange)).toEqual([null, [1, 2]]);
+    expect(log).toEqual(["search in USD"]);
+    expect(bodies.map((b) => b.filters?.priceRange)).toEqual([null]);
   });
 
   const LATE =
@@ -1835,12 +1829,6 @@ describe("search_hotels in a currency the account is not set to", () => {
       {},
       1,
       ["search in USD", "set GBP", "search in GBP", "search in GBP", "set USD"],
-    ],
-    [
-      "with a price band in the saved currency",
-      { currency: "USD", price_range: [1, 2] },
-      1,
-      ["search in USD", "search in USD", "search in USD"],
     ],
   ])("returns what it has after 40 s of a search %s", async (_case, args, before, calls) => {
     const { ctx, log } = account({ search: slowAfter(before) });

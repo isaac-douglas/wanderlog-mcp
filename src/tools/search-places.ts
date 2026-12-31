@@ -1,10 +1,12 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogValidationError } from "../errors.js";
+import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { foldText } from "../resolvers/geo.js";
 import type { PlaceSuggestion } from "../types.js";
+import type { TextSearchPlace } from "../transport/rest.js";
 import { findTripCenter } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
-import { titleText, oneLine } from "../guards.js";
+import { nonEmpty, titleText, oneLine } from "../guards.js";
 
 export const searchPlacesInputSchema = {
   trip_key: z
@@ -17,7 +19,7 @@ export const searchPlacesInputSchema = {
     .string()
     .min(1)
     .describe(
-      "What to search for. Examples: 'sushi restaurant', 'hiking trail', 'coffee near the hotel'.",
+      "What to search for: a name or a kind of place, e.g. 'sushi restaurant', 'hiking trail'.",
     ),
   response_format: z
     .enum(["concise", "detailed"])
@@ -26,9 +28,9 @@ export const searchPlacesInputSchema = {
 };
 
 export const searchPlacesDescription = `
-Searches for real places (restaurants, attractions, hotels, parks, landmarks) around a trip's
-destination. Returns up to 8 candidates with their names and addresses or areas. Results are
-biased toward the trip's location.
+Searches for real places around a trip's destination, by name ("Senso-ji") or by kind ("coffee",
+"sushi restaurant", "ski rental"). Returns up to 8 candidates with their names and addresses,
+areas or distances from the trip's centre. Results are biased toward the trip's location.
 
 To add one to the trip, search once with response_format 'detailed' and pass the chosen place_id
 to wanderlog_add_place.
@@ -52,22 +54,122 @@ export async function searchPlaces(ctx: AppContext, args: Args): Promise<ToolRes
       );
     }
 
-    const predictions = await ctx.rest.searchPlacesAutocomplete({
-      input: args.query,
-      sessionToken: crypto.randomUUID(),
-      location: { latitude: center.lat, longitude: center.lng },
-      radius: 15000,
-    });
+    const { places: predictions, widerFailed } = await findPlaces(ctx, args.query, center);
 
     if (predictions.length === 0) {
-      return textResult(
-        `No results for "${args.query}" near ${titleText(trip.title)}. Try broadening the query.`,
-      );
+      const next = widerFailed
+        ? "The wider search failed, so try again later or a fuller name."
+        : "Try broadening the query.";
+      return textResult(`No results for "${args.query}" near ${titleText(trip.title)}. ${next}`);
     }
 
     const text = formatPredictions(predictions, args.response_format ?? "concise");
     return textResult(text);
   });
+}
+
+const SEARCH_RADIUS_METERS = 15000;
+
+/** Words that, alone or together, ask for a kind of place and name none. */
+const KINDS = new Set(
+  (
+    "aquarium atm attraction bakery bank bar beach bike brewery breakfast brunch bus cafe " +
+    "camping car club coffee dinner dispensary distillery diner food fuel gallery gas grocery " +
+    "church eat view gym hike hiking hospital hostel hotel landmark laundry lodging lunch market museum " +
+    "nightlife park parking pharmacy pizza playground pub ramen rental restaurant shop " +
+    "shopping ski snowboard spa station store supermarket sushi taco tea temple thing to do " +
+    "swimming pool tour trail viewpoint vineyard winery zoo " +
+    "american chinese french greek indian italian japanese korean mexican thai vietnamese " +
+    "bakeries breweries groceries galleries laundries wineries " +
+    "burger bbq barbecue seafood steak steakhouse vegan vegetarian noodle dessert ice cream"
+  ).split(" "),
+);
+
+/** Words that say which of a kind, and name nothing. */
+const MODIFIERS = new Set(["best", "cheap", "nearby"]);
+
+const singular = (word: string) => [word, word.replace(/s$/, ""), word.replace(/es$/, "")];
+
+/**
+ * Whether a query asks for a kind of place, which name completion does not find: kinds, up to
+ * where it may go on to say whereabouts.
+ */
+export function isGenericQuery(query: string): boolean {
+  const kind = foldText(query).replace(/ (?:near|nearby|in|around) .*/, "");
+  const words = kind.split(" ").filter((word) => !MODIFIERS.has(word));
+  return words.length > 0 && words.every((word) => singular(word).some((form) => KINDS.has(form)));
+}
+
+/** Name completion for a name, the text search for a kind, each standing in where the other is empty. */
+async function findPlaces(
+  ctx: AppContext,
+  query: string,
+  center: { lat: number; lng: number },
+): Promise<{ places: PlaceSuggestion[]; widerFailed: boolean }> {
+  const byName = () =>
+    ctx.rest.searchPlacesAutocomplete({
+      input: query,
+      sessionToken: crypto.randomUUID(),
+      location: { latitude: center.lat, longitude: center.lng },
+      radius: SEARCH_RADIUS_METERS,
+    });
+  const byText = async () => {
+    const places = await ctx.rest.searchPlacesByText({
+      query,
+      latitude: center.lat,
+      longitude: center.lng,
+      radiusMeters: SEARCH_RADIUS_METERS,
+    });
+    return places.map((place) => suggestionOf(place, center));
+  };
+  // The text search failing is not the whole search failing: name completion answered or will
+  let widerFailed = false;
+  const byTextIfItCan = () =>
+    byText().catch((error: unknown) => {
+      // A dead login or a cancelled call is the whole search's failure
+      if (error instanceof WanderlogError && ["auth_expired", "cancelled"].includes(error.code)) {
+        throw error;
+      }
+      widerFailed = true;
+      return [];
+    });
+  const found = (places: PlaceSuggestion[]) => ({ places, widerFailed });
+  if (!isGenericQuery(query)) {
+    const names = await byName();
+    return found(names.length > 0 ? names : await byTextIfItCan());
+  }
+  const texts = await byTextIfItCan();
+  return found(texts.length > 0 ? texts : await byName());
+}
+
+function suggestionOf(
+  place: TextSearchPlace,
+  center: { lat: number; lng: number },
+): PlaceSuggestion {
+  const address = place.formattedAddress ?? place.formatted_address ?? place.vicinity;
+  const where = nonEmpty(address) ?? distanceFrom(center, place);
+  return {
+    place_id: place.placeId,
+    description: place.name,
+    structured_formatting: {
+      main_text: place.name,
+      secondary_text: where ?? "",
+    },
+  };
+}
+
+function distanceFrom(
+  center: { lat: number; lng: number },
+  { latitude, longitude }: TextSearchPlace,
+): string | undefined {
+  if (latitude === undefined || longitude === undefined) return undefined;
+  const radians = (degrees: number) => (degrees * Math.PI) / 180;
+  const half = (degrees: number) => Math.sin(radians(degrees) / 2) ** 2;
+  const a =
+    half(latitude - center.lat) +
+    Math.cos(radians(center.lat)) * Math.cos(radians(latitude)) * half(longitude - center.lng);
+  const km = 2 * 6371 * Math.asin(Math.sqrt(a));
+  return `${km.toFixed(1)} km from the trip's centre`;
 }
 
 function formatPredictions(predictions: PlaceSuggestion[], format: "concise" | "detailed"): string {

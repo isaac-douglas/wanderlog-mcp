@@ -38,4 +38,20 @@ describe("wanderlog_search_guides + get_guide (integration)", () => {
     expect(guide.isError).toBeUndefined();
     expect(must(guide.content[0]).text.length).toBeGreaterThan(50);
   }, 30_000);
+
+  it("prints no missing value or relative link for any of the first guides", async () => {
+    const { ctx } = must(session);
+    const body = (await findGuides(ctx, {
+      destination: "New York City",
+    })) as unknown as GuidesReply;
+
+    for (const { guide_key } of body.guides.slice(0, 3)) {
+      const reply = await getGuide(ctx, { guide_key });
+      const text = must(reply.content[0]).text;
+      // The header, under the line about strangers' text
+      const header = must(text.split("\n\n")[1]).split("\n")[0];
+      expect(header).not.toMatch(/\b(null|undefined|NaN)\b/);
+      expect(text).not.toMatch(/\]\(\//);
+    }
+  }, 60_000);
 });

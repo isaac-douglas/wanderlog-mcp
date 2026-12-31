@@ -42,9 +42,11 @@ export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat)
         `Title:    ${titleText(t.title)}`,
         `Key:      ${t.key}`,
         `ID:       ${String(t.id)}`,
-        `Dates:    ${t.startDate ?? "?"} → ${t.endDate ?? "?"}`,
-        `Places:   ${String(t.placeCount ?? 0)}`,
       ];
+      if (t.startDate || t.endDate) {
+        lines.push(`Dates:    ${t.startDate ?? "?"} → ${t.endDate ?? "?"}`);
+      }
+      if (t.placeCount != null) lines.push(`Places:   ${String(t.placeCount)}`);
       if (t.user) lines.push(`Owner:    ${oneLine(t.user.username)}`);
       if (t.editedAt) lines.push(`Edited:   ${t.editedAt}`);
       return lines.join("\n");
@@ -171,15 +173,33 @@ function sectionDefaultHeading(section: Section): string {
 
 // The forwarding address is left to its own tool: whoever has it can add to the trip
 function formatTripHeader(trip: TripPlan, format: ResponseFormat, isGuide: boolean): string {
-  const dates = `${trip.startDate} → ${trip.endDate}`;
-  const base = `${titleText(trip.title)} · ${dates} · ${counted(trip.days, "day")} · ${counted(trip.placeCount, "place")}`;
+  // A guide, or a trip without dates, may send null for any of these
+  const { startDate, endDate, days, placeCount, privacy } = trip as Partial<
+    Record<"startDate" | "endDate" | "privacy", string | null> &
+      Record<"days" | "placeCount", number | null>
+  >;
+  const base = [
+    titleText(trip.title),
+    dateRange(startDate, endDate),
+    days ? counted(days, "day") : "",
+    placeCount == null ? "" : counted(placeCount, "place"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   if (format === "concise") return base;
 
   const ids = isGuide ? [] : [`Key: ${trip.key}`, `ID: ${String(trip.id)}`];
-  const extras: string[] = [base, ...ids, `Privacy: ${trip.privacy}`];
+  const extras: string[] = [base, ...ids];
+  if (privacy) extras.push(`Privacy: ${privacy}`);
   const contributorNames = trip.contributors?.map((c) => oneLine(c.username)).join(", ");
   if (contributorNames) extras.push(`Contributors: ${contributorNames}`);
   return extras.join("\n");
+}
+
+function dateRange(start: string | null | undefined, end: string | null | undefined): string {
+  if (start && end) return `${start} → ${end}`;
+  if (start) return `from ${start}`;
+  return end ? `until ${end}` : "";
 }
 
 function formatDay(

@@ -62,7 +62,7 @@
   "src/tools/reorder-places.ts": 2,
   "src/tools/reorder-sections.ts": 3,
   "src/tools/search-guides.ts": 0,
-  "src/tools/search-hotels.ts": 19,
+  "src/tools/search-hotels.ts": 6,
   "src/tools/search-places.ts": 0,
   "src/tools/section-note.ts": 3,
   "src/tools/set-checklist-item.ts": 1,

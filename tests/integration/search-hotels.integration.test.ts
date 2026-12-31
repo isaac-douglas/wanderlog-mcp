@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { findHotels } from "../../src/tools/search-hotels.ts";
+import { foldText } from "../../src/resolvers/geo.ts";
+import { findHotels, type SearchHotelsArgs } from "../../src/tools/search-hotels.ts";
+import type { HotelSearchResult } from "../../src/types.ts";
 import { openLiveSession, withBackoff, type LiveSession } from "../support/live.ts";
 import { must } from "../support/must.ts";
 
@@ -43,6 +45,90 @@ describe("wanderlog_search_hotels (integration)", () => {
     expect(parsed.available_filters).toBeDefined();
     expect(typeof parsed.total_results).toBe("number");
   }, 30_000);
+});
+
+// Also read-only. Live data changes between searches, so each reply is checked against itself
+describe("wanderlog_search_hotels filters and order (integration)", () => {
+  let session: LiveSession | undefined;
+
+  beforeAll(async () => {
+    session = await openLiveSession();
+  });
+
+  afterAll(async () => {
+    await session?.close();
+  });
+
+  const day = (ahead: number) =>
+    new Date(Date.now() + ahead * 86_400_000).toISOString().slice(0, 10);
+  const search = (args: Partial<SearchHotelsArgs> = {}) =>
+    findHotels(must(session).ctx, {
+      destination: "Bangkok",
+      check_in: day(30),
+      check_out: day(32),
+      limit: 20,
+      ...args,
+    });
+  const pricesIn = (found: HotelSearchResult) =>
+    found.offers.flatMap((offer) =>
+      offer.price_min !== null && offer.currency === found.currency ? [offer.price_min] : [],
+    );
+
+  it.each([
+    ["price_low_to_high", 1],
+    ["price_high_to_low", -1],
+  ] as const)(
+    "orders %s",
+    async (sort_by, direction) => {
+      const prices = pricesIn(await search({ sort_by }));
+
+      expect(prices.length).toBeGreaterThan(1);
+      expect(prices).toEqual([...prices].sort((a, b) => (a - b) * direction));
+    },
+    60_000,
+  );
+
+  it("finds offers in a price band taken from its own results, and only those", async () => {
+    const seen = pricesIn(await search()).sort((a, b) => a - b);
+    const low = must(seen[0]);
+    const high = must(seen[Math.floor(seen.length / 2)]);
+    // Wider than what was seen, as prices move
+    const band: [number, number] = [Math.floor(low / 2), Math.ceil(high * 2)];
+
+    const found = await search({ price_range: band });
+
+    expect(found.offers.length).toBeGreaterThan(0);
+    for (const price of pricesIn(found)) {
+      expect(price).toBeGreaterThanOrEqual(band[0]);
+      expect(price).toBeLessThanOrEqual(band[1]);
+    }
+  }, 60_000);
+
+  it("keeps only properties whose name holds the one asked for", async () => {
+    const first = must((await search()).offers[0]);
+    const word = must(/\p{L}{4,}/u.exec(first.name))[0];
+
+    const found = await search({ property_name: word });
+
+    expect(found.offers.length).toBeGreaterThan(0);
+    for (const offer of found.offers) {
+      expect(foldText(offer.name)).toContain(foldText(word));
+    }
+  }, 60_000);
+
+  it("states a scale that each score fits, and links with the site in front", async () => {
+    const found = await search();
+
+    for (const offer of found.offers) {
+      if (offer.rating_scale !== null) {
+        expect([5, 10]).toContain(offer.rating_scale);
+        expect(offer.rating).toBeLessThanOrEqual(offer.rating_scale);
+      }
+      for (const deal of offer.deals) expect(deal.url).toMatch(/^https?:\/\//);
+    }
+    // At least one, or the scales the server knows are not the ones sent
+    expect(found.offers.some((offer) => offer.score !== null)).toBe(true);
+  }, 60_000);
 });
 
 // It switches the test account's currency preference, so it runs only with the probe

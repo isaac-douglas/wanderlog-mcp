@@ -813,6 +813,24 @@ export class FakeWanderlog {
       const guides = this.guides.get(Number(param()));
       return guides && { data: { geoWithGoodGuides: guides } };
     }
+    if (route === "GET /api/placesAPI/searchPlaces") {
+      // The request the website's bundle builds; the reply's fields are the ones it reads
+      const sent = JSON.parse(must(query.get("request"))) as Record<string, unknown>;
+      const fields = Object.keys(sent).sort().join();
+      if (fields !== "latitude,longitude,query,radiusMeters") return undefined;
+      const words = (sent["query"] as string).split(" ");
+      const hits = this.places.filter((p) =>
+        words.some((word) => [p.name, ...(p.types ?? [])].some((text) => containsText(text, word))),
+      );
+      return {
+        data: hits.map((p) => ({
+          placeId: p.place_id,
+          name: p.name,
+          latitude: p.geometry?.location.lat,
+          longitude: p.geometry?.location.lng,
+        })),
+      };
+    }
     if (route === "GET /api/placesAPI/autocomplete/v2") {
       const sent = JSON.parse(must(query.get("request"))) as Record<string, unknown>;
       const fields = Object.keys(sent).sort().join();

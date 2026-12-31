@@ -19,6 +19,7 @@ function setup(found: PlaceSuggestion[], trip: TripPlan = lisbonTrip(), geos = [
         asked.push(request);
         return Promise.resolve(found);
       },
+      searchPlacesByText: () => Promise.resolve([]),
     },
   });
   return { ctx, asked };
@@ -42,11 +43,11 @@ describe("search_places", () => {
   it("searches around the trip with a fresh session token", async () => {
     const world = setup([suggestion(1)]);
 
-    await searchPlaces(world.ctx, { trip_key: "T", query: "coffee" });
-    await searchPlaces(world.ctx, { trip_key: "T", query: "coffee" });
+    await searchPlaces(world.ctx, { trip_key: "T", query: "Cafe" });
+    await searchPlaces(world.ctx, { trip_key: "T", query: "Cafe" });
 
     const request = {
-      input: "coffee",
+      input: "Cafe",
       sessionToken: expect.stringMatching(/^[0-9a-f-]{36}$/) as string,
       location: { latitude: 38.7, longitude: -9.1 },
       radius: 15000,
@@ -59,7 +60,7 @@ describe("search_places", () => {
     const { rest, requests } = placeSearch({ found: [{ name: "Cafe", place_id: "c1" }] });
     const { ctx } = toolContext(lisbonTrip(), { geos: [LISBON], rest });
 
-    const result = await searchPlaces(ctx, { trip_key: "T", query: "coffee" });
+    const result = await searchPlaces(ctx, { trip_key: "T", query: "Cafe" });
 
     expect(reply(result).isError).toBe(false);
     expect(requests.map(([kind]) => kind)).toEqual(["search"]);
@@ -68,7 +69,7 @@ describe("search_places", () => {
   it("falls back to the trip's destination", async () => {
     const world = setup([suggestion(1)], unplaced());
 
-    await searchPlaces(world.ctx, { trip_key: "T", query: "coffee" });
+    await searchPlaces(world.ctx, { trip_key: "T", query: "Cafe" });
 
     expect(world.asked[0]?.["location"]).toEqual({ latitude: 38.72, longitude: -9.14 });
   });

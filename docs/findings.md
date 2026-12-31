@@ -23,7 +23,6 @@ Fixed on baseline: #6 (add/edit flight; shows "? (KBV)"), #7, #16, #19, #20. Not
 Still open:
 
 - #2 nothing known marks which list was the default once it is renamed, so adds that name no list take an unnamed one only if it is the trip's one list, and are refused otherwise (`findPlacesToVisitSection`). Look in a live trip for a field that tells it apart. Two lists sharing a heading cannot be told apart by any tool
-- search_hotels: a vendor deal whose amount is null counts as the cheapest (`pickPrimaryDeal`), and its null is what the offer shows
 - edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
 - edit_note line breaks all end like the first changed line, so replacing across a list of mixed kinds (bulleted, then numbered) gives later new lines the first kind (rich-text.ts `replaceInDelta`)
 - edit_note around a bare URL, not chased (rich-text.ts `replaceInDelta`): text typed against the front of a URL leaves it linked unless `old_text` includes the URL; text outside `old_text` glued to the end of an edited URL does not join its link; text added right after a URL that `old_text` does not include stays plain even where it extends the address, while text that `new_text` glues onto a quoted URL joins its link; only `http(s)` text linked to itself (or to itself plus "/") follows an edit, any other link is treated as a label; a URL typed against the text before it (`📍https://…`) loses its link if `old_text` includes it and changes reach past both sides of it (or `old_text` also ends partway through a later URL), because one span is retyped
@@ -242,12 +241,35 @@ No tool declares an `outputSchema`; search_hotels and search_guides answer in pl
 
 Revisit if a program or an MCP Apps view needs them: search_hotels and search_guides first (`findHotels` and `findGuides` already return the data), then list_trips, search_places, list_expenses and list_journal. Write tools and get_trip would gain little.
 
+## Read-only replies, 2026-12-31
+
+Seen in replies of the hosted server: guides without dates headed `null → null`; both price sorts in one unsorted order; any `price_range` giving nothing; `property_name` ignored yet called applied; 4.3 and 8.7 both "rated"; relative `/hotels/details/...` links; concise hotel replies of 41,000 to 55,000 characters; "South Lake Tahoe" resolved to "Lake Tahoe (California)"; generic words finding no places.
+
+From the website's public bundles (build 7795a520; **not yet observed live**, probes (h) and (i) in `tests/integration/probe.test.ts` ask):
+
+- Lodging search body: `priceRange` is `{minPrice, maxPrice}` (we sent `[min, max]`), the sorts are `lowestToHighest`, `ratings`, `numOfRatings` (no descending and no deals), `hotelOrVacationRental` is `hotel`, `vacationRental` or `both`, amenity values are `airportShuttle`, `airConditioning`, `freeWifi`, `freeParking`, `freeBreakfast`, `kidFriendly`, `petFriendly`, `pool`, `bar`, `fitnessCenter`, `wheelchairAccess`, accommodation types `entirePlace`, `privateRoom`, `sharedRoom`.
+- Score scales by `rating.source`: google, tripadvisor, yelp, expedia, hotelsCom, vrbo, airbnb out of 5; kayak and wanderlog out of 10. `lodging.wanderlogRating` (out of 10) is shown in preference, and the guest-rating filter is out of 10.
+- Prices: `priceRate.amount` is per `frequency` (`nightly` or `monthly`); `total` is `{amount, currencyCode}` for the stay, with `isTotalBeforeTaxes`. A rate without `frequency` is printed with no basis; `amount` is then probably nightly, as the site's price band and derived rates are.
+- Text place search: `GET /api/placesAPI/searchPlaces?request={query, latitude, longitude, radiusMeters}`, results with `placeId`, `name`, `latitude`, `longitude`.
+
+`ratings` sorts by score out of 10, then review count, with offers of fewer than 20 reviews (the site's "Few reviews", module 44657 of bundle `3820.main`), an unknown number or no score after the others. A later poll that fails (network, 429, 5xx, unreadable reply) keeps the offers already found, as an unfinished search; the search that tells the account's currency does not.
+
+`search_hotels` reads each search to its end and filters (price band, guest rating, property name, hotel class) and sorts itself. The other filters are passed on, and the reply says they were not checked. `price_range` is never sent: whether Wanderlog reads it in the response currency is unknown.
+
+Open:
+
+- Whether a search returns every match or is capped: a filter applied here only sees what was sent. Probe (h) asks.
+- Whether Wanderlog applies the filters passed on, and whether the offers' amenity names (the reply's filter list) are the values the amenity filter takes.
+- Whether `amount` and `total` are per room or for all of them when `room_count` is over 1; probe (h) asks. The reply does not say.
+- A `monthly` price is compared with nightly ones as a number, in `price_range` and the price sorts.
+- `search_places` puts a query to the text search first when the words before "near", "in" or "around" are kind words (`KINDS`) and "best", "cheap" or the like; "near the hotel" is not resolved to the trip's hotel.
+
 ## search_hotels and the currency preference (2026-12-25)
 
-A hotel search's prices come in the account's saved currency preference, which `POST /api/sessionStore {key: "currencyPreference"}` sets and no known request reads. Confirmed live by probe (g), run 51866768981. So when `currency` is passed, `search_hotels` first searches without setting anything, reading to the end of the search and leaving out the price band, which is meant in the wanted currency:
+A hotel search's prices come in the account's saved currency preference, which `POST /api/sessionStore {key: "currencyPreference"}` sets and no known request reads. Confirmed live by probe (g), run 51866768981. So when `currency` is passed, `search_hotels` first searches without setting anything, reading to the end of the search (no price band is ever sent, see below):
 
 - No offers at all: that is the result, and nothing is changed.
-- At least two offers show prices, all in the wanted currency: nothing is changed (with a price band, the search is repeated with it).
+- At least two offers show prices, all in the wanted currency: nothing is changed, and that search is the result.
 - At least two, all in one other currency: the preference is switched, the search made, and the old one set back, also after a failure or a cancelled call. The way back is tried three times (3 s each, 0.5 s and 1 s apart).
 - Otherwise (fewer than two priced offers, several currencies, or a search that never finished): the old one can't be told, so it stays changed, and the reply says so, naming the currency an unfinished search showed. Filters that match one offer end up here.
 

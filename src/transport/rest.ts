@@ -117,6 +117,17 @@ function endpoint(method: string, path: string): string {
   return `${method} ${named}`;
 }
 
+/** One result of the text search: the fields the website reads, and an address if there is one. */
+export interface TextSearchPlace {
+  placeId: string;
+  name: string;
+  latitude?: number;
+  longitude?: number;
+  formattedAddress?: string;
+  formatted_address?: string;
+  vicinity?: string;
+}
+
 export class RestClient {
   /** True from a sign-in check that found no session until one that finds it. */
   sessionExpired = false;
@@ -444,6 +455,27 @@ export class RestClient {
     return env.data;
   }
 
+  /**
+   * The website's "search this area" by text, which finds kinds of places where autocomplete only
+   * completes names.
+   */
+  async searchPlacesByText(request: {
+    query: string;
+    latitude: number;
+    longitude: number;
+    radiusMeters: number;
+  }): Promise<TextSearchPlace[]> {
+    const env = await this.request<{ data?: (Partial<TextSearchPlace> | null)[] }>(
+      "GET",
+      `/api/placesAPI/searchPlaces?request=${encodeURIComponent(JSON.stringify(request))}`,
+    );
+    return (
+      env.data?.filter((p): p is TextSearchPlace =>
+        [p?.placeId, p?.name].every((part) => typeof part === "string" && part.length > 0),
+      ) ?? []
+    );
+  }
+
   async geoAutocomplete(query: string): Promise<
     {
       id: number;
@@ -512,6 +544,7 @@ export class RestClient {
   async getGeo(geoId: number): Promise<{
     id: number;
     name: string;
+    stateName?: string | null;
     countryName?: string | null;
     bounds?: [number, number, number, number];
   }> {
@@ -519,6 +552,7 @@ export class RestClient {
       data?: {
         id: number;
         name: string;
+        stateName?: string | null;
         countryName?: string | null;
         bounds?: [number, number, number, number];
       };
@@ -539,16 +573,16 @@ export class RestClient {
     adultCount: number;
     roomCount: number;
     childrenAges: number[];
-    sortBy: "ratings" | "price_low_to_high" | "price_high_to_low" | "deals";
+    sortBy: "ratings" | "lowestToHighest";
     filters?: {
-      priceRange?: [number, number] | null;
+      priceRange?: { minPrice: number; maxPrice: number } | null;
       hotelClasses?: number[] | null;
       minGuestRating?: number | null;
       propertyTypes?: {
         lodgingTypes?: string[] | null;
         accommodationTypes?: string[] | null;
       };
-      hotelOrVacationRental?: "hotel" | "rental" | "both";
+      hotelOrVacationRental?: "hotel" | "vacationRental" | "both";
       amenities?: string[] | null;
       minBedsInRoom?: number | null;
       propertyName?: string;

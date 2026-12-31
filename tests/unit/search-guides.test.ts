@@ -34,7 +34,7 @@ function fakeCtx(overrides: Partial<AppContext["rest"]> = {}): AppContext {
 }
 
 describe("search-guides resolveGeo", () => {
-  it("auto-picks highest-popularity candidate and returns top 2 as alternatives", async () => {
+  it("auto-picks the exact, then most popular, candidate and lists 2 alternatives", async () => {
     const ctx = fakeCtx({
       geoAutocomplete: () =>
         Promise.resolve([
@@ -52,7 +52,7 @@ describe("search-guides resolveGeo", () => {
     });
     const result = await resolveGeo(ctx, { destination: "Vietnam" });
     expect(result.geo.geo_id).toBe(2);
-    expect(result.alternative_geos.map((g) => g.geo_id)).toEqual([3, 1]);
+    expect(result.alternative_geos.map((g) => g.geo_id)).toEqual([1, 3]);
   });
 
   it("throws destination_not_found when geoAutocomplete returns []", async () => {

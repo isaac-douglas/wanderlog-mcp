@@ -167,3 +167,11 @@ export function codeSuffix(err: unknown): string {
   );
   return safe === undefined ? "" : ` (${String(safe)})`;
 }
+
+const PASSING = new Set(["rate_limited", "upstream_error", "unexpected_status", "parse_error"]);
+
+/** A failure of this one request, which what was already found can stand without. */
+export function isPassingFailure(err: unknown): boolean {
+  if (err instanceof WanderlogNetworkError) return true;
+  return err instanceof WanderlogError && PASSING.has(err.code);
+}
