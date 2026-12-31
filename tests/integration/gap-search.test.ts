@@ -89,7 +89,8 @@ it("lists a line and at most one link per offer, priced per night in whole cents
   // Three or more decimals on a price, links aside
   expect(concise.replace(/https?:\/\/\S+/g, "")).not.toMatch(/[A-Z]{3} \d+\.\d{3}/);
   expect(concise.length).toBeLessThan((await reply("detailed")).length);
-}, 90_000);
+  // Two city searches, each of which may take its whole 40 s
+}, 120_000);
 
 it("heads a guide without dates with no missing value", async (test) => {
   for (const destination of ["New York City", "Bangkok"]) {
