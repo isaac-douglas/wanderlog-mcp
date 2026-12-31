@@ -5,6 +5,11 @@
 
 ### Bug Fixes
 
+* order and filter hotel offers here, and show scales, price basis and one link ([a7e9be0](https://github.com/isaac-douglas/wanderlog-mcp/commit/a7e9be0aef4c06c358d2bfd5ea00ec5719b2ad91))
+* find places by kind, not only by name ([b4c7d89](https://github.com/isaac-douglas/wanderlog-mcp/commit/b4c7d8951d61b0c0818583668fe333c110611b05))
+* take an exact destination name over a more popular other place ([5411159](https://github.com/isaac-douglas/wanderlog-mcp/commit/541115998ef25eb87479fb7dc1fa324c073557a6))
+* print links within Wanderlog as whole https://wanderlog.com links ([6f35690](https://github.com/isaac-douglas/wanderlog-mcp/commit/6f356903a0367703bb023f9869cac85825f6ca83))
+* leave out a guide's or trip's missing dates, days and counts ([7c4448b](https://github.com/isaac-douglas/wanderlog-mcp/commit/7c4448b7d0affb64c4f1c6637791c07eee859e47))
 * do not take a state for the city named before it ([b3d9fd2](https://github.com/isaac-douglas/wanderlog-mcp/commit/b3d9fd28e664c103e84985b9ba115c563a9f43f6))
 * rank thin ratings last, and keep what a failed search part had found ([2c7024d](https://github.com/isaac-douglas/wanderlog-mcp/commit/2c7024d2bd7b8610ef4ec8b4c95205d968bd63e6))
 

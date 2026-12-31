@@ -14,6 +14,8 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 
 release-please leaves a commit without a conventional prefix out of the notes. 18 non-merge commits from v0.3.1 to f7f783d had none. Seven of them changed something users notice (the rest are CI, lint, formatting and small internal changes), and the commit that added this section names those in its message, one `feat:` or `fix:` entry each, with the original hash.
 
+Commits made before the previous release commit but merged after it were left out of 0.5.1's notes (seen; the cause is inferred), so compare the notes with `git log --no-merges <last tag>..main` before merging a release request.
+
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
 
 Observed on a throwaway trip; causes are inferred. Paths are under src/.
