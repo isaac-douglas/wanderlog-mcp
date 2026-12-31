@@ -621,3 +621,110 @@ describe.runIf(asked)("Whether a hotel search shows the account's currency (live
     }
   });
 });
+
+// Read-only. What the hotel search and the text place search send, which the server's handling of
+// them was built on from the website's code alone. Prints field names, small sets of public values
+// and counts
+describe.runIf(asked)("What the hotel and place searches send (live)", () => {
+  let reader: LiveSession | undefined;
+
+  beforeAll(async () => {
+    reader = await openLiveSession();
+  });
+
+  afterAll(async () => {
+    await reader?.close();
+  });
+
+  const words = (values: unknown[]) =>
+    [...new Set(values.map(String))]
+      .filter((v) => /^[\p{L}\p{N} _./&'-]{1,40}$/u.test(v))
+      .slice(0, 60)
+      .join(", ");
+  const keys = (values: unknown[]) =>
+    words(values.flatMap((v) => (typeof v === "object" && v !== null ? Object.keys(v) : [])));
+
+  it("(h) hotel offers and filters", { timeout: 180_000 }, async () => {
+    const { ctx } = must(reader);
+    const day = (ahead: number) =>
+      new Date(Date.now() + ahead * 86_400_000).toISOString().slice(0, 10);
+    const geo = must((await ctx.rest.geoAutocomplete("Bangkok"))[0]);
+    const base = {
+      geoId: geo.id,
+      bounds: must(geo.bounds),
+      startDate: day(30),
+      endDate: day(32),
+      adultCount: 2,
+      roomCount: 1,
+      childrenAges: [],
+      sortBy: "ratings" as const,
+    };
+    const ask = async (body: Parameters<typeof ctx.rest.searchLodgings>[0]) => {
+      for (let tries = 0; ; tries++) {
+        const page = await ctx.rest.searchLodgings(body);
+        if (page.isComplete || tries >= 10) return page.offers;
+        await sleep(1_000);
+      }
+    };
+    const offers = await ask(base);
+    const rates = offers.flatMap((o) => o.priceRates ?? (o.priceRate ? [o.priceRate] : []));
+    const lodgings = offers.map((o) => o.lodging);
+    report("h", `offers ${String(offers.length)}; lodging keys: ${keys(lodgings)}`);
+    report("h", `rate keys: ${keys(rates)}; frequency: ${words(rates.map((r) => r.frequency))}`);
+    report("h", `rating sources: ${words(lodgings.map((l) => l.rating?.source))}`);
+    for (const source of new Set(lodgings.map((l) => l.rating?.source))) {
+      const values = lodgings.flatMap((l) =>
+        l.rating && l.rating.source === source ? [l.rating.value] : [],
+      );
+      if (values.length === 0) continue;
+      report(
+        "h",
+        `${words([source])} scores ${String(Math.min(...values))} to ${String(Math.max(...values))}`,
+      );
+    }
+    const own = lodgings.flatMap((l) => (l.wanderlogRating ? [l.wanderlogRating] : []));
+    report("h", `wanderlogRating on ${String(own.length)}, highest ${String(Math.max(0, ...own))}`);
+    const one = rates.find((r) => r.total);
+    if (one) {
+      report("h", `two nights: amount ${String(one.amount)}, total ${String(one.total?.amount)}`);
+    }
+    report(
+      "h",
+      `amenity names: ${words(lodgings.flatMap((l) => l.amenities ?? []).map((a) => a.name))}`,
+    );
+    report("h", `accommodation types: ${words(lodgings.map((l) => l.accommodationType))}`);
+    const amounts = rates.map((r) => r.amount).filter((a) => typeof a === "number");
+    const band = { minPrice: 0, maxPrice: Math.ceil(Math.max(0, ...amounts) / 2) };
+    const banded = await ask({ ...base, filters: { priceRange: band } });
+    report("h", `with priceRange up to ${String(band.maxPrice)}: ${String(banded.length)} offers`);
+    const named = await ask({ ...base, filters: { propertyName: "Hilton" } });
+    report(
+      "h",
+      `with propertyName: ${String(named.length)} offers, ${String(named.filter((o) => /hilton/i.test(o.lodging.name)).length)} named so`,
+    );
+    const lows = (await ask({ ...base, sortBy: "lowestToHighest" })).flatMap((o) =>
+      o.priceRate ? [o.priceRate.amount] : [],
+    );
+    const rises = lows.filter((price, i) => i > 0 && price < must(lows[i - 1])).length;
+    report("h", `lowestToHighest: ${String(lows.length)} prices, ${String(rises)} out of order`);
+  });
+
+  it("(i) the text place search", async () => {
+    const { ctx } = must(reader);
+    const request = { query: "coffee", latitude: 38.72, longitude: -9.14, radiusMeters: 15_000 };
+    const answer = await fetch(
+      `${ctx.config.baseUrl}/api/placesAPI/searchPlaces?request=${encodeURIComponent(JSON.stringify(request))}`,
+      { headers: { Cookie: ctx.config.cookieHeader, "User-Agent": ctx.config.userAgent } },
+    );
+    const body = (await answer.json()) as { success?: boolean; data?: unknown[] };
+    const data = Array.isArray(body.data) ? body.data : [];
+    report(
+      "i",
+      `status ${String(answer.status)}, success ${String(body.success)}, ${String(data.length)} places, keys: ${keys(data)}`,
+    );
+    report(
+      "i",
+      `kept by the client: ${String((await ctx.rest.searchPlacesByText(request)).length)}`,
+    );
+  });
+});

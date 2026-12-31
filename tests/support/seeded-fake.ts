@@ -1,4 +1,5 @@
 // The fake server stocked with what the live tests search for, so they can run offline.
+import { must } from "./must.ts";
 import type { Geo, PlaceData, TripPlan } from "../../src/types.ts";
 import { FakeWanderlog, SESSION_SECRET } from "./fake-wanderlog.ts";
 
@@ -69,6 +70,8 @@ export async function startSeededFake() {
   ];
   server.places = [
     ...PLACE_NAMES.map((name, i) => place(name, `pid-${String(i)}`)),
+    // Found by what it is, which name completion cannot
+    { ...place("Casa Nova", "pid-casa-nova"), types: ["restaurant"] },
     place("Queenstown Gardens", "ChIJrwm7l7Tj1KkRtwIpvNpNEQs"),
   ];
   server.guides.set(5, {
@@ -85,40 +88,54 @@ export async function startSeededFake() {
     ],
   });
   server.guideContent.set(guide.key, guide);
+  // As the live search was seen to: in no order of price, scores on two scales, links without the
+  // site in front, and (in the server itself) filters that change nothing
+  const hotel = (id: string, name: string, amount: number, source: string, value: number) => ({
+    lodging: {
+      id: { type: "google", lodgingId: id },
+      name,
+      rating: { source, value },
+      location: { latitude: 13.7, longitude: 100.5 },
+    },
+    priceRate: {
+      site: "google",
+      amount,
+      currencyCode: "USD",
+      frequency: "nightly",
+      bookingUrl: `/hotels/details/${id}/stay`,
+    },
+  });
+  // More than one price: one alone is not taken as the account's currency
   server.lodgingPages = [
     {
       isComplete: true,
       offers: [
-        {
-          lodging: {
-            id: { type: "google", lodgingId: "h1" },
-            name: "Test Hotel",
-            location: { latitude: 13.7, longitude: 100.5 },
-          },
-          priceRate: {
-            site: "google",
-            amount: 100,
-            currencyCode: "USD",
-            bookingUrl: "https://example.com/h1",
-          },
-        },
-        {
-          // A second price: one alone is not taken as the account's currency
-          lodging: {
-            id: { type: "google", lodgingId: "h2" },
-            name: "Other Hotel",
-            location: { latitude: 13.8, longitude: 100.6 },
-          },
-          priceRate: {
-            site: "google",
-            amount: 150,
-            currencyCode: "USD",
-            bookingUrl: "https://example.com/h2",
-          },
-        },
+        hotel("h1", "Riverside Hotel", 140, "google", 4.3),
+        hotel("h2", "Garden Hostel", 38.35, "kayak", 8.7),
+        hotel("h3", "Station Inn", 102.3, "google", 4.8),
+        hotel("h4", "Riverside Annex", 58.39, "kayak", 7.1),
       ],
     },
   ];
+  const undated = {
+    ...guide,
+    id: 2,
+    key: "undatedguidekey",
+    title: "Where to eat in New York City",
+    startDate: null,
+    endDate: null,
+    days: null,
+    placeCount: 13,
+  } as unknown as TripPlan;
+  server.guideContent.set(undated.key, undated);
+  must(server.guides.get(5)).guides.push({
+    id: 2,
+    key: undated.key,
+    title: undated.title,
+    user: { id: 1, username: "author", name: "Author" },
+    keyType: "view",
+    type: "guide",
+  });
   return {
     server,
     env: {
