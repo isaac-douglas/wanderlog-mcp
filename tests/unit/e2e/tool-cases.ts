@@ -132,20 +132,20 @@ export const TOOL_CASES: Record<string, ToolCase> = {
   },
 
   wanderlog_search_places: {
-    args: { trip_key, query: "market", response_format: "detailed" },
+    args: { trip_key, query: "Time Out", response_format: "detailed" },
     reply: "1. Time Out Market — Time Out Market Street, Lisbon\n   place_id: pid-time-out-market",
     check: (w) => {
       const sent = JSON.parse(
         must(must(w.fake.requestsTo("/api/placesAPI/autocomplete")[0]).query.get("request")),
       ) as unknown;
       expect(sent).toMatchObject({
-        input: "market",
+        input: "Time Out",
         location: { latitude: 38.7, longitude: -9.1 },
         radius: 15000,
       });
     },
     fails: {
-      args: { trip_key: "nope", query: "market" },
+      args: { trip_key: "nope", query: "Time Out" },
       reply: missingTrip.reply,
       problem: missingTrip.problem,
     },
