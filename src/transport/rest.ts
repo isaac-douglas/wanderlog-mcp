@@ -5,6 +5,7 @@ import {
   WanderlogAuthError,
   WanderlogError,
   WanderlogNetworkError,
+  WanderlogSlowError,
   WanderlogNotFoundError,
 } from "../errors.js";
 import type {
@@ -334,7 +335,8 @@ export class RestClient {
       const problem = deadline.signal.aborted
         ? `timed out after ${String(limit / 1000)} s`
         : `failed${codeSuffix(err)}`;
-      throw new WanderlogNetworkError(
+      const Failure = deadline.signal.aborted ? WanderlogSlowError : WanderlogNetworkError;
+      throw new Failure(
         `Request to ${named} ${problem}`,
         write ? checkBeforeRepeating(method) : undefined,
       );

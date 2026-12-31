@@ -138,6 +138,9 @@ export class WanderlogNetworkError extends WanderlogError {
   }
 }
 
+/** A request given up at its time limit, so trying again costs that long again. */
+export class WanderlogSlowError extends WanderlogNetworkError {}
+
 /**
  * Status for a failed login. A Wanderlog 5xx or an unreachable wanderlog.com
  * is a 502, so the HTTP transport's clients, and requireAuth, can tell "try

@@ -66,6 +66,8 @@ export async function checkedSubmit(
   entry: CacheEntry,
   link: Link,
   batch: Json0Op[],
+  /** Called right before the first send, to stop it by throwing. */
+  beforeSend?: () => void,
 ): Promise<void> {
   let ops = batch;
   let resend: SentOp | undefined;
@@ -81,6 +83,7 @@ export async function checkedSubmit(
     // The connection can go between the steps of one call. Nothing of this one has been sent
     // yet, so it is written again for the trip as it now is
     if (attempt === 1 && !moved.already && !link.client.isSubscribed) await move();
+    if (attempt === 1) beforeSend?.();
     const before = entry.snapshot;
     let failure: { error: unknown; rejected: boolean } | undefined;
     try {

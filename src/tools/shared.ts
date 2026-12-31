@@ -2,7 +2,7 @@ import { quoted } from "./tool-result.js";
 import type { AppContext } from "../context.js";
 import type { CacheEntry } from "../cache/trip-cache.js";
 import { requestSignal } from "../cancellation.js";
-import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { WanderlogError, WanderlogSlowError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { type DaySection, resolveDay } from "../resolvers/day.js";
 import { defined, titleText, oneLine } from "../guards.js";
@@ -51,23 +51,19 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
   return next;
 }
 
-/** A connection that could not be had, which the next one in line would only wait for again. */
-const UNREACHED = new Set([
-  "ws_timeout",
-  "subscribe_timeout",
-  "ws_closed",
-  "ws_error",
-  "ws_upgrade_failed",
-  "network",
-]);
+/** Failures to connect that took a long wait, which the next one in line would only repeat. */
+const slowToFail = (error: WanderlogError) =>
+  error instanceof WanderlogSlowError ||
+  error.code === "ws_timeout" ||
+  error.code === "subscribe_timeout";
 
-/** How many writes have been asked for, and per trip the last failure to connect. */
+/** How many writes have been asked for, and per trip the last slow failure to connect. */
 let asked = 0;
 const unreached = new Map<string, { asked: number; error: WanderlogError }>();
 
 /**
  * The entry for the write that was `turn`th to be asked for. One already waiting when the
- * connection failed gets that failure too: MCP clients give up after 60 s, which a few full
+ * connection timed out gets that failure too: MCP clients give up after 60 s, which a few full
  * waits in a row pass.
  */
 async function entryFor(ctx: AppContext, tripKey: string, turn: number): Promise<CacheEntry> {
@@ -76,11 +72,20 @@ async function entryFor(ctx: AppContext, tripKey: string, turn: number): Promise
   try {
     return await ctx.tripCache.getEntry(tripKey);
   } catch (error) {
-    if (error instanceof WanderlogError && UNREACHED.has(error.code)) {
+    if (error instanceof WanderlogError && slowToFail(error)) {
       unreached.set(tripKey, { asked, error });
     }
     throw error;
   }
+}
+
+/** Stops a write whose request was given up, while nothing of it has gone out. */
+function stillWanted(): void {
+  if (!requestSignal.getStore()?.aborted) return;
+  throw new WanderlogError(
+    "The request was cancelled before anything was sent, so nothing was changed.",
+    "cancelled",
+  );
 }
 
 /**
@@ -115,14 +120,8 @@ export async function submitOp<T>(
     const link = { client: ctx.pool.get(tripKey) };
     const sent: { landed?: boolean } = {};
     const submit = async (ops: Json0Op[]): Promise<void> => {
-      if (!sent.landed && requestSignal.getStore()?.aborted) {
-        throw new WanderlogError(
-          "The request was cancelled before anything was sent, so nothing was changed.",
-          "cancelled",
-        );
-      }
       try {
-        await checkedSubmit(ctx, tripKey, entry, link, ops);
+        await checkedSubmit(ctx, tripKey, entry, link, ops, sent.landed ? undefined : stillWanted);
         sent.landed = true;
       } catch (err) {
         throw sent.landed ? partlySaved(err) : err;

@@ -158,23 +158,17 @@ async function calledSo(
 }
 
 /**
- * The result a name means: one called just that, else the first. Refuses a name typed without accents that fits, as well as the first result, one spelled with
- * them: "pho" is Pho 24 as written and Phở Thìn as meant.
+ * Refuses a name typed without accents that fits, as well as the first result, one spelled with
+ * them: "pho" is Pho 24 as written and Phở Thìn as meant. A result called just that is meant.
  */
-function meantBy(query: string, found: PlaceSuggestion[]): PlaceSuggestion | undefined {
+function refuseLookAlikes(query: string, found: PlaceSuggestion[]): void {
   const loose = (text: string) => normalize(fold(text));
   const wanted = loose(query);
-  const [top] = found;
-  if (wanted !== normalize(query)) return top;
-  const exact =
-    found.find((each) => normalize(nameOf(each)) === wanted) ??
-    found.find((each) => loose(nameOf(each)) === wanted);
-  if (exact) return exact;
+  if (wanted !== normalize(query) || found.some((each) => loose(nameOf(each)) === wanted)) return;
   const fits = found.filter((each) => holdsWords(loose(nameOf(each)), wanted));
   const asTyped = fits.filter((each) => holdsWords(normalize(nameOf(each)), wanted));
-  if (!top || !fits.includes(top) || asTyped.length === 0 || asTyped.length === fits.length) {
-    return top;
-  }
+  const [top] = found;
+  if (!top || !fits.includes(top) || asTyped.length === 0 || asTyped.length === fits.length) return;
   const lines = fits.map(
     (each, i) =>
       `  ${String(i + 1)}. ${oneLine(each.description)} (place_id ${oneLine(each.place_id)})`,
@@ -213,9 +207,10 @@ export async function addPlace(ctx: AppContext, args: Args): Promise<ToolResult>
         location: { latitude: center.lat, longitude: center.lng },
         radius: SEARCH_RADIUS_METERS,
       });
-      const meant = meantBy(query, predictions);
-      fromTextSearch = !meant;
-      const placeId = meant?.place_id ?? (await calledSo(ctx, query, center));
+      const [topPrediction] = predictions;
+      refuseLookAlikes(query, predictions);
+      fromTextSearch = !topPrediction;
+      const placeId = topPrediction?.place_id ?? (await calledSo(ctx, query, center));
       if (placeId === undefined) {
         throw new WanderlogError(
           `No place found matching "${query}" near ${titleText(entry.snapshot.title)}`,

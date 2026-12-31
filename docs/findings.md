@@ -289,7 +289,7 @@ Open:
 
 ## Writes queued on a silent trip (2026-12-31)
 
-Writes to one trip run in turn, so their waits add up: on a trip that does not answer, four parallel writes failed at 20, 40, 60 and 80 s, and one was still sent after a client that waits 60 s had given up (reproduced with stubs). Each call's REST pre-check comes on top of the subscribe's waits. Now a call that was already queued when the connection failed gets that failure at once, and nothing is sent for a request cancelled before its first send. A sent op is never resent for either reason.
+Writes to one trip run in turn, so their waits add up: on a trip that does not answer, four parallel writes failed at 20, 40, 60 and 80 s, and one was still sent after a client that waits 60 s had given up (reproduced with stubs). Each call's REST pre-check comes on top of the subscribe's waits. Now a call that was already queued when the connection timed out (handshake, subscribe or REST time limit) gets that failure at once; after a quick failure each queued call tries for itself, and nothing is sent for a request cancelled before its first send. A sent op is never resent for either reason.
 
 ## search_hotels and the currency preference (2026-12-25)
 

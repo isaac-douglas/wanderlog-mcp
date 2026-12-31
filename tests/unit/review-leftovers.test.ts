@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestSignal } from "../../src/cancellation.ts";
 import type { AppContext } from "../../src/context.ts";
-import { WanderlogError, WanderlogNetworkError } from "../../src/errors.ts";
+import { WanderlogError, WanderlogNetworkError, WanderlogSlowError } from "../../src/errors.ts";
 import { resolvePlaceRef } from "../../src/resolvers/place-ref.ts";
 import { addPlace } from "../../src/tools/add-place.ts";
 import { findHotels, searchHotels, type SearchHotelsArgs } from "../../src/tools/search-hotels.ts";
@@ -265,7 +265,7 @@ describe("add_place with only the text search to go by", () => {
   });
 });
 
-describe("add_place with a result called exactly what was asked for", () => {
+describe("add_place with a result called exactly what was asked for, further down", () => {
   const add = async (query: string, results: string[]) => {
     const asked: string[] = [];
     const { ctx } = toolContext(lisbonTrip(), {
@@ -285,14 +285,14 @@ describe("add_place with a result called exactly what was asked for", () => {
   };
 
   it.each([
-    ["pho", ["Phở 24", "Pho"], "Pho"],
-    ["pho", ["Pho 24", "Phở", "Pho"], "Pho"],
-    ["pho", ["Pho 24", "Phở"], "Phở"],
-    ["Phở", ["Pho 24", "Phở"], "Pho 24"],
-    ["Louvre", ["Louvre Museum", "Hotel"], "Louvre Museum"],
-  ])("adds for %s out of %j: %s", async (query, results, meant) => {
-    expect(await add(query, results)).toEqual([meant]);
-  });
+    ["Sagrada Familia", ["Basílica de la Sagrada Família", "Sagrada Familia"]],
+    ["pho", ["Pho 24", "Phở", "Pho"]],
+  ])(
+    "adds the first result for %s, an exact name only sparing the question",
+    async (query, results) => {
+      expect(await add(query, results)).toEqual([results[0]]);
+    },
+  );
 });
 
 describe("a reference with an article that only part of a name has", () => {
@@ -346,7 +346,7 @@ describe("writes queued on a trip that does not answer", () => {
     vi.useRealTimers();
   });
 
-  const silent = (code = "subscribe_timeout") => {
+  const silent = (error: WanderlogError = new WanderlogError("no answer", "subscribe_timeout")) => {
     let tries = 0;
     const ctx = {
       pool: { get: () => ({}) },
@@ -355,7 +355,7 @@ describe("writes queued on a trip that does not answer", () => {
           new Promise((_resolve, reject) => {
             tries++;
             setTimeout(() => {
-              reject(new WanderlogError("no answer", code));
+              reject(error);
             }, 20_000);
           }),
       },
@@ -369,19 +369,17 @@ describe("writes queued on a trip that does not answer", () => {
     );
 
   it.each([
-    "ws_timeout",
-    "subscribe_timeout",
-    "ws_closed",
-    "ws_error",
-    "ws_upgrade_failed",
-    "network",
-  ])("share one failure (%s)", async (code) => {
-    const { ctx, tries } = silent(code);
-    const all = Promise.all([1, 2, 3, 4].map(() => write(ctx, code)));
+    new WanderlogError("no answer", "ws_timeout"),
+    new WanderlogError("no answer", "subscribe_timeout"),
+    new WanderlogSlowError("timed out"),
+  ])("share one slow failure (%s)", async (error) => {
+    const { ctx, tries } = silent(error);
+    const key = `${error.code} ${error.name} ${error.message}`;
+    const all = Promise.all([1, 2, 3, 4].map(() => write(ctx, key)));
 
     await vi.advanceTimersByTimeAsync(20_000);
 
-    expect(await all).toEqual(Array(4).fill(code));
+    expect(await all).toEqual(Array(4).fill(error.code));
     expect(tries()).toBe(1);
   });
 
@@ -399,13 +397,17 @@ describe("writes queued on a trip that does not answer", () => {
     expect(tries()).toBe(2);
   });
 
-  it("do not share a failure that is not the connection's", async () => {
-    const { ctx, tries } = silent("not_found");
-    const all = Promise.all([write(ctx, "gone"), write(ctx, "gone")]);
+  it.each([
+    new WanderlogError("gone", "not_found"),
+    new WanderlogError("closed", "ws_closed"),
+    new WanderlogNetworkError("reset"),
+  ])("each try for themselves after a quick one (%s)", async (error) => {
+    const { ctx, tries } = silent(error);
+    const all = Promise.all([write(ctx, error.code), write(ctx, error.code)]);
 
     await vi.advanceTimersByTimeAsync(40_000);
 
-    expect(await all).toEqual(["not_found", "not_found"]);
+    expect(await all).toEqual([error.code, error.code]);
     expect(tries()).toBe(2);
   });
 });
@@ -446,5 +448,26 @@ describe("a write whose request was given up", () => {
     );
 
     expect(submitted).toHaveLength(2);
+  });
+
+  it("sends nothing where it was given up while reconnecting", async () => {
+    const call = new AbortController();
+    const { ctx, submitted } = toolContext(lisbonTrip());
+    const client = ctx.pool.get("T") as unknown as { isSubscribed: boolean };
+    const refresh = vi.fn(() => {
+      client.isSubscribed = true;
+      call.abort();
+      return Promise.resolve();
+    });
+    Object.assign(ctx.tripCache, { refresh });
+    client.isSubscribed = false;
+
+    const done = requestSignal.run(call.signal, () =>
+      submitOp(ctx, "T", (_entry, submit) => submit([{ p: ["title"], od: "x", oi: "y" }])),
+    );
+
+    await expect(done).rejects.toMatchObject({ code: "cancelled" });
+    expect(refresh).toHaveBeenCalled();
+    expect(submitted).toEqual([]);
   });
 });

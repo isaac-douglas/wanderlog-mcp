@@ -1,3 +1,4 @@
+import { WanderlogSlowError } from "../../src/errors.ts";
 // Time limits, cancellation and retries of REST requests. Only reads are ever sent twice: a GET,
 // and the hotel search after a gateway error.
 import { getEventListeners } from "node:events";
@@ -97,6 +98,7 @@ describe("time limit", () => {
     await pass(1);
 
     expect(seen.error).toMatchObject({ code: "network" });
+    expect(seen.error).toBeInstanceOf(WanderlogSlowError);
     expect(seen.error?.message).toMatch(
       new RegExp(`^Request to \\w+ /api/\\S+ timed out after ${String(seconds)} s$`),
     );
