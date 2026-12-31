@@ -5,6 +5,7 @@ name: Uptime
 on:
   schedule:
     - cron: "23 */6 * * *"
+  workflow_dispatch:
 
 permissions: {}
 
