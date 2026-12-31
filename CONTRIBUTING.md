@@ -64,7 +64,7 @@ Releases are GitHub Releases; nothing is published to npm.
 1. A push to `main` runs the CI checks, then release-please opens or updates a release pull request.
 2. Merging that pull request tags the version and creates a draft release.
 3. The workflow re-runs all checks on the tag, builds and smoke-tests the tarball, attaches it as `wanderlog-mcp-VERSION.tgz` (and `wanderlog-mcp.tgz`), and publishes the release.
-4. Last, it deploys that tag to the hosted server (Fly app `wanderlog-mcp-04ec2338`), if the repository secret `FLY_API_TOKEN` exists ([README.md](README.md#deploy-each-release-from-github)). If the deploy or the check after it fails, the previous image is put back and the run fails.
+4. Last, it deploys that tag to the hosted server (Fly app `wanderlog-mcp-04ec2338`), if the repository secret `FLY_API_TOKEN` exists ([README.md](README.md#deploy-each-release-from-github)). It then smoke-tests the deployed server. If the deploy, the check or the smoke test fails, the previous image is put back and the run fails; if Wanderlog itself is at fault, the run fails and the release stays.
 
 If the tag and draft release exist but a later step failed, fix the cause on `main`, then run `gh workflow run release.yml -f tag=vX.Y.Z` (or Actions, Release, Run workflow): it repeats steps 3 and 4 with `main`'s workflows on the tag's code.
 

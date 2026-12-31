@@ -168,7 +168,8 @@ Single-user mode (`WANDERLOG_ACCESS_KEY` set; `src/access-key.ts`) is the one me
 
 Releases deploy themselves (`deploy` in `release.yml`, `scripts/fly-deploy.mjs`; built 2026-12-30, not yet run on GitHub or against Fly):
 
-- Tested only against a fake flyctl. Read from flyctl v0.5.44's source, not tried: the fields of `machine list --json`, that `config show` prints the deployed config, and that `deploy --image` takes `name:tag@sha256:...`.
+- The smoke test (`scripts/deployed-smoke.mjs`) fails a release whose guide header shows `null →`. `formatTripHeader` prints that for a guide without dates, so fix that before the first release, or the deploy is rolled back if the first Tokyo guide has none.
+- Tested against a fake flyctl. Tried on the live app: the `image_ref` fields of `machine list --json`, that `config show` output passes `config validate`, and `machine exec ... --json` piping a script to node. Not tried: `deploy --image registry/repository@sha256:...`, which only the rollback uses.
 - A rollback puts back the image and the config, not secrets changed since.
 - Cancelling the run by hand, or a lost runner, stops a deploy with no rollback.
 - GitHub keeps one job waiting per concurrency group: a third deploy queued at once cancels the waiting one.

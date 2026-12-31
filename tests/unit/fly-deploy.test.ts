@@ -1,12 +1,13 @@
 // scripts/fly-deploy.mjs, run as release.yml runs it, against a fake flyctl and server.
 import { spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { must } from "../support/must.js";
 
 const SCRIPT = fileURLToPath(new URL("../../scripts/fly-deploy.mjs", import.meta.url));
 const REF = { registry: "registry.fly.io", repository: "app", digest: "sha256:abc" };
@@ -27,10 +28,12 @@ interface State {
     hang?: boolean;
     keeps?: boolean;
   }[];
-  machines: { state?: string; image_ref?: Partial<typeof REF> }[];
+  machines: { id?: string; state?: string; image_ref?: Partial<typeof REF> }[];
   /** What the --config file of each rollback held */
   configs: unknown[];
   listExit?: number;
+  /** What each `flyctl machine exec` in turn prints; the last repeats */
+  execs: string[];
 }
 
 // Runs as `flyctl`, keeping its state in the file the server reads
@@ -42,7 +45,9 @@ const args = process.argv.slice(2);
 state.calls.push(args);
 let exit = 0;
 let hang = false;
-if (args[0] === "machine") {
+if (args[1] === "exec") {
+  process.stdout.write(state.execs.length > 1 ? state.execs.shift() : state.execs[0]);
+} else if (args[0] === "machine") {
   exit = state.listExit ?? 0;
   process.stdout.write(JSON.stringify(state.machines));
 } else if (args[0] === "config") {
@@ -79,6 +84,8 @@ beforeEach(async () => {
   writeFileSync(join(dir, "flyctl"), FAKE);
   chmodSync(join(dir, "flyctl"), 0o755);
   writeFileSync(join(dir, "fly.toml"), HOSTABLE);
+  mkdirSync(join(dir, "src"));
+  writeFileSync(join(dir, "src", "server.ts"), 'tool(\n    "wanderlog_list_trips",');
   server = createServer((req, res) => {
     const { version, mcp } = state();
     if (req.url === "/healthz") {
@@ -105,7 +112,8 @@ async function deploy(start: Partial<State>, env: Record<string, string> = {}) {
     mcp: 401,
     calls: [],
     deploys: [],
-    machines: [{ state: "started", image_ref: { ...REF } }],
+    machines: [{ id: "m1", state: "started", image_ref: { ...REF } }],
+    execs: [passed],
     configs: [],
     ...start,
   };
@@ -132,6 +140,10 @@ async function deploy(start: Partial<State>, env: Record<string, string> = {}) {
 }
 
 const good = { exit: 0, version: "1.1.0" };
+/** As `machine exec --json` prints it: no exit_code when 0, no stderr when empty */
+const exec = (...lines: string[]) => JSON.stringify({ stdout: `${lines.join("\n")}\n` });
+const passed = exec("PASS tools", "SMOKE ok");
+const execCalls = () => state().calls.filter((args) => args[1] === "exec");
 const restored = { exit: 0, version: "1.0.0" };
 
 describe("fly-deploy", () => {
@@ -243,6 +255,61 @@ describe("fly-deploy", () => {
     );
     expect(code).toBe(0);
     expect(deploys()).toHaveLength(1);
+  });
+
+  it("runs the smoke test inside the machine and logs only its check lines", async () => {
+    const { code, output } = await deploy({
+      deploys: [good],
+      execs: [exec("PASS tools", SECRET, "SMOKE ok")],
+    });
+    expect(code).toBe(0);
+    expect(output).toContain("PASS tools");
+    const [call] = execCalls();
+    expect(call?.slice(0, 3)).toEqual(["machine", "exec", "m1"]);
+    expect(call?.[3]).toMatch(
+      /^sh -c 'cd \/app && echo [\w+/=]+ \| base64 -d \| SMOKE=[\w+/=]+ node --input-type=module -'$/,
+    );
+    const expected = JSON.parse(
+      Buffer.from(must(/SMOKE=([\w+/=]+)/.exec(must(call?.[3]))?.[1]), "base64").toString(),
+    ) as unknown;
+    expect(expected).toEqual({ url, version: "1.1.0", tools: ["wanderlog_list_trips"] });
+    expect(call?.slice(4)).toEqual(["--app", "app", "--timeout", "120", "--json"]);
+  });
+
+  it.each([
+    ["the smoke test fails", exec("FAIL list-trips", "SMOKE failed")],
+    ["the smoke test ends without a verdict", exec("PASS tools")],
+    ["the command exits with an error", JSON.stringify({ stdout: "SMOKE ok", exit_code: 1 })],
+    ["the command prints nothing", "{}"],
+    ["exec itself keeps failing", "Error: unavailable"],
+  ])("rolls back when %s", async (_, printed) => {
+    const { code, output } = await deploy({ deploys: [good, restored], execs: [printed] });
+    expect(code).toBe(1);
+    expect(output).toContain("the previous image is back and healthy");
+  });
+
+  it("tries exec again when it did not run", async () => {
+    const { code } = await deploy({ deploys: [good], execs: ["", passed] });
+    expect(code).toBe(0);
+    expect(execCalls()).toHaveLength(2);
+  });
+
+  it("fails without rolling back when Wanderlog is at fault", async () => {
+    const { code, output } = await deploy({
+      deploys: [good],
+      execs: [exec("FAIL list-trips (Wanderlog)", "SMOKE unavailable")],
+    });
+    expect(code).toBe(1);
+    expect(output).toContain("FAIL list-trips (Wanderlog)");
+    expect(output).toContain("NOT rolled back");
+    expect(deploys()).toHaveLength(1);
+  });
+
+  it("deploys nothing when the release's tool names cannot be read", async () => {
+    writeFileSync(join(dir, "src", "server.ts"), "");
+    const { code } = await deploy({});
+    expect(code).toBe(1);
+    expect(state().calls).toEqual([]);
   });
 
   it.each([

@@ -1,5 +1,6 @@
-// Deploys a release to the hosted server on Fly.io and checks it, putting back the
-// image that ran before if either fails. release.yml runs it; needs flyctl on PATH
+// Deploys a release to the hosted server on Fly.io, checks it and runs
+// deployed-smoke.mjs inside the machine, putting back the image that ran before if
+// any of that fails. release.yml runs it; needs flyctl on PATH
 // and FLY_API_TOKEN. Env: TAG (vX.Y.Z), APP, SOURCE_DIR (the tag's checkout),
 // ALLOW_DOWNGRADE ("true" for a redeploy asked for by hand).
 import { spawnSync } from "node:child_process";
@@ -9,7 +10,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 /**
- * @typedef {{ state?: string, image_ref?: { registry?: string, repository?: string, digest?: string } }} Machine
+ * @typedef {{ id?: string, state?: string, image_ref?: { registry?: string, repository?: string, digest?: string } }} Machine
  */
 
 /** @returns {unknown} */
@@ -42,6 +43,7 @@ const ROLLBACK_MS = duration("ROLLBACK_TIMEOUT_MS", 6 * 60_000);
 const HEALTH_MS = duration("HEALTH_TIMEOUT_MS", 3 * 60_000);
 const QUERY_MS = duration("QUERY_TIMEOUT_MS", 60_000);
 const POLL_MS = duration("POLL_MS", 5_000);
+const EXEC_MS = duration("EXEC_TIMEOUT_MS", 150_000);
 const REQUEST_MS = 10_000;
 
 /** @param {string} path @param {RequestInit} [init] */
@@ -210,6 +212,62 @@ async function rollBack(previous, before) {
   throw new Error(`${version} was not deployed; the previous image is back and healthy`);
 }
 
+/** The names of the tools the release registers. */
+function releasedTools() {
+  const server = readFileSync(join(source, "src", "server.ts"), "utf8");
+  const names = [...server.matchAll(/\btool\(\s*"(wanderlog_\w+)"/g)].map((match) =>
+    String(match[1]),
+  );
+  if (names.length === 0) throw new Error(`Found no tool names in ${tag}'s src/server.ts`);
+  return names;
+}
+
+/**
+ * Runs deployed-smoke.mjs in the machine, so that the access key never leaves it.
+ * "unavailable" is a failure that the previous image would share.
+ * @param {string[]} tools
+ * @returns {"ok" | "failed" | "unavailable"}
+ */
+function smoke(tools) {
+  const script = readFileSync(new URL("./deployed-smoke.mjs", import.meta.url), "base64");
+  const expected = Buffer.from(JSON.stringify({ url, version, tools })).toString("base64");
+  const command = `sh -c 'cd /app && echo ${script} | base64 -d | SMOKE=${expected} node --input-type=module -'`;
+
+  // Twice: exec itself can fail on a machine that has only just started
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const all = machines();
+    const id = (all.find((one) => one.state === "started") ?? all[0])?.id ?? "";
+    const result = spawnSync(
+      "flyctl",
+      ["machine", "exec", id, command, "--app", app, "--timeout", "120", "--json"],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "inherit"],
+        timeout: EXEC_MS,
+        killSignal: "SIGKILL",
+      },
+    );
+    let reply;
+    try {
+      // fly exits 0 even when the command fails, and leaves out fields that are empty or 0
+      reply = /** @type {{ stdout?: string, exit_code?: number }} */ (parseJson(result.stdout));
+    } catch {
+      console.log(`::warning::The smoke test did not run (attempt ${String(attempt)})`);
+      continue;
+    }
+    const lines = (reply.stdout ?? "").trim().split("\n");
+    // Only lines of the script's own making: nothing else the machine says is logged
+    for (const line of lines) {
+      if (/^(PASS|FAIL) [a-z-]+( \(Wanderlog\))?$/.test(line)) console.log(line);
+    }
+    const last = lines.at(-1);
+    if ((reply.exit_code ?? 0) !== 0) return "failed";
+    if (last === "SMOKE ok") return "ok";
+    return last === "SMOKE unavailable" ? "unavailable" : "failed";
+  }
+  return "failed";
+}
+
 /** @param {unknown} error */
 const reason = (error) => (error instanceof Error ? error.message : "unknown error");
 
@@ -226,6 +284,7 @@ async function main(dir) {
     throw new Error(`${tag} cannot be hosted: its fly.toml has no /healthz check`);
   }
 
+  const tools = releasedTools();
   const before = await healthy();
   // A release finished late must not replace a newer one
   if (!allowDowngrade && before !== undefined && newer(before, version)) {
@@ -235,11 +294,12 @@ async function main(dir) {
   // Read before deploying: without it there is nothing to put back
   const previous = running(dir);
 
+  let verdict;
   try {
     flyDeploy(["--remote-only"], DEPLOY_MS);
     await check(version);
-    console.log(`Deployed ${version}`);
-    return;
+    verdict = smoke(tools);
+    if (verdict === "failed") throw new Error("the smoke test failed");
   } catch (error) {
     console.log(`::error::Deploying ${version} failed: ${reason(error)}`);
     if (previous === undefined) {
@@ -247,12 +307,19 @@ async function main(dir) {
         cause: error,
       });
     }
+    if (await untouched(previous.image)) {
+      throw new Error(`${version} was not deployed; the server still runs the previous image`, {
+        cause: error,
+      });
+    }
+    await rollBack(previous, before);
   }
-
-  if (await untouched(previous.image)) {
-    throw new Error(`${version} was not deployed; the server still runs the previous image`);
+  if (verdict === "unavailable") {
+    throw new Error(
+      `${version} is deployed and was NOT rolled back: the smoke test found Wanderlog down or its login expired, which the previous version would meet too. See README.md, "Replacing the login", then redeploy`,
+    );
   }
-  await rollBack(previous, before);
+  console.log(`Deployed ${version}`);
 }
 
 const dir = mkdtempSync(join(tmpdir(), "fly-deploy-"));
