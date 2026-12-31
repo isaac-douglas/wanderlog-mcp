@@ -117,6 +117,14 @@ describe("a price band Wanderlog may read in another currency", () => {
     expect(banded).toEqual([true]);
   });
 
+  it("is not judged by offers with no price", async () => {
+    const { ctx, banded } = world([[hotel("mid", 1500), hotel("x", null), hotel("y", null)]]);
+
+    await find(ctx);
+
+    expect(banded).toEqual([true]);
+  });
+
   it("shows the price buckets and says it was sent when nothing matches", async () => {
     const { ctx } = world([[], [hotel("cheap", 40)]]);
 
