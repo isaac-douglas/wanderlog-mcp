@@ -3,12 +3,14 @@ name: Release
 on:
   push:
     branches: [main]
-  # Finishes a release whose tag and draft exist but whose later jobs failed
+  # By hand, with exactly one of the two inputs
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag of the draft release to finish, such as v1.2.3
-        required: true
+        description: Finish a DRAFT release whose later jobs failed (tag such as v1.2.3)
+        type: string
+      deploy_tag:
+        description: Deploy a PUBLISHED release to the hosted server again (tag such as v1.2.3)
         type: string
 
 permissions: {}
@@ -52,7 +54,8 @@ jobs:
   # A dispatch goes on only for a draft release whose tagged commit is on main.
   # It writes nothing: GitHub shows drafts only to a token that can write
   draft:
-    if: github.event_name == 'workflow_dispatch'
+    # With neither input it runs too, and fails on the empty tag
+    if: github.event_name == 'workflow_dispatch' && (inputs.tag != '' || inputs.deploy_tag == '')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -65,9 +68,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
+          DEPLOY_TAG: ${{ inputs.deploy_tag }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
           [ "$GITHUB_REF" = refs/heads/main ] || fail "Run this workflow from main"
+          [ -z "$DEPLOY_TAG" ] || fail "Give tag or deploy_tag, not both"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Not a version tag"
           draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
           [ "$draft" = true ] || fail "The release is already published"
@@ -140,3 +145,93 @@ jobs:
           cp ./*.tgz wanderlog-mcp.tgz
           gh release upload "$TAG" ./*.tgz --clobber
           gh release edit "$TAG" --draft=false
+
+  # The hosted server (README.md, "Host it for your phone"), after a release is
+  # published, or again for a published one (deploy_tag). Without the secret it
+  # does nothing. The script is this run's; what it deploys is the release's tag
+  deploy:
+    needs: [release-please, draft, publish]
+    if: >-
+      !cancelled() && github.repository == 'isaac-douglas/wanderlog-mcp' &&
+      (needs.publish.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && inputs.tag == '' && inputs.deploy_tag != ''))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # One deploy at a time, and a running one is never cut off
+    concurrency:
+      group: fly-deploy
+      cancel-in-progress: false
+    # Longer than every wait in scripts/fly-deploy.mjs together, rollback included
+    timeout-minutes: 50
+    steps:
+      - id: token
+        env:
+          PRESENT: ${{ secrets.FLY_API_TOKEN != '' }}
+        run: |
+          [ "$PRESENT" = true ] || echo "::notice::Not deployed: the repository has no FLY_API_TOKEN secret (README.md)"
+          echo "present=$PRESENT" >> "$GITHUB_OUTPUT"
+      - if: steps.token.outputs.present == 'true'
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PUBLISHED_TAG: ${{ needs.draft.outputs.tag_name || needs.release-please.outputs.tag_name }}
+          DRAFT_SHA: ${{ needs.draft.outputs.sha }}
+          DEPLOY_TAG: ${{ inputs.deploy_tag }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          if [ -n "$PUBLISHED_TAG" ]; then
+            tag=$PUBLISHED_TAG
+            ref=${DRAFT_SHA:-$tag}
+          else
+            tag=$DEPLOY_TAG
+            [ "$GITHUB_REF" = refs/heads/main ] || fail "Run this workflow from main"
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Not a version tag"
+            draft=$(gh release view "$tag" --json isDraft --jq .isDraft)
+            [ "$draft" = false ] || fail "The release is not published: finish it with the tag input"
+            ref=$(gh api "repos/$GH_REPO/commits/tags/$tag" --jq .sha)
+            on_main=$(gh api "repos/$GH_REPO/compare/main...$ref" --jq .status)
+            [[ "$on_main" == behind || "$on_main" == identical ]] || fail "The tagged commit is not on main"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - if: steps.token.outputs.present == 'true'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: steps.token.outputs.present == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.release.outputs.ref }}
+          path: source
+          persist-credentials: false
+      - if: steps.token.outputs.present == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # A pinned download rather than a third-party action: no one else's code
+      # runs in the job that holds the token. On an upgrade, take the SHA-256
+      # from the release's flyctl_VERSION_checksums.txt on GitHub
+      - name: Install flyctl
+        if: steps.token.outputs.present == 'true'
+        env:
+          VERSION: 0.5.44
+          SHA256: f2aafe0d7aec9547787cef3448afd6ec579de50504de3d38d9f3e7c5404acd22
+        run: |
+          file="flyctl_${VERSION}_Linux_x86_64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$file" "https://github.com/superfly/flyctl/releases/download/v$VERSION/$file"
+          echo "$SHA256  $file" | sha256sum -c -
+          mkdir flyctl
+          tar -xzf "$file" -C flyctl flyctl
+          echo "$RUNNER_TEMP/flyctl" >> "$GITHUB_PATH"
+      - name: Deploy, check, and roll back on failure
+        if: steps.token.outputs.present == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          APP: wanderlog-mcp-04ec2338
+          SOURCE_DIR: ${{ github.workspace }}/source
+          TAG: ${{ steps.release.outputs.tag }}
+          ALLOW_DOWNGRADE: ${{ inputs.deploy_tag != '' }}
+        run: node scripts/fly-deploy.mjs
