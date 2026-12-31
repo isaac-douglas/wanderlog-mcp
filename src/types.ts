@@ -477,6 +477,8 @@ export interface HotelDeal {
   currency: string;
   /** What `price` is for, where Wanderlog says. */
   per: "night" | "month" | null;
+  /** A monthly price as a night's for one room, to compare by: null where no total tells it. */
+  nightly?: number | null;
   total: { amount: number; currency: string; before_taxes: boolean } | null;
   /** The share taken off the price struck through; 0 without one. */
   discount: number;
@@ -547,6 +549,8 @@ export interface HotelSearchResult {
   passed_filters: Record<string, unknown>;
   unknown_scale_left_out: number;
   other_currency: number;
+  /** A price band was sent to Wanderlog. */
+  band_sent: boolean;
   available_filters: HotelAvailableFilters;
   offers: HotelOffer[];
 }

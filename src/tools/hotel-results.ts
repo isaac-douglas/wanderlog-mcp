@@ -1,7 +1,7 @@
 // What this server makes of a lodging search's offers. Wanderlog's own order and filters are not
 // gone by where the offers themselves can be: it sent unsorted prices and ignored a property name.
 import { foldText } from "../resolvers/geo.js";
-import type { HotelOffer, LodgingInfo } from "../types.js";
+import type { HotelDeal, HotelOffer, LodgingInfo } from "../types.js";
 
 /** What each source's scores are out of, as the website's bundle has it (docs/findings.md). */
 const SCALES = new Map(
@@ -32,8 +32,13 @@ export function ratingOf(
   return { rating: value, scale, score: (value * 10) / scale };
 }
 
+/** What a deal's price is compared by: a night's price for one room. */
+export function amountOf(deal: HotelDeal): number | null {
+  return deal.nightly === undefined ? deal.price : deal.nightly;
+}
+
 /** The offer's lowest price, if it has one in `currency`. */
-function comparablePrice(offer: HotelOffer, currency: string): number | null {
+export function comparablePrice(offer: HotelOffer, currency: string): number | null {
   return (offer.currency || currency) === currency ? offer.price_min : null;
 }
 
@@ -68,7 +73,8 @@ function byValue(a: number | null, b: number | null, direction: 1 | -1): number 
   return (a - b) * direction;
 }
 
-const markdown = (offer: HotelOffer) => Math.max(0, ...offer.deals.map((deal) => deal.discount));
+export const markdown = (offer: HotelOffer) =>
+  Math.max(0, ...offer.deals.map((deal) => deal.discount));
 
 export type HotelSort = "ratings" | "price_low_to_high" | "price_high_to_low" | "deals";
 

@@ -1,6 +1,6 @@
 import type { FlightBlock, Section, TripPlan } from "../types.js";
 import { isFlightBlock } from "../types.js";
-import { datesMeant, inBookingOrder, isFlownAs, isOn, nthOf, withoutArticle } from "./booking.js";
+import { datesMeant, inBookingOrder, isBookedAs, isOn, nthOf, withoutArticle } from "./booking.js";
 import { parseOrdinal } from "./place-ref.js";
 
 export interface FlightRefMatch {
@@ -24,7 +24,7 @@ const FLIGHT_KEYWORDS = new Set(["the flight", "flight", "my flight", "flights"]
  *
  * Accepted forms (case-insensitive, whitespace-tolerant):
  *   - Flight code: "UA3553", "UA 3553", "ua-3553", or a bare number "3553"
- *   - Route: "EWR-YYZ", "EWR → YYZ", "EWR to YYZ"
+ *   - Route: "EWR-YYZ", "EWR → YYZ", "EWR to YYZ", or by city "Newark to Toronto"
  *   - Role keyword: "the flight" — unique only when the trip has one flight
  *   - Ordinals over any of the above, counted in departure order:
  *     "1st flight", "the second flight", "last flight", "2nd UA3553". Ambiguous
@@ -77,5 +77,5 @@ function allFlights(trip: TripPlan): FlightRefMatch[] {
 
 function matchLeft(flights: FlightRefMatch[], left: string): FlightRefMatch[] {
   if (FLIGHT_KEYWORDS.has(left)) return flights;
-  return flights.filter((f) => isFlownAs(f.block, left));
+  return flights.filter((f) => isBookedAs(f.block, left));
 }

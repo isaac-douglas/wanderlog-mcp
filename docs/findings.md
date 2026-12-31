@@ -14,14 +14,22 @@ Known bugs, gaps and observed Wanderlog behaviour. Read this before fixing a bug
 
 release-please leaves a commit without a conventional prefix out of the notes. 18 non-merge commits from v0.3.1 to f7f783d had none. Seven of them changed something users notice (the rest are CI, lint, formatting and small internal changes), and the commit that added this section names those in its message, one `feat:` or `fix:` entry each, with the original hash.
 
+Commits made before the previous release commit but merged after it were left out of 0.5.1's notes (seen; the cause is inferred), so compare the notes with `git log --no-merges <last tag>..main` before merging a release request.
+
 ## Live diagnosis, 2026-12-22, baseline 2e7fb99
 
 Observed on a throwaway trip; causes are inferred. Paths are under src/.
 
 Fixed on baseline: #6 (add/edit flight; shows "? (KBV)"), #7, #16, #19, #20. Not reproduced: #10 (10/10 cold reads, 1.0-1.9 s; one cold annotate took 10 s), #18.
 
+- #10: an unanswered handshake or subscribe is tried once more on a new connection (`TripCache`), before anything of a write is sent. A refresh after a send is not (`write-check.ts` already tries it twice). Never reproduced live. No time limit covers a whole call: two silent tries take 20 to 40 s.
+
 Still open:
 
+- #8: the gaps log says the website can pin a custom place, its bundles show none (see "From the website's code"). Unsettled: look on the site.
+- #6: a flight gets airline and airport names only where the trip already uses those codes
+- #11: nothing in `src` writes "[Omitted long context line]", so it is probably the MCP client's. The concise view cuts long notes and says so
+- #14-16: how the website shows links and edits made here is not seen, nor what its own edits send; no tool returns or takes item ids
 - #2 nothing known marks which list was the default once it is renamed, so adds that name no list take an unnamed one only if it is the trip's one list, and are refused otherwise (`findPlacesToVisitSection`). Look in a live trip for a field that tells it apart. Two lists sharing a heading cannot be told apart by any tool
 - edit_note cannot remove formatting or a link: plain new_text keeps what is there. A note or a place annotation can be rewritten whole (remove_note + add_note; annotate_place); a checklist item cannot, by any tool
 - edit_note line breaks all end like the first changed line, so replacing across a list of mixed kinds (bulleted, then numbered) gives later new lines the first kind (rich-text.ts `replaceInDelta`)
@@ -245,7 +253,7 @@ Revisit if a program or an MCP Apps view needs them: search_hotels and search_gu
 
 Seen in replies of the hosted server: guides without dates headed `null → null`; both price sorts in one unsorted order; any `price_range` giving nothing; `property_name` ignored yet called applied; 4.3 and 8.7 both "rated"; relative `/hotels/details/...` links; concise hotel replies of 41,000 to 55,000 characters; "South Lake Tahoe" resolved to "Lake Tahoe (California)"; generic words finding no places.
 
-From the website's public bundles (build 7795a520; **not yet observed live**, probes (h) and (i) in `tests/integration/probe.test.ts` ask):
+From the website's public bundles (build 7795a520), before the probes below ran:
 
 - Lodging search body: `priceRange` is `{minPrice, maxPrice}` (we sent `[min, max]`), the sorts are `lowestToHighest`, `ratings`, `numOfRatings` (no descending and no deals), `hotelOrVacationRental` is `hotel`, `vacationRental` or `both`, amenity values are `airportShuttle`, `airConditioning`, `freeWifi`, `freeParking`, `freeBreakfast`, `kidFriendly`, `petFriendly`, `pool`, `bar`, `fitnessCenter`, `wheelchairAccess`, accommodation types `entirePlace`, `privateRoom`, `sharedRoom`.
 - Score scales by `rating.source`: google, tripadvisor, yelp, expedia, hotelsCom, vrbo, airbnb out of 5; kayak and wanderlog out of 10. `lodging.wanderlogRating` (out of 10) is shown in preference, and the guest-rating filter is out of 10.
@@ -254,19 +262,38 @@ From the website's public bundles (build 7795a520; **not yet observed live**, pr
 
 `ratings` sorts by score out of 10, then review count, with offers of fewer than 20 reviews (the site's "Few reviews", module 44657 of bundle `3820.main`), an unknown number or no score after the others. A later poll that fails (network, 429, 5xx, unreadable reply) keeps the offers already found, as an unfinished search; the search that tells the account's currency does not.
 
-`search_hotels` reads each search to its end and filters (price band, guest rating, property name, hotel class) and sorts itself. The other filters are passed on, and the reply says they were not checked. `price_range` is never sent: whether Wanderlog reads it in the response currency is unknown.
+Observed live by probes (h) and (i), 2026-12-31, one destination and one test account:
+
+- 577 offers; `frequency` always `nightly`; `total` = `amount` x nights. Kayak scores out of 10, Google and Expedia out of 5; no `wanderlogRating` above 0.
+- `lowestToHighest`: 391 prices, none out of order. `{minPrice, maxPrice}` is honoured (555 offers). `propertyName` is ignored.
+- **The search is capped**: class 2 alone gave 358 offers, 57 of them not among the 577; class 5 gave 200, 25 not among them.
+- With 2 rooms the nightly `amount` halves (median 0.47) and the `total` stays (0.91): `amount` is per room per night, `total` is for all rooms.
+- `searchPlaces`: 20 places with `placeId`, name, latitude and longitude, categories, `numRatings`, rating, address.
+
+So `search_hotels` sends the price band, hotel class and low-to-high price sort to Wanderlog, and still filters (price band, guest rating, property name, hotel class) and sorts itself. High-to-low asks in `ratings` order, so that a cap does not leave only the cheapest. The band is left out of the search that tells the account's currency, and sent in one after. Which currency Wanderlog reads the band in is open (below), so a banded reply is checked in its own currency: if no priced offer is inside the band, or more than 5% are outside, the search is made again without it. Offers of an unbanded search already in hand in that currency are merged in by lodging id, and where the second search fails, what the first found is given as unfinished. A reply with no match says the band was sent. Counts are given as offers Wanderlog sent. The other filters are passed on, and the reply says they were not checked. A monthly rate is compared as total / nights / rooms, and not at all without a total. A total not flagged `isTotalBeforeTaxes` is not claimed either way: one line per reply says taxes are not stated.
 
 Open:
 
-- Whether a search returns every match or is capped: a filter applied here only sees what was sent. Probe (h) asks.
+- The currency Wanderlog reads `priceRange` in: open. Taken to be the account's preference, which the reply's prices are in. If it is another, the band drops offers; the check above catches a reply that is empty or strays, not one that keeps to the band while missing some of it (near-equal currencies). Live probe (h) in `probe.test.ts` settles it: run it, then either drop the guard or convert.
+- How large the cap is, and how Wanderlog chooses what it sends.
 - Whether Wanderlog applies the filters passed on, and whether the offers' amenity names (the reply's filter list) are the values the amenity filter takes.
-- Whether `amount` and `total` are per room or for all of them when `room_count` is over 1; probe (h) asks. The reply does not say.
-- A `monthly` price is compared with nightly ones as a number, in `price_range` and the price sorts.
 - `search_places` puts a query to the text search first when the words before "near", "in" or "around" are kind words (`KINDS`) and "best", "cheap" or the like; "near the hotel" is not resolved to the trip's hotel.
+
+## Names and references (2026-12-31)
+
+- `add_place` takes completion's first result, but asks when a name typed without accents fits it and also one spelled with them ("Pho 24", "Phở Thìn"). Where completion finds nothing it tries the text search, and adds only the one result called just what was asked (accents, case and a leading article aside); otherwise it lists up to eight and changes nothing.
+- A leading "the" is passed over when no name has it, except before a kind word ("the car" is not the Car Museum).
+- "only inside" advice offers "note: …" or "checklist: …" where one says the word and the tool takes it.
+- In `add_checklist`'s `existing`, a leading space means the start of a word, as in `remove_note`. The move tools already match from a word start.
+- `edit_flight`'s `flight` takes a route by city ("Newark to Lisbon"), as other tools do. `add_flight` and `edit_flight` take airports as IATA codes only.
+
+## Writes queued on a silent trip (2026-12-31)
+
+Writes to one trip run in turn, so their waits add up: on a trip that does not answer, four parallel writes failed at 20, 40, 60 and 80 s, and one was still sent after a client that waits 60 s had given up (reproduced with stubs). Each call's REST pre-check comes on top of the subscribe's waits. Now a call that was already queued when the connection timed out (handshake, subscribe or REST time limit) gets that failure at once; after a quick failure each queued call tries for itself, and nothing is sent for a request cancelled before its first send. A sent op is never resent for either reason.
 
 ## search_hotels and the currency preference (2026-12-25)
 
-A hotel search's prices come in the account's saved currency preference, which `POST /api/sessionStore {key: "currencyPreference"}` sets and no known request reads. Confirmed live by probe (g), run 51866768981. So when `currency` is passed, `search_hotels` first searches without setting anything, reading to the end of the search (no price band is ever sent, see below):
+A hotel search's prices come in the account's saved currency preference, which `POST /api/sessionStore {key: "currencyPreference"}` sets and no known request reads. Confirmed live by probe (g), run 51866768981. So when `currency` is passed, `search_hotels` first searches without setting anything, reading to the end of the search (no price band is sent in it, see above):
 
 - No offers at all: that is the result, and nothing is changed.
 - At least two offers show prices, all in the wanted currency: nothing is changed, and that search is the result.

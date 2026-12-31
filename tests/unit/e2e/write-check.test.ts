@@ -19,6 +19,7 @@ import {
   noteBlock,
   S,
 } from "../../support/trips.ts";
+import { requestSignal } from "../../../src/cancellation.ts";
 import { WanderlogError } from "../../../src/errors.ts";
 import { submitOp } from "../../../src/tools/shared.ts";
 import { ShareDBClient } from "../../../src/transport/sharedb.ts";
@@ -147,6 +148,21 @@ describe("a throttled fetch", () => {
 });
 
 describe("a write the server answers wrongly", () => {
+  it("is made again though its request was given up once it had gone out", async () => {
+    const w = await world();
+    w.fake.dropOnNextOp({ applied: false });
+    const call = new AbortController();
+
+    const write = requestSignal.run(call.signal, () =>
+      submitOp(w.ctx, KEY, (_entry, submit) => submit(theirNote(S.day2))),
+    );
+    await until(() => w.fake.ops.length === 1);
+    call.abort();
+
+    await write;
+    expect(w.fake.ops).toHaveLength(2);
+  });
+
   it("is made again when an ack hid its loss and another editor was writing", async () => {
     const w = await world();
     unheard(w);

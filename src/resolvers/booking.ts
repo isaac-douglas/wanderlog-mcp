@@ -145,7 +145,7 @@ function isRoute(ref: string, from: string | undefined, to: string | undefined):
 }
 
 /** Whether lower-case `ref` is the flight's code, number or airport route. */
-export function isFlownAs(block: FlightBlock, ref: string): boolean {
+function isFlownAs(block: FlightBlock, ref: string): boolean {
   const route = /^([a-z]{3})(?:\s*(?:-|–|—|→|->|>|to)\s*| )([a-z]{3})$/.exec(ref);
   if (route) {
     const [, from, to] = route;

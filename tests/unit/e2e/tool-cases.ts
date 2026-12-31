@@ -181,7 +181,8 @@ export const TOOL_CASES: Record<string, ToolCase> = {
     args: { destination: "Lisbon", ...stay, currency: "GBP" },
     reply: [
       "Lisbon, Portugal (geo_id 55) · 2026-05-03 → 2026-05-05",
-      "2 of 2 offers",
+      "2 of 2 offers Wanderlog sent",
+      "Taxes not stated unless a total says before taxes.",
       "",
       "1. Avenida Palace · rated 4.6/5 (200 reviews) · at 38.71,-9.14 · expedia GBP 120 (free cancellation): https://book.example/avenida",
       "",

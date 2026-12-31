@@ -67,6 +67,9 @@ export async function startSeededFake() {
     geo(3, "Guadeloupe"),
     geo(4, "Bangkok"),
     geo(5, "New York City"),
+    // A name held whole inside another's, the longer one the less popular
+    { ...geo(6, "Las Vegas"), popularity: 95 },
+    { ...geo(7, "North Las Vegas"), popularity: 40 },
   ];
   server.places = [
     ...PLACE_NAMES.map((name, i) => place(name, `pid-${String(i)}`)),

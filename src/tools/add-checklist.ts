@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
-import { defined, titleText } from "../guards.js";
+import { defined, holding, titleText } from "../guards.js";
 import type { Json0Op } from "../ot/apply.js";
 import { deltaPlainText } from "../rich-text.js";
 import { type Block, type ChecklistItem, isChecklistBlock, type TripPlan } from "../types.js";
@@ -100,13 +100,14 @@ function findChecklist(trip: TripPlan, args: Args, existing: string) {
     );
   });
   const titled = all.filter(({ block }) => block.title && flat(block.title) === wanted);
+  // In part of a text a leading space is kept: " milk" is not the milk in "buttermilk"
   const found = titled.length
     ? titled
-    : all.filter(({ block }) =>
-        [block.title, ...block.items.map((item) => deltaPlainText(item.text))].some(
-          (text) => text && flat(text).includes(wanted),
-        ),
-      );
+    : all.filter(({ block }) => {
+        const texts = [block.title, ...block.items.map((item) => deltaPlainText(item.text))];
+        const padded = texts.map((text) => ` ${text ?? ""} `.toLowerCase());
+        return holding(padded, existing.toLowerCase(), (text) => text).length > 0;
+      });
   const [first] = found;
   if (!first) throw new WanderlogNotFoundError("Checklist", existing);
   if (found.length > 1) {

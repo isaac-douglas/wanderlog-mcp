@@ -158,18 +158,26 @@ function suggestionOf(
   };
 }
 
-function distanceFrom(
+/** Undefined where the search gave no coordinates. */
+export function kilometresBetween(
   center: { lat: number; lng: number },
   { latitude, longitude }: TextSearchPlace,
-): string | undefined {
+): number | undefined {
   if (latitude === undefined || longitude === undefined) return undefined;
   const radians = (degrees: number) => (degrees * Math.PI) / 180;
   const half = (degrees: number) => Math.sin(radians(degrees) / 2) ** 2;
   const a =
     half(latitude - center.lat) +
     Math.cos(radians(center.lat)) * Math.cos(radians(latitude)) * half(longitude - center.lng);
-  const km = 2 * 6371 * Math.asin(Math.sqrt(a));
-  return `${km.toFixed(1)} km from the trip's centre`;
+  return 2 * 6371 * Math.asin(Math.sqrt(a));
+}
+
+function distanceFrom(
+  center: { lat: number; lng: number },
+  place: TextSearchPlace,
+): string | undefined {
+  const km = kilometresBetween(center, place);
+  return km === undefined ? undefined : `${km.toFixed(1)} km from the trip's centre`;
 }
 
 function formatPredictions(predictions: PlaceSuggestion[], format: "concise" | "detailed"): string {

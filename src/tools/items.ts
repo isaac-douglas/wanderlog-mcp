@@ -113,7 +113,7 @@ function candidatesFor(trip: TripPlan, ref: string) {
   const read = { kind, position, name, bare, booked: true, anywhere: none, written: none };
   if (!kind) {
     // Before notes are tried, which a word inside a place's name would otherwise reach
-    refuseInsideAWord(trip, ref.trim());
+    refuseInsideAWord(trip, ref, true);
     // "Second Cup" may be a name, which the resolver weighs against the second cup
     const isName = trip.itinerary.sections.some((s) =>
       s.blocks.some(

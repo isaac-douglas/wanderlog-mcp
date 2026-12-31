@@ -93,6 +93,13 @@ function counted(list: Entry[], position: number | "last"): Entry[] {
 
 /** Every block a plain reading of `ref` allows. */
 function readings(entries: Entry[], ref: string): Entry[] {
+  const found = plainReadings(entries, ref);
+  // An article no name has is passed over, but not before a kind word
+  if (found.length > 0 || !ref.startsWith("the ") || KINDS.includes(ref.slice(4))) return found;
+  return plainReadings(entries, ref.slice(4));
+}
+
+function plainReadings(entries: Entry[], ref: string): Entry[] {
   const filed = [...KINDS, undefined].flatMap((kind) => entries.filter((e) => e.kind === kind));
   const places = filed.filter((e) => e.name !== "");
   const whole = (text: string) => places.filter((p) => p.name === text);

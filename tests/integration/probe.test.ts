@@ -13,7 +13,7 @@ import { shapeOf } from "../support/shape.ts";
  * How wanderlog.com behaves where checking a write depends on it. These are observations: each
  * is logged in a `probe` line and none can fail the run, which only fails if the probe cannot
  * run or its trip cannot be deleted. Raw frames, so that nothing of our client is assumed.
- * Runs only with WANDERLOG_PROBE=1. The last one changes the test account's currency
+ * Runs only with WANDERLOG_PROBE=1. Those on currency change the test account's currency
  * preference.
  * The lines must never hold a cookie, trip key, session or user id, or a server's message.
  */
@@ -618,6 +618,90 @@ describe.runIf(asked)("Whether a hotel search shows the account's currency (live
           `after setting ${before} again: ${restored}; follows the preference: ` +
           (answered ? String(during === other && restored === before) : "unknown"),
       );
+    }
+  });
+});
+
+// The other currency question: which one a price band is read in. search_hotels takes it to be
+// the preference and checks each reply against that (docs/findings.md)
+describe.runIf(asked)("Which currency a price band is read in (live)", () => {
+  let account: LiveSession | undefined;
+  let first: string | undefined;
+
+  beforeAll(async () => {
+    account = await openLiveSession();
+  });
+
+  afterAll(async () => {
+    try {
+      const saved = first;
+      if (saved !== undefined) await withBackoff(() => must(account).setTestCurrency(saved));
+    } finally {
+      await account?.close();
+    }
+  });
+
+  it("(h) sends a band with a non-USD currency set", { timeout: 180_000 }, async () => {
+    const { ctx, setTestCurrency } = must(account);
+    const day = (ahead: number) =>
+      new Date(Date.now() + ahead * 86_400_000).toISOString().slice(0, 10);
+    const geo = must((await ctx.rest.geoAutocomplete("Bangkok"))[0]);
+    const base = {
+      geoId: geo.id,
+      bounds: must(geo.bounds),
+      startDate: day(30),
+      endDate: day(32),
+      adultCount: 2,
+      roomCount: 1,
+      childrenAges: [],
+      sortBy: "ratings" as const,
+    };
+    /** Each offer's lowest nightly amount, and the currencies they are in. */
+    const ask = async (body: Parameters<typeof ctx.rest.searchLodgings>[0]) => {
+      let page = await ctx.rest.searchLodgings(body);
+      for (let tries = 0; !page.isComplete && tries < 10; tries++) {
+        await sleep(1_000);
+        page = await ctx.rest.searchLodgings(body);
+      }
+      const codes = new Set<string>();
+      const lows = page.offers.flatMap((o) => {
+        const rates = (o.priceRates ?? (o.priceRate ? [o.priceRate] : [])).filter(
+          (r) => r.frequency !== "monthly" && typeof r.amount === "number",
+        );
+        for (const r of rates) codes.add(r.currencyCode);
+        return rates.length > 0 ? [Math.min(...rates.map((r) => r.amount))] : [];
+      });
+      const currency = [...codes].sort().join("+") || "none";
+      return { currency, lows: lows.sort((a, b) => a - b) };
+    };
+
+    const { currency: before } = await ask(base);
+    if (!/^[A-Z]{3}$/.test(before)) {
+      report("h", `price band: ${before} shown; not one currency, so nothing was changed`);
+      return;
+    }
+    first = before;
+    // Far from a dollar, so that a band read in dollars cannot pass for one read in it
+    const other = before === "THB" ? "JPY" : "THB";
+    try {
+      await setTestCurrency(other);
+      const { currency, lows } = await ask(base);
+      const at = (share: number) => Math.round(lows[Math.floor(lows.length * share)] ?? 0);
+      const [minPrice, maxPrice] = [at(0.25), at(0.75)];
+      const banded = await ask({ ...base, filters: { priceRange: { minPrice, maxPrice } } });
+      const inside = banded.lows.filter((p) => p >= minPrice && p <= maxPrice).length;
+      report(
+        "h",
+        `price band ${String(minPrice)} to ${String(maxPrice)} with ${other} set: shown in ${currency}, ` +
+          `then ${banded.currency}; ${String(inside)} of ${String(banded.lows.length)} returned offers inside it`,
+      );
+    } finally {
+      try {
+        await withBackoff(() => setTestCurrency(before));
+      } catch {
+        // The error could quote the server, so it is not logged
+        report("h", `the test account's currency may be left at ${other}, not ${before}`);
+      }
     }
   });
 });
