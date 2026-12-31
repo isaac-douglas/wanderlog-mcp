@@ -17,7 +17,9 @@ export const searchPlacesInputSchema = {
   query: z
     .string()
     .min(1)
-    .describe("A name or a kind of place, e.g. 'sushi restaurant', 'hiking trail'."),
+    .describe(
+      "What to search for: a name or a kind of place, e.g. 'sushi restaurant', 'hiking trail'.",
+    ),
   response_format: z
     .enum(["concise", "detailed"])
     .default("concise")
@@ -27,7 +29,7 @@ export const searchPlacesInputSchema = {
 export const searchPlacesDescription = `
 Searches for real places around a trip's destination, by name ("Senso-ji") or by kind ("coffee",
 "sushi restaurant", "ski rental"). Returns up to 8 candidates with their names and addresses,
-areas or distances from the trip's centre.
+areas or distances from the trip's centre. Results are biased toward the trip's location.
 
 To add one to the trip, search once with response_format 'detailed' and pass the chosen place_id
 to wanderlog_add_place.
