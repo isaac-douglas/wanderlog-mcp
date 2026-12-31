@@ -252,7 +252,7 @@ From the website's public bundles (build 7795a520; **not yet observed live**, pr
 - Prices: `priceRate.amount` is per `frequency` (`nightly` or `monthly`); `total` is `{amount, currencyCode}` for the stay, with `isTotalBeforeTaxes`. A rate without `frequency` is printed with no basis; `amount` is then probably nightly, as the site's price band and derived rates are.
 - Text place search: `GET /api/placesAPI/searchPlaces?request={query, latitude, longitude, radiusMeters}`, results with `placeId`, `name`, `latitude`, `longitude`.
 
-So `ratings` sorts by score out of 10, then review count, with offers of fewer than 20 reviews (the site's "Few reviews", module 44657 of bundle `3820.main`), an unknown number or no score after the others. A later poll that fails (network, 429, 5xx, unreadable reply) keeps the offers already found, as an unfinished search; the search that tells the account's currency does not.
+`ratings` sorts by score out of 10, then review count, with offers of fewer than 20 reviews (the site's "Few reviews", module 44657 of bundle `3820.main`), an unknown number or no score after the others. A later poll that fails (network, 429, 5xx, unreadable reply) keeps the offers already found, as an unfinished search; the search that tells the account's currency does not.
 
 `search_hotels` reads each search to its end and filters (price band, guest rating, property name, hotel class) and sorts itself. The other filters are passed on, and the reply says they were not checked. `price_range` is never sent: whether Wanderlog reads it in the response currency is unknown.
 

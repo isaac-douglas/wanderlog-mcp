@@ -106,7 +106,32 @@ describe("a destination followed by more than the geo says of itself", () => {
 
   it("chooses between equal names by the rest", () => {
     expect(rankGeos(PARIS, "Paris, Texas, USA")[0]?.id).toBe(1);
-    expect(rankGeos(PARIS, "Paris, TX")[0]?.id).toBe(2);
+    expect(rankGeos(PARIS, "Paris, TX")[0]?.id).toBe(1);
+  });
+
+  // The city's name has more to it, so only the state is named by the text before the comma
+  it.each([
+    ["Washington, DC", "Washington", "Washington D.C.", "District of Columbia"],
+    ["New York, NY", "New York", "New York City", "New York"],
+  ])("does not take the state for %s", (wanted, name, cityName, cityState) => {
+    const more = { countryName: "United States" };
+    const city = (popularity: number) =>
+      geo(1, cityName, popularity, { stateName: cityState, ...more });
+    const state = (popularity: number) => geo(2, name, popularity, { stateName: name, ...more });
+
+    expect(rankGeos([state(5), city(99)], wanted)[0]?.id).toBe(1);
+    expect(destinationGeo([city(5), state(99)], wanted)?.id).toBe(1);
+  });
+
+  it("leaves a geo with no state, or its own name for one, to popularity or order", () => {
+    const found = [
+      geo(1, "Washington", 5),
+      geo(2, "Washington", 1, { stateName: "Washington" }),
+      geo(3, "Washington", 9),
+    ];
+
+    expect(rankGeos(found, "Washington, DC")[0]?.id).toBe(3);
+    expect(destinationGeo(found, "Washington, DC")?.id).toBe(1);
   });
 
   it("stays behind a whole exact name", () => {
@@ -117,7 +142,7 @@ describe("a destination followed by more than the geo says of itself", () => {
 
   it("is written to by Wanderlog's own order, unless one is named in full", () => {
     expect(destinationGeo(PARIS, "Paris, TX")?.id).toBe(1);
-    expect(destinationGeo([...PARIS].reverse(), "Paris, TX")?.id).toBe(2);
+    expect(destinationGeo([...PARIS].reverse(), "Paris, TX")?.id).toBe(1);
     expect(destinationGeo(PARIS, "Paris, France")?.id).toBe(2);
     expect(destinationGeo(PARIS, "Paris")?.id).toBe(2);
     expect(destinationGeo(TAHOE, "South Lake Tahoe, CA")?.id).toBe(2);

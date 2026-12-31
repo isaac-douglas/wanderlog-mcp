@@ -28,7 +28,8 @@ function isNamed(geo: NamedGeo, wanted: string): boolean {
 
 /**
  * Orders geos by how much of `wanted` they are named by: all of it, then the text before its first
- * comma, and between those by how much of the rest they say of themselves.
+ * comma, and between those by how much of the rest they say of themselves. Where they say none of
+ * it, only a geo within a state of another name counts: "Washington, DC" is not the state.
  */
 function byName(wanted: string): (a: NamedGeo, b: NamedGeo) => number {
   const parts = wanted.split(",").map((part) => part.trim());
@@ -36,7 +37,9 @@ function byName(wanted: string): (a: NamedGeo, b: NamedGeo) => number {
   const rank = (geo: NamedGeo) => {
     if (isNamed(geo, wanted)) return [2, 0] as const;
     if (!nameForms(geo).includes(String(parts[0]))) return [0, 0] as const;
-    return [1, placesOf(geo).filter((place) => rest.includes(place)).length] as const;
+    const said = placesOf(geo).filter((place) => rest.includes(place)).length;
+    const inAnother = geo.stateName && !nameForms(geo).includes(foldText(geo.stateName));
+    return said > 0 || inAnother ? ([1, said] as const) : ([0, 0] as const);
   };
   return (a, b) => {
     const [first, second] = [rank(a), rank(b)];
