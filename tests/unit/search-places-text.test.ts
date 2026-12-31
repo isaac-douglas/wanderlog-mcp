@@ -120,6 +120,14 @@ describe("search_places by text", () => {
   });
 });
 
+describe("a place with neither address nor position", () => {
+  it("is named alone", async () => {
+    const world = setup([], [{ placeId: "p", name: "Nowhere", latitude: 1 }]);
+
+    expect(await world.search("pizza")).toEqual(success("1. Nowhere"));
+  });
+});
+
 describe("searchPlacesByText", () => {
   const ask = async (data: unknown) => {
     const urls: string[] = [];

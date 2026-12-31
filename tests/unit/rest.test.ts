@@ -409,7 +409,7 @@ describe("RestClient.searchLodgings", () => {
   it("sends the filters and sources it is given", async () => {
     respondWith({ success: true, data: { isComplete: true, offers: [] } });
     const filters = {
-      priceRange: [50, 150] as [number, number],
+      priceRange: { minPrice: 50, maxPrice: 150 },
       hotelClasses: [4, 5],
       minGuestRating: 8,
       propertyTypes: { lodgingTypes: ["hotel"], accommodationTypes: ["room"] },

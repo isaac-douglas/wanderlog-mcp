@@ -571,16 +571,16 @@ export class RestClient {
     adultCount: number;
     roomCount: number;
     childrenAges: number[];
-    sortBy: "ratings" | "price_low_to_high" | "price_high_to_low" | "deals";
+    sortBy: "ratings" | "lowestToHighest";
     filters?: {
-      priceRange?: [number, number] | null;
+      priceRange?: { minPrice: number; maxPrice: number } | null;
       hotelClasses?: number[] | null;
       minGuestRating?: number | null;
       propertyTypes?: {
         lodgingTypes?: string[] | null;
         accommodationTypes?: string[] | null;
       };
-      hotelOrVacationRental?: "hotel" | "rental" | "both";
+      hotelOrVacationRental?: "hotel" | "vacationRental" | "both";
       amenities?: string[] | null;
       minBedsInRoom?: number | null;
       propertyName?: string;

@@ -30,7 +30,9 @@ describe("a trip or guide with no dates", () => {
     expect(formatTrip(undated({ endDate: "2026-05-02" }), "concise")).toBe(
       "Eat Lisbon · until 2026-05-02 · 13 places",
     );
-    expect(formatTrip(undated({ days: 0, placeCount: 0 }), "concise")).toBe("Eat Lisbon · 0 places");
+    expect(formatTrip(undated({ days: 0, placeCount: 0 }), "concise")).toBe(
+      "Eat Lisbon · 0 places",
+    );
   });
 
   it("leaves an unknown privacy out of the detailed header", () => {
@@ -41,10 +43,17 @@ describe("a trip or guide with no dates", () => {
 
   it("leaves unknown dates and counts out of the detailed trip list", () => {
     const trip = { id: 1, key: "abc", title: "Someday" } as TripPlanSummary;
-    expect(formatTripList([trip], "detailed")).toBe("Title:    Someday\nKey:      abc\nID:       1");
+    expect(formatTripList([trip], "detailed")).toBe(
+      "Title:    Someday\nKey:      abc\nID:       1",
+    );
     expect(
       formatTripList([{ ...trip, endDate: "2026-05-02", placeCount: 0 }], "detailed"),
     ).toContain("Dates:    ? → 2026-05-02\nPlaces:   0");
   });
 
+  it("marks the one date missing from a trip in the list", () => {
+    const trip = { id: 1, key: "abc", title: "Someday", startDate: "2026-05-01" };
+
+    expect(formatTripList([trip], "detailed")).toContain("Dates:    2026-05-01 → ?");
+  });
 });

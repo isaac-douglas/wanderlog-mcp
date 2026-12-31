@@ -120,6 +120,7 @@ const offer = (name: string, amount: number): LodgingOffer => ({
     location: { latitude: 38.7, longitude: -9.1 },
     hotelClass: 4,
     lodgingType: "hotel",
+    rating: { source: "expedia", value: 4.5 },
   },
   priceRate: {
     amount,
@@ -198,9 +199,10 @@ export const PARAM_CASES: ParamCase[] = [
     reply: [
       "Lisbon, Portugal (geo_id 55) · 2026-05-03 → 2026-05-05",
       "1 of 2 offers",
-      "Filters applied: price_range 50, 300; hotel_classes 4; min_guest_rating 8; lodging_types hotel; accommodation_types entire; hotel_or_vacation_rental hotel; amenities wifi; min_beds_in_room 2; property_name a; vacation_rental_amenities pool; sources expedia",
+      "Filters applied: price_range 50, 300; min_guest_rating 8; property_name a; hotel_classes 4",
+      "Asked of Wanderlog, not checked here: lodging_types hotel; accommodation_types entire; hotel_or_vacation_rental hotel; amenities wifi; min_beds_in_room 2; vacation_rental_amenities pool; sources expedia",
       "",
-      "1. Alfa · at 38.7,-9.1",
+      "1. Alfa · rated 4.5/5 · at 38.7,-9.1",
       "   4-star · hotel",
       "   - expedia EUR 100: https://book.example/Alfa",
       "",
@@ -217,10 +219,10 @@ export const PARAM_CASES: ParamCase[] = [
         bounds: [-9.3, 38.6, -9.0, 38.8],
         dates: { startDate: "2026-05-03", endDate: "2026-05-05" },
         guests: { adultCount: 3, roomCount: 2, childrenAges: [4] },
-        sortBy: "price_low_to_high",
+        sortBy: "lowestToHighest",
         sources: ["expedia"],
         filters: {
-          priceRange: [50, 300],
+          priceRange: null,
           hotelClasses: [4],
           minGuestRating: 8,
           propertyTypes: { lodgingTypes: ["hotel"], accommodationTypes: ["entire"] },

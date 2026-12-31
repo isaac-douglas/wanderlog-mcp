@@ -420,14 +420,17 @@ export interface LodgingImage {
 export interface LodgingPriceRate {
   amount: number;
   currencyCode: string;
-  total?: number;
+  /** For the whole stay. */
+  total?: { amount?: number; currencyCode?: string } | null;
+  isTotalBeforeTaxes?: boolean;
   source?: string;
+  /** What `amount` is for: "nightly" or "monthly". */
   frequency?: string;
   site: string;
   bookingUrl: string;
   hasFreeCancellation?: boolean;
   hasMemberDeal?: boolean;
-  nightlyStrikethrough?: number;
+  nightlyStrikethrough?: number | { amount?: number; currencyCode?: string } | null;
 }
 
 /** Each amenity Wanderlog returns is an object, not a plain string. */
@@ -439,7 +442,10 @@ export interface LodgingAmenity {
 export interface LodgingInfo {
   id: LodgingId;
   name: string;
-  rating?: { source: string; value: number };
+  /** The vendor's own score, whose scale goes by its source. */
+  rating?: { source: string; value: number } | null;
+  /** Wanderlog's score, out of 10. */
+  wanderlogRating?: number | null;
   ratingCount?: number;
   location: { latitude: number; longitude: number };
   images?: LodgingImage[];
@@ -468,6 +474,11 @@ export interface HotelDeal {
   vendor: string;
   price: number | null;
   currency: string;
+  /** What `price` is for, where Wanderlog says. */
+  per: "night" | "month" | null;
+  total: { amount: number; currency: string; before_taxes: boolean } | null;
+  /** The share taken off the price struck through; 0 without one. */
+  discount: number;
   url: string;
   free_cancellation: boolean;
   member_deal: boolean;
@@ -477,6 +488,10 @@ export interface HotelOffer {
   name: string;
   url: string;
   rating: number | null;
+  /** What `rating` is out of; null where that is not known. */
+  rating_scale: number | null;
+  /** `rating` out of 10, to compare by; null with no known scale. */
+  score: number | null;
   rating_count: number | null;
   /** Of the prices in `currency`; null when the offer has none. */
   price_min: number | null;
@@ -519,9 +534,17 @@ export interface HotelSearchResult {
   alternative_geos: HotelGeo[];
   currency: string;
   complete: boolean;
+  /** Offers that match the filters. */
   total_results: number;
+  /** Offers Wanderlog sent, before the filters applied here. */
+  found_results: number;
   returned: number;
+  /** Filters this server checked. */
   applied_filters: Record<string, unknown>;
+  /** Filters only passed to Wanderlog. */
+  passed_filters: Record<string, unknown>;
+  unknown_scale_left_out: number;
+  other_currency: number;
   available_filters: HotelAvailableFilters;
   offers: HotelOffer[];
 }
