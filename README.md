@@ -332,14 +332,15 @@ It should call `wanderlog_list_trips` and return your account's trips. If it fai
 
 ## Host it for your phone
 
-The HTTP server (`dist/http.js`) can run on [Fly.io](https://fly.io) as your own private server, which you add to Claude as a custom connector. It then works on claude.ai and in the Claude mobile apps, with your computer off.
+The HTTP server (`dist/http.js`) can run on [Fly.io](https://fly.io) as your own private server, which you add to Claude or ChatGPT as a custom connector. It then works with your computer off.
 
-With `WANDERLOG_ACCESS_KEY` set it serves one person: it signs in to Wanderlog with `WANDERLOG_COOKIE`, and answers only requests that carry the access key.
+With `WANDERLOG_ACCESS_KEY` set it serves one person: it signs in to Wanderlog with `WANDERLOG_COOKIE`, and answers only requests that carry the access key, or a token got by entering that key on its sign-in page (OAuth).
 
-| Variable               | Meaning                                                                                                  |
-| ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| `WANDERLOG_ACCESS_KEY` | A long random key that you make up, at least 32 printable characters with no spaces. Turns this mode on. |
-| `WANDERLOG_COOKIE`     | Your `connect.sid` cookie ([Step 1](#step-1--get-your-wanderlog-session-cookie)). Required in this mode. |
+| Variable               | Meaning                                                                                                   |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| `WANDERLOG_ACCESS_KEY` | A long random key that you make up, at least 32 printable characters with no spaces. Turns this mode on.  |
+| `WANDERLOG_COOKIE`     | Your `connect.sid` cookie ([Step 1](#step-1--get-your-wanderlog-session-cookie)). Required in this mode.  |
+| `WANDERLOG_PUBLIC_URL` | The server's public address, which turns on OAuth sign-in. Not needed on Fly: `https://YOUR-APP.fly.dev`. |
 
 ### Deploy
 
@@ -360,7 +361,7 @@ curl https://YOUR-APP.fly.dev/healthz     # {"status":"ok",...}
 
 ### Deploy each release from GitHub
 
-The last job of [release.yml](.github/workflows/release.yml) deploys every release to this repository's own app. It checks that `/healthz` reports the new version and that `/mcp` refuses a request without a key. It then runs [a short read-only smoke test](scripts/deployed-smoke.mjs) inside the machine, against the public address: the version and tool list, a wrong key, your trip list (not printed), a guide search, one guide and a hotel search. If the wrong key, the version or the tool list fails, the previous image is put back. Any other failure fails the job and keeps the release, as Wanderlog may be down, slow or rate-limiting, or the login may have expired; so does a smoke test that could not run. It needs the repository secret `FLY_API_TOKEN`, a token that can deploy this one app; without it the job does nothing. Make it on your own computer, which passes it to GitHub without showing it:
+The last job of [release.yml](.github/workflows/release.yml) deploys every release to this repository's own app. It checks that `/healthz` reports the new version and that `/mcp` refuses a request without a key. It then runs [a short read-only smoke test](scripts/deployed-smoke.mjs) inside the machine, against the public address: the version and tool list, a wrong key, the OAuth sign-in, your trip list (not printed), a guide search, one guide and a hotel search. If the wrong key, the version or the tool list fails, the previous image is put back. Any other failure fails the job and keeps the release, as Wanderlog may be down, slow or rate-limiting, or the login may have expired; so does a smoke test that could not run. It needs the repository secret `FLY_API_TOKEN`, a token that can deploy this one app; without it the job does nothing. Make it on your own computer, which passes it to GitHub without showing it:
 
 ```bash
 fly tokens create deploy -a YOUR-APP --name "GitHub release deploy" --expiry 8760h | gh secret set FLY_API_TOKEN -R OWNER/REPO
@@ -370,9 +371,22 @@ It expires after a year; run the command again to replace it. In a fork, change 
 
 Every six hours [uptime.yml](.github/workflows/uptime.yml) also asks this repository's own server for `/healthz`, and GitHub mails the owner if it never says it is ok. It does nothing in a fork.
 
-### Add it to Claude
+### Add it to Claude (iPhone app)
 
-On claude.ai, [add a custom connector](https://claude.com/docs/connectors/custom/add-unlisted) with the URL `https://YOUR-APP.fly.dev/mcp`. Choose **API key**, send it as `Authorization: Bearer`, and enter the access key. If the dialog has **Request headers** instead, add the header `authorization` with the value `Bearer ` followed by the key. The connector then appears in the mobile apps too.
+1. In a browser, open claude.ai's [connectors page](https://claude.ai/customize/connectors) and choose **Add**, then [**Add custom connector**](https://claude.com/docs/connectors/custom/add-unlisted).
+2. Enter the URL `https://YOUR-APP.fly.dev/mcp`.
+3. As the sign-in choice, take **API key**, send it as `Authorization: Bearer` and enter the access key. If the dialog has **Request headers** instead, add the header `authorization` with the value `Bearer ` followed by the key. **OAuth** works too: it opens your server's sign-in page, where the access key goes.
+4. Choose **Connect**.
+5. In the Claude iPhone app, tap **+** in the message box, then **Connectors**, and switch it on.
+
+### Add it to ChatGPT (iPhone app)
+
+ChatGPT signs in with OAuth only.
+
+1. In a browser, open [chatgpt.com](https://chatgpt.com), go to **Plugins**, choose **Add (+)**, then **Add custom MCP server**. TODO(verify): which ChatGPT plans allow a custom server's tools to change things, not only read.
+2. Enter the URL `https://YOUR-APP.fly.dev/mcp` and choose **OAuth**.
+3. On the sign-in page that opens, check that it names `chatgpt.com`, enter the access key and choose **Allow**.
+4. TODO(verify): whether the ChatGPT iPhone app runs custom servers, and how to switch this one on there.
 
 ### Replacing the login
 
@@ -380,11 +394,13 @@ When Wanderlog stops accepting the cookie, every tool call says that the login o
 
 From a phone, you can set the secret on the app's **Secrets** page in the [Fly.io dashboard](https://fly.io/dashboard); if the app does not restart by itself, or ever hangs, restart its machine from the dashboard. Getting the cookie still needs a computer's browser, so before a trip replace it with a fresh one.
 
-To change the access key, import a new `WANDERLOG_ACCESS_KEY` the same way, then remove the connector and add it again.
+To change the access key, import a new `WANDERLOG_ACCESS_KEY` the same way. That signs out ChatGPT and every other app signed in with OAuth, so remove the connector in each app and add it again.
 
 ### Risks
 
 - Whoever has the access key can read, edit and delete your trips. If it may have leaked, change it.
+- An app you allow on the sign-in page can do the same. Removing the connector in the app does not cancel its tokens on the server: they run out after 90 days without use, and changing the access key cancels them at once.
+- Enter the access key on the sign-in page only when you are adding the connector yourself, never from a link someone sent you.
 - Your Wanderlog cookie is stored as a secret on Fly. Anyone who controls your Fly account can get it.
 - The server is on the public internet. Wrong keys are refused, and after 20 in a minute answered 429; the right key always works.
 

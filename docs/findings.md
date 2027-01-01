@@ -166,17 +166,26 @@ Cost: a clean write sends two frames (`op`, `f`), up to four if the fetch is thr
 
 Single-user mode (`WANDERLOG_ACCESS_KEY` set; `src/access-key.ts`) is the one meant to be hosted:
 
-- The key is checked in front of Express, so a refused request has its body unread and reaches neither Wanderlog nor MCP. No `WWW-Authenticate`: Claude starts OAuth from a 401 with one, and without one probes `/.well-known/`, which is 404 ([Claude's docs](https://claude.com/docs/connectors/building/authentication)). Not tried against claude.ai yet.
+- The key is checked in front of Express, so a refused request has its body unread and reaches neither Wanderlog nor MCP. With OAuth off there is no `WWW-Authenticate`: Claude starts OAuth from a 401 with one, and without one probes `/.well-known/`, which is 404 ([Claude's docs](https://claude.com/docs/connectors/building/authentication)).
 - Over 20 wrong keys a minute get 429 whoever sends them: Claude's requests share addresses, and the right key is never limited.
 - `GET /mcp` with the key is 405, as the server never writes to such a stream.
 - One context for the whole process, as under stdio. Measured 2026-12-29, before idle trips were let go (fake Wanderlog; 30 trips of 134 places, 600 calls, 8 at once): the image on Node 24 capped at 256 MB peaked at 162 MB RSS (idle 87 MB); Node 22 with no cap, 245 MB. `fly.toml` has 512 MB, for room to spare.
 - A WebSocket is pinged every 30 s and terminated if nothing arrived since the ping before; until a pong has ever been seen, only after 20 silent pings (10 minutes). A trip unused for 10 minutes is dropped. Not confirmed live: whether Wanderlog answers pings (probe (j) in `probe.test.ts` prints it).
 - Not confirmed live: whether claude.ai sends an `Origin` (`fly.toml` allows `https://claude.ai` and `https://claude.com`), and whether Wanderlog treats requests from Fly's addresses like those from home.
 
+OAuth (`src/oauth.ts`, for ChatGPT, which takes no static key; built 2026-12-31, **not yet tried with ChatGPT or claude.ai**). On when `WANDERLOG_PUBLIC_URL` or Fly's `FLY_APP_NAME` gives the address, never the `Host` header. Own code: the SDK's `mcpAuthRouter` is frozen as legacy in SDK v2, and this needs no database or dependency.
+
+- Everything issued is HMAC-signed with a key derived (HKDF, one per kind) from the access key. Trade-offs of keeping no state: no single token can be revoked (only all, by changing the access key); a used refresh token stays valid until it expires, so refreshes may overlap and survive a deploy; used codes are remembered in memory only, so one could be used again within its 2 minutes after a restart (it still needs the PKCE verifier). One machine is assumed.
+- Redirects: only ChatGPT's and Claude's callbacks and loopback (`http://localhost` or `127.0.0.1`), matched exactly, port included. A client that keeps its client id but changes its loopback port has to register again.
+- The sign-in page sets no CSP `form-action`, which browsers also apply to the redirect after the form.
+- Consent phishing is the remaining risk: someone could send the owner a sign-in link started from their own ChatGPT. It leads only to ChatGPT or Claude, whose own `state` check has to refuse it.
+- A missing token or an old access token is not counted as a wrong key, so discovery and refresh never meet 429.
+- `fly.toml` allows the `Origin` `https://chatgpt.com`; whether ChatGPT sends one is not known.
+
 Releases deploy themselves (`deploy` in `release.yml`, `scripts/fly-deploy.mjs`; built 2026-12-30; the workflow has not yet run on GitHub):
 
 - Tested against a fake flyctl. Tried on the live app: the `image_ref` fields of `machine list --json`; `deploy --ha=false --remote-only --image registry/repository@sha256:... --config fly.json` with the saved `config show` output (machine healthy, secrets kept); and the smoke test by `machine exec ... --json` (9,984 characters, 20 s; all checks but `get-guide` passed, which hit the null guide header then).
-- Of the smoke checks, only the wrong key, the version and the tool list can roll back. A tool that crashes only fails the job: malformed Wanderlog data gives the same `Unexpected error:`.
+- Of the smoke checks, only the wrong key, the version and the tool list can roll back (the OAuth sign-in cannot). A tool that crashes only fails the job: malformed Wanderlog data gives the same `Unexpected error:`.
 - A rollback puts back the image and the config, not secrets changed since.
 - Cancelling the run by hand, or a lost runner, stops a deploy with no rollback.
 - GitHub keeps one job waiting per concurrency group: a third deploy queued at once cancels the waiting one.
