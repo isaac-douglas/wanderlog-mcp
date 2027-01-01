@@ -318,7 +318,7 @@ async function main(dir) {
     const why =
       verdict === "not run"
         ? "the smoke test did not run (/healthz and the key check had passed)"
-        : 'a smoke-test check failed. Wanderlog may be down, slow or rate-limiting, or the login may have expired (README.md, "Replacing the login")';
+        : 'a smoke-test check failed. Wanderlog may be down, slow or rate-limiting, or the login may have expired, or OAuth sign-in (`oauth`) is broken (README.md, "Replacing the login")';
     throw new Error(`${version} is deployed and was NOT rolled back: ${why}`);
   }
   console.log(`Deployed ${version}`);

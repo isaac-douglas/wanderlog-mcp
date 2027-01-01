@@ -1,7 +1,7 @@
 // scripts/deployed-smoke.mjs, piped to node as in the machine, against the fake Wanderlog.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -28,6 +28,8 @@ let server: Server;
 let url: string;
 let tools: string[];
 let hosted: ReturnType<typeof context>;
+let serveHosted: RequestListener;
+let withoutOAuth: () => void;
 
 const env = () => ({ WANDERLOG_COOKIE: SESSION_SECRET, WANDERLOG_BASE_URL: fake.baseUrl });
 const context = () =>
@@ -66,15 +68,22 @@ beforeEach(async () => {
   tools = (await registered()).map((tool) => tool.name);
 
   hosted = context();
-  server = createServer(
-    guard(KEY, VERSION, (req, res) => {
-      const mcp = buildServer(hosted);
-      const transport = new StreamableHTTPServerTransport({});
-      void mcp.connect(transport).then(() => transport.handleRequest(req, res));
-    }),
-  );
+  // The public address holds the port, which is known only once it listens
+  let listener: RequestListener;
+  server = createServer((req, res) => {
+    listener(req, res);
+  });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  serveHosted = (req, res) => {
+    const mcp = buildServer(hosted);
+    const transport = new StreamableHTTPServerTransport({});
+    void mcp.connect(transport).then(() => transport.handleRequest(req, res));
+  };
+  listener = guard(KEY, VERSION, serveHosted, url);
+  withoutOAuth = () => {
+    listener = guard(KEY, VERSION, serveHosted);
+  };
 });
 
 afterEach(async () => {
@@ -107,6 +116,7 @@ async function smoke(
 const CHECKS = [
   "wrong-key",
   "initialize",
+  "oauth",
   "tools",
   "list-trips",
   "search-guides",
@@ -144,6 +154,14 @@ describe("deployed-smoke", () => {
     expect(lines).toContain("FAIL initialize");
     expect(lines.at(-1)).toBe("SMOKE failed");
     await expect(smoke({ tools: tools.slice(1) })).resolves.toContain("FAIL tools");
+  });
+
+  it("fails a broken OAuth sign-in without blaming the release for it", async () => {
+    withoutOAuth();
+    const lines = await smoke();
+    expect(lines).toContain("FAIL oauth");
+    expect(lines).toContain("PASS tools");
+    expect(lines.at(-1)).toBe("SMOKE unavailable");
   });
 
   it("retries, so that one bad answer passes", async () => {
@@ -188,6 +206,7 @@ describe("deployed-smoke", () => {
     expect(lines).toEqual([
       "PASS wrong-key",
       "PASS initialize",
+      "PASS oauth",
       "PASS tools",
       "FAIL list-trips",
       "NOT RUN search-guides",

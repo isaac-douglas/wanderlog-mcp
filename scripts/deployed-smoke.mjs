@@ -3,6 +3,7 @@
 // dependencies. The server holds the owner's real login, so it calls only the tools in
 // ALLOWED and prints no reply, only one line per check and a verdict as the last line.
 // Env: SMOKE (base64 JSON of { url, version, tools }) and the server's own secrets.
+import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -42,14 +43,15 @@ const faults = new Set();
 
 /**
  * Runs a check within its own time limit, again after a quick failure if `attempts`
- * allow. What it throws is never printed: it can quote a reply. A check that needs
- * Wanderlog is never taken as the release's fault: the failure may be Wanderlog's,
- * which the previous image would meet too.
+ * allow. What it throws is never printed: it can quote a reply. A check with `keeps`
+ * never has the release rolled back: a failure that needs Wanderlog may be Wanderlog's,
+ * which the previous image would meet too, and one of the OAuth sign-in leaves the
+ * access key working.
  * @param {string} name
- * @param {{ seconds: number, wanderlog?: boolean, attempts?: number }} options
+ * @param {{ seconds: number, keeps?: boolean, attempts?: number }} options
  * @param {() => Promise<void>} run
  */
-async function check(name, { seconds, wanderlog = false, attempts = ATTEMPTS }, run) {
+async function check(name, { seconds, keeps = false, attempts = ATTEMPTS }, run) {
   if (Date.now() >= deadline) {
     console.log(`NOT RUN ${name}`);
     faults.add("Wanderlog");
@@ -65,7 +67,7 @@ async function check(name, { seconds, wanderlog = false, attempts = ATTEMPTS }, 
       if (attempt < attempts) await sleep(Math.min(retryMs, remaining()));
     }
   }
-  faults.add(wanderlog ? "Wanderlog" : "release");
+  faults.add(keeps ? "Wanderlog" : "release");
   console.log(`FAIL ${name}`);
   return false;
 }
@@ -94,6 +96,64 @@ async function call(name, args = {}) {
   return text;
 }
 
+/**
+ * Signs in as a client without the key would: registers, allows with the key as the owner
+ * does on the sign-in page, and lists the tools with the token.
+ */
+async function signInByOAuth() {
+  const redirect = "https://claude.ai/api/mcp/auth_callback";
+  /** @param {string} path @param {RequestInit} [init] */
+  const ask = (path, init) =>
+    fetch(new URL(path, url), {
+      ...init,
+      redirect: "manual",
+      signal: AbortSignal.timeout(remaining()),
+    });
+  const metadata = /** @type {{ resource?: string }} */ (
+    await (await ask("/.well-known/oauth-protected-resource/mcp")).json()
+  );
+  expect(metadata.resource === endpoint.href);
+  const registered = await ask("/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ redirect_uris: [redirect] }),
+  });
+  const { client_id } = /** @type {{ client_id: string }} */ (await registered.json());
+  const verifier = randomBytes(32).toString("base64url");
+  const common = { client_id, redirect_uri: redirect };
+  const allowed = await ask("/authorize", {
+    method: "POST",
+    body: new URLSearchParams({
+      ...common,
+      response_type: "code",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+      access_key: key,
+    }),
+  });
+  const code = new URL(allowed.headers.get("location") ?? "").searchParams.get("code") ?? "";
+  const answer = await ask("/token", {
+    method: "POST",
+    body: new URLSearchParams({
+      ...common,
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+    }),
+  });
+  const { access_token } = /** @type {{ access_token: string }} */ (await answer.json());
+  const signedIn = new Client({ name: "deployed-smoke-oauth", version: "1" });
+  await signedIn.connect(
+    new StreamableHTTPClientTransport(endpoint, {
+      requestInit: { headers: { Authorization: `Bearer ${access_token}` } },
+    }),
+    { timeout: remaining() },
+  );
+  const { tools: offered } = await signedIn.listTools(undefined, { timeout: remaining() });
+  await signedIn.close();
+  expect(offered.length === tools.length);
+}
+
 /** @param {number} days from today */
 const dateIn = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
@@ -118,6 +178,8 @@ const connected = await check("initialize", { seconds: 10 }, async () => {
   expect(client.getServerVersion()?.version === version);
 });
 
+await check("oauth", { seconds: 10, keeps: true }, signInByOAuth);
+
 if (connected) {
   await check("tools", { seconds: 5 }, async () => {
     const listed = (await client.listTools(undefined, { timeout: remaining() })).tools;
@@ -129,22 +191,22 @@ if (connected) {
     );
   });
   // Only `isError` is judged from here on: an older release may word its replies otherwise
-  await check("list-trips", { seconds: 10, wanderlog: true }, async () => {
+  await check("list-trips", { seconds: 10, keeps: true }, async () => {
     await call("wanderlog_list_trips");
   });
   let guide = "";
-  await check("search-guides", { seconds: 10, wanderlog: true }, async () => {
+  await check("search-guides", { seconds: 10, keeps: true }, async () => {
     const text = await call("wanderlog_search_guides", { destination: "Tokyo" });
     guide = /guide_key ([^\s:]+):/.exec(text)?.[1] ?? "";
   });
   if (guide === "") console.log("SKIP get-guide");
   else {
-    await check("get-guide", { seconds: 10, wanderlog: true }, async () => {
+    await check("get-guide", { seconds: 10, keeps: true }, async () => {
       await call("wanderlog_get_guide", { guide_key: guide });
     });
   }
   // Once: it can take 45 s
-  await check("search-hotels", { seconds: 45, wanderlog: true, attempts: 1 }, async () => {
+  await check("search-hotels", { seconds: 45, keeps: true, attempts: 1 }, async () => {
     await call("wanderlog_search_hotels", {
       destination: "Tokyo",
       check_in: dateIn(60),
