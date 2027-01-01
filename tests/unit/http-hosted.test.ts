@@ -1,10 +1,18 @@
 import { once } from "node:events";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import {
+  UnauthorizedError,
+  type OAuthClientProvider,
+} from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type * as ExpressModule from "@modelcontextprotocol/sdk/server/express.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import type {
+  OAuthClientInformationMixed,
+  OAuthTokens,
+} from "@modelcontextprotocol/sdk/shared/auth.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { FakeWanderlog, SESSION_SECRET } from "../support/fake-wanderlog.ts";
@@ -36,6 +44,8 @@ beforeEach(async () => {
   vi.stubEnv("WANDERLOG_ALLOWED_HOSTS", undefined);
   vi.stubEnv("HOST", undefined);
   vi.stubEnv("PORT", undefined);
+  vi.stubEnv("WANDERLOG_PUBLIC_URL", undefined);
+  vi.stubEnv("FLY_APP_NAME", undefined);
 
   server = undefined;
   clients = [];
@@ -356,6 +366,87 @@ describe("hosted server", () => {
   });
 });
 
+describe("hosted server with a public address", () => {
+  const ORIGIN = "https://wanderdog.example";
+  const REDIRECT = "http://localhost:8976/callback";
+
+  /** Requests to the public address, sent to the server on this machine. */
+  const here: typeof fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    expect(url.origin).toBe(ORIGIN);
+    return fetch(new URL(`${url.pathname}${url.search}`, base), init);
+  };
+
+  it("signs in the MCP SDK's own OAuth client, which then lists the tools", async () => {
+    vi.stubEnv("WANDERLOG_PUBLIC_URL", ORIGIN);
+    await start();
+    let information: OAuthClientInformationMixed | undefined;
+    let tokens: OAuthTokens | undefined;
+    let verifier = "";
+    let page: URL | undefined;
+    const authProvider: OAuthClientProvider = {
+      redirectUrl: REDIRECT,
+      clientMetadata: { redirect_uris: [REDIRECT] },
+      state: () => "xyz",
+      clientInformation: () => information,
+      saveClientInformation: (saved) => void (information = saved),
+      tokens: () => tokens,
+      saveTokens: (saved) => void (tokens = saved),
+      saveCodeVerifier: (saved) => void (verifier = saved),
+      codeVerifier: () => verifier,
+      redirectToAuthorization: (url) => void (page = url),
+    };
+    const transport = () =>
+      new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), { authProvider, fetch: here });
+
+    const first = transport();
+    await expect(new Client({ name: "oauth", version: "1" }).connect(first)).rejects.toThrow(
+      UnauthorizedError,
+    );
+    // What the owner does on the sign-in page
+    const form = new URLSearchParams(must(page).searchParams);
+    form.set("access_key", KEY);
+    const allowed = await here(`${ORIGIN}/authorize`, {
+      method: "POST",
+      body: form,
+      redirect: "manual",
+    });
+    const back = new URL(must(allowed.headers.get("location")));
+    expect(back.searchParams.get("state")).toBe("xyz");
+    expect(back.searchParams.get("iss")).toBe(ORIGIN);
+    await first.finishAuth(must(back.searchParams.get("code")));
+
+    const client = new Client({ name: "oauth", version: "1" });
+    await client.connect(transport());
+    clients.push(client);
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(
+      "wanderlog_get_trip",
+    );
+
+    // An access token that no longer passes is renewed with the refresh token
+    const old = must(tokens);
+    tokens = { ...old, access_token: "wda.expired.token" };
+    await expect(client.listTools()).resolves.toMatchObject({});
+    expect(tokens.access_token).not.toBe("wda.expired.token");
+    // The static key works as before
+    await connect();
+    for (const secret of [old.access_token, must(old.refresh_token), verifier]) {
+      expect(output.join("\n")).not.toContain(secret);
+    }
+  });
+
+  it("takes the address from Fly's app name", async () => {
+    vi.stubEnv("FLY_APP_NAME", "my-app");
+    await start();
+
+    const metadata = await fetch(`${base}/.well-known/oauth-protected-resource/mcp`);
+
+    await expect(metadata.json()).resolves.toMatchObject({
+      resource: "https://my-app.fly.dev/mcp",
+    });
+  });
+});
+
 describe("hosted server configuration", () => {
   it.each([
     ["WANDERLOG_ACCESS_KEY", "short", "WANDERLOG_ACCESS_KEY must be at least 32 characters long"],
@@ -363,6 +454,7 @@ describe("hosted server configuration", () => {
     ["WANDERLOG_COOKIE", undefined, "WANDERLOG_COOKIE must be set when WANDERLOG_ACCESS_KEY is"],
     ["WANDERLOG_COOKIE", "", "WANDERLOG_COOKIE must be set when WANDERLOG_ACCESS_KEY is"],
     ["WANDERLOG_COOKIE", "nonsense", "does not look like a connect.sid cookie"],
+    ["WANDERLOG_PUBLIC_URL", "http://example.com", "WANDERLOG_PUBLIC_URL must be an https"],
   ])("refuses to start with %s=%j", async (name, value, message) => {
     vi.stubEnv(name, value);
     await import("../../src/http.ts");

@@ -12,7 +12,7 @@ kill_timeout = '15s'
 
 [env]
   PORT = '3000'
-  WANDERLOG_ALLOWED_ORIGINS = 'https://claude.ai,https://claude.com'
+  WANDERLOG_ALLOWED_ORIGINS = 'https://claude.ai,https://claude.com,https://chatgpt.com'
 
 [http_service]
   internal_port = 3000

@@ -9,6 +9,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { loadConfig, normalizeCookie, type Config } from "./config.js";
 import { createContext } from "./context.js";
 import { guard, readAccessKey } from "./access-key.js";
+import { readPublicUrl } from "./oauth.js";
 import { VERSION } from "./version.js";
 import { RestClient } from "./transport/rest.js";
 import { ShareDBPool } from "./transport/sharedb.js";
@@ -195,6 +196,8 @@ function release(key: string, session: Session): void {
 
 interface Owner {
   accessKey: string;
+  /** Where OAuth says the server is; undefined leaves OAuth off. */
+  publicUrl: string | undefined;
   ctx: AppContext;
 }
 
@@ -206,8 +209,9 @@ function singleUser(): Owner | undefined {
   if (!process.env["WANDERLOG_COOKIE"]) {
     throw new Error("WANDERLOG_COOKIE must be set when WANDERLOG_ACCESS_KEY is");
   }
+  const publicUrl = readPublicUrl(process.env);
   useHostedLoginAdvice();
-  return { accessKey, ctx: createContext(loadConfig()) };
+  return { accessKey, publicUrl, ctx: createContext(loadConfig()) };
 }
 
 /** An error's own text can quote a request, so a single-user server logs only its kind. */
@@ -401,7 +405,7 @@ function main() {
     // In front of Express, whose first step is to read the body
     // Express skips a body already read, so this limit replaces the app's own
     const owned = express().use(express.json({ limit: OWNER_BODY_LIMIT }), app, answerError);
-    const guarded: RequestListener = guard(owner.accessKey, VERSION, owned);
+    const guarded: RequestListener = guard(owner.accessKey, VERSION, owned, owner.publicUrl);
     server.removeAllListeners("request").on("request", guarded);
     void checkAuth(owner.ctx).then((problem) => {
       console.log(
