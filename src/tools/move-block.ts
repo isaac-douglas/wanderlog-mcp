@@ -81,7 +81,8 @@ interface MoveOutcome {
   sourceLabel: string;
   sectionLabel: string;
   tripTitle: string;
-  fromPosition: number;
+  /** Left out where others have edited too, as it no longer says where the item was. */
+  fromPosition: number | undefined;
   toPosition: number;
   across: boolean;
   /** ", before <neighbour>", when the call named one. */
@@ -109,7 +110,7 @@ export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult
 
     const done = outcome.across
       ? `Moved ${outcome.blockName} from ${outcome.sourceLabel} to ${outcome.sectionLabel} of "${outcome.tripTitle}", at position ${String(outcome.toPosition)}${outcome.beside}.`
-      : `Moved ${outcome.blockName} from position ${String(outcome.fromPosition)} to position ${String(outcome.toPosition)} in ${outcome.sectionLabel} of "${outcome.tripTitle}"${outcome.beside}.`;
+      : `Moved ${outcome.blockName}${outcome.fromPosition === undefined ? "" : ` from position ${String(outcome.fromPosition)}`} to position ${String(outcome.toPosition)} in ${outcome.sectionLabel} of "${outcome.tripTitle}"${outcome.beside}.`;
     const text = outcome.moved
       ? done
       : `${outcome.blockName} is already at position ${String(outcome.toPosition)} in ${outcome.sectionLabel} of "${outcome.tripTitle}"${outcome.beside}. No changes made.`;
@@ -202,6 +203,7 @@ function buildMove(
       const neighbour = section.blocks[index + (relation === "before" ? 1 : -1)];
       return {
         ...outcome,
+        fromPosition: undefined,
         sectionLabel: placeLabel(section),
         across: section.id !== source.section.id,
         toPosition: index + 1,

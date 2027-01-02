@@ -530,7 +530,7 @@ function skipThrottleWaits(): number[] {
   const waits: number[] = [];
   vi.spyOn(globalThis, "setTimeout").mockImplementation(
     (fn: () => void, ms?: number, ...args: []) => {
-      const throttle = ms === 2_000 || ms === 4_000;
+      const throttle = ms === 2_000 || ms === 4_000 || ms === 8_000;
       if (throttle) waits.push(ms);
       const wait = throttle || LAG_WAITS_MS.includes(ms ?? 0) ? 0 : ms;
       return realSetTimeout(fn, wait, ...args);
@@ -1246,7 +1246,7 @@ describe("the position a move reports when someone else was writing", () => {
       "wanderlog_move_block",
       { block: "Aquarium", position: 1 },
       S.places,
-      'Moved Aquarium from position 2 to position 2 in "Places to visit" of "Lisbon Getaway".',
+      'Moved Aquarium to position 2 in "Places to visit" of "Lisbon Getaway".',
     ],
     [
       "wanderlog_move_place",
@@ -1360,6 +1360,17 @@ function errorFrameForNextOp(answer: Record<string, unknown>): void {
   });
 }
 
+/** Lets the first op go out, and fails every later one. */
+function failSendsAfterFirst(error: Error): void {
+  const prototype = ShareDBClient.prototype as unknown as { send: (frame: { a: string }) => void };
+  const { send } = prototype;
+  let sends = 0;
+  vi.spyOn(prototype, "send").mockImplementation(function (this: unknown, frame) {
+    if (frame.a === "op" && ++sends > 1) throw error;
+    send.call(this, frame);
+  });
+}
+
 describe("once a write has gone out", () => {
   it("is not moved to another connection when the resend finds the socket closing", async () => {
     const w = await world();
@@ -1401,6 +1412,32 @@ describe("once a write has gone out", () => {
     const w = await world();
     skipThrottleWaits();
     w.fake.rateLimitNextOps();
+    closingAtSend(2, 3);
+
+    const result = await addNote(w);
+
+    expect(result).toEqual({ isError: true, text: "WebSocket is not open" });
+    w.expectTrip(untouched);
+  });
+
+  it.each(["rate_limited", "ws_send_failed"])(
+    "is still in doubt when every resend fails with %s",
+    async (code) => {
+      const w = await world();
+      skipThrottleWaits();
+      w.fake.loseNextOp();
+      failSendsAfterFirst(new WanderlogError("No luck", code));
+
+      expect(await addNote(w)).toEqual(unconfirmed);
+
+      expect(w.fake.ops).toHaveLength(1);
+    },
+  );
+
+  // ShareDB applies nothing before refusing a version as ahead, so that send cannot have arrived
+  it("claims no doubt when a refusal as ahead is followed by no connection", async () => {
+    const w = await world();
+    w.fake.refuseNextOpsAsAhead(1, { applied: false });
     closingAtSend(2, 3);
 
     const result = await addNote(w);

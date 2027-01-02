@@ -98,8 +98,8 @@ export async function checkedSubmit(
         attempt = 0;
         continue;
       }
-      // No connection to send again on, but "not open" would sound as if nothing had gone out
-      if (earlier.mayHaveArrived && (code === "ws_not_open" || code === "not_subscribed")) {
+      // The resend did not get through, but its error would sound as if nothing had gone out
+      if (attempt > 1 && earlier.mayHaveArrived && code && NOT_SENT_AGAIN.has(code)) {
         ctx.tripCache.invalidate(tripKey);
         throw unconfirmed();
       }
@@ -288,6 +288,9 @@ const OUTCOME_UNKNOWN_CODES = new Set([
   "submit_timeout",
 ]);
 
+/** Errors that end a resend and say nothing of the send before it. */
+const NOT_SENT_AGAIN = new Set(["ws_not_open", "not_subscribed", "rate_limited", "ws_send_failed"]);
+
 const NEVER_PROCESSED_CODES = new Set(["empty_op", "rate_limited", "ws_not_open"]);
 
 function isNeverProcessed(err: unknown): boolean {
@@ -299,7 +302,7 @@ const VERSION_AHEAD_RETRY_MS = 750;
 
 /** What is known of the sends of one batch so far. */
 interface Sends {
-  /** Set once the server may have one of them: any but a throttled or unsent one. */
+  /** Set once the server may have one of them: any but a throttled, unsent or "ahead" one. */
   mayHaveArrived?: boolean;
 }
 
@@ -331,10 +334,13 @@ async function submitWithRateLimitRetry(
       if (again !== resend && (code === "not_subscribed" || code === "ws_not_open")) {
         throw new WanderlogError("The connection dropped before a retry", "ws_closed");
       }
-      if (code !== "not_subscribed" && !isNeverProcessed(err)) sends.mayHaveArrived = true;
+      // ShareDB applies nothing before refusing a version as ahead
+      if (code !== "not_subscribed" && code !== "version_ahead" && !isNeverProcessed(err)) {
+        sends.mayHaveArrived = true;
+      }
       again = client.lastSent;
       // The server gave us this version, so whatever it checked against was behind, and a
-      // moment later it may not be. ShareDB applies nothing before refusing this way
+      // moment later it may not be
       if (code === "version_ahead" && !caughtUp) {
         caughtUp = true;
         await new Promise((r) => setTimeout(r, VERSION_AHEAD_RETRY_MS));
