@@ -6,3 +6,15 @@ The mutation ratchet (`npm run test:mutation -- src/path.ts`, limits in `mutatio
 
 - `splitDay`, `at > 0` to `at >= 0`: it differs only for a name that starts with " on ", and names are trimmed.
 - `lookUp`, `kind: "counts"` to `kind: ""`: `findItem` handles every other kind before it and takes what is left as this one, and `listing` only asks whether a result is `"unique"`.
+
+## src/tools/write-check.ts
+
+- `!failure` to `true`: a failure of unknown outcome has already invalidated the cache, so applying the ops locally does nothing and the entry is `outOfDate`, which leads to the same read of the trip.
+- `!entry.outOfDate` to `true`: after our own ack an entry is out of date only when someone else committed too (the log then holds more than our write) or the connection went (the log cannot be fetched).
+- `!sent` to `false`: `ShareDBClient.submit` sets `lastSent` before it can be acknowledged; only a stand-in client leaves it unset.
+- `?? []` to `?? ["Stryker was here"]` for `ours`: without a log the call ends at the `!log` check before `ours` can matter.
+- `replay`, the `catch` block emptied: the function then returns `undefined` all the same.
+- `isOurs`, `logged.seq === sent.seq` to `true`: the log starts at the version the write was made for, which no earlier write of the same connection can be at or past.
+- `onNewClient`, `othersChanged = true` to `false`: ops move to a new connection only when all they rely on is unchanged, so each tool's own check passes either way.
+- The message "The connection dropped before a retry": its `ws_closed` code is what counts, and the caller is told what became of the write instead.
+- `covers`, the `logged.v < to` filter (dropped, always true, or `<=`): the client applies the ops a fetch returns, so the log reaches past the cached version only when the copy is behind, and that ends the call before the log is used.

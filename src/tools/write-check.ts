@@ -1,6 +1,7 @@
 import type { CacheEntry } from "../cache/trip-cache.js";
 import type { AppContext } from "../context.js";
 import { WanderlogError } from "../errors.js";
+import { defined } from "../guards.js";
 import { applyOp, type Json0Op } from "../ot/apply.js";
 import type { TripPlan } from "../types.js";
 import { reanchorOps, verifyOps } from "../ot/verify.js";
@@ -115,7 +116,7 @@ export async function checkedSubmit(
         const log = await readLog(link.client, sent);
         // Throttled however long we waited: that is no fault of the write, so the ack stands
         if (log === "throttled") return;
-        if (log?.length === 1 && log.every((logged) => isOurs(logged, sent))) return;
+        if (log?.length === 1 && isOurs(defined(log[0]), sent)) return;
       }
     }
 
@@ -250,9 +251,9 @@ async function onNewClient(
   return moved;
 }
 
-/** Whether `log` has every version from `from` up to, not including, `to`. */
+/** Whether `log`, which starts at `from`, has every version up to, not including, `to`. */
 const covers = (log: LogEntry[], from: number, to: number) =>
-  log.filter((logged) => logged.v >= from && logged.v < to).length === to - from;
+  log.filter((logged) => logged.v < to).length === to - from;
 
 const LOG_RETRY_DELAYS_MS = [2_000, 4_000];
 

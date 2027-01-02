@@ -1196,3 +1196,151 @@ it("says where a moved item went when someone else added to the trip meanwhile",
     text: 'Moved Belem Tower from day 2026-05-03 to "Sights" of "Lisbon Getaway", at position 1.',
   });
 });
+
+/** A socket that is found closing at the nth op it is asked to send, and at no other. */
+function closingAtSend(nth: number): void {
+  const prototype = ShareDBClient.prototype as unknown as { send: (frame: { a: string }) => void };
+  const { send } = prototype;
+  let sends = 0;
+  vi.spyOn(prototype, "send").mockImplementation(function (this: unknown, frame) {
+    if (frame.a === "op" && ++sends === nth) {
+      throw new WanderlogError("WebSocket is not open", "ws_not_open");
+    }
+    send.call(this, frame);
+  });
+}
+
+/** The server answers the next op with an error frame in place of taking it. */
+function errorFrameForNextOp(answer: Record<string, unknown>): void {
+  const prototype = ShareDBClient.prototype as unknown as {
+    send: (frame: { a: string }) => void;
+    handleFrame: (frame: unknown) => void;
+  };
+  const { send } = prototype;
+  let answered = false;
+  vi.spyOn(prototype, "send").mockImplementation(function (this: typeof prototype, frame) {
+    if (frame.a === "op" && !answered) {
+      answered = true;
+      queueMicrotask(() => {
+        this.handleFrame(answer);
+      });
+      return;
+    }
+    send.call(this, frame);
+  });
+}
+
+describe("once a write has gone out", () => {
+  it("is not moved to another connection when the resend finds the socket closing", async () => {
+    const w = await world();
+    w.fake.loseNextOp();
+    closingAtSend(2);
+
+    const result = await addNote(w);
+
+    expect(result.isError, result.text).toBe(true);
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  it("is not moved to another connection when the old one goes before the resend", async () => {
+    const w = await world();
+    w.fake.loseNextOp();
+    const client = w.ctx.pool.get(KEY);
+    const refresh = w.ctx.tripCache.refresh.bind(w.ctx.tripCache);
+    vi.spyOn(w.ctx.tripCache, "refresh").mockImplementationOnce(async (key, entry) => {
+      await refresh(key, entry);
+      const fresh = entry.client;
+      const fetchLog = fresh.fetchLog.bind(fresh);
+      vi.spyOn(fresh, "fetchLog").mockImplementationOnce(async (from) => {
+        const log = await fetchLog(from);
+        w.fake.dropConnections();
+        await until(() => !fresh.isSubscribed);
+        return log;
+      });
+    });
+
+    const result = await addNote(w);
+
+    expect(result.isError, result.text).toBe(true);
+    expect(w.fake.ops).toHaveLength(1);
+    expect(client.isSubscribed).toBe(false);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["an error it cannot pin on a write", { error: { code: "ERR_X" } }],
+    ["a refusal with a bare code", { code: 4002 }],
+  ])("is made after all when the server answers %s and the trip lacks it", async (_, answer) => {
+    const w = await world();
+    errorFrameForNextOp(answer);
+
+    expect(await addNote(w)).toEqual(added);
+
+    w.expectTrip(untouched, ourNote);
+  });
+
+  it("is judged by the trip when the log stays throttled after trouble", async () => {
+    const w = await world();
+    const waits = skipThrottleWaits();
+    w.fake.dropOnNextOp({ applied: true });
+    w.fake.rateLimitNextFetches(3);
+
+    expect(await addNote(w)).toEqual(added);
+
+    expect(waits).toEqual([2_000, 4_000]);
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  // Moved there and back, the trip looks untouched: only the log can tell
+  it("is reported as saved twice, and not sent again, when the log holds it twice", async () => {
+    const w = await world();
+    w.fake.storeNextOpTwice({ inLog: true });
+
+    const write = submitOp(w.ctx, KEY, (_entry, submit) =>
+      submit([{ p: ["itinerary", "sections", S.places, "blocks", 0], lm: 1 }]),
+    );
+
+    await expect(write).rejects.toMatchObject({ code: "stored_twice" });
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  it("keeps the cached trip when neither connection could send it", async () => {
+    const w = await world();
+    closingSocket(2);
+    expect((await addNote(w)).isError).toBe(true);
+    const subscribed = w.fake.subscribeCount;
+
+    await w.call("wanderlog_get_trip", { trip_key });
+
+    expect(w.fake.subscribeCount).toBe(subscribed);
+  });
+
+  // The server took it before refusing it, so a fresh write of it would add a second note
+  it("is not written afresh when a retry finds the socket closing", async () => {
+    const w = await world();
+    skipThrottleWaits();
+    w.fake.refuseNextOpsAsAhead(1, { applied: true });
+    closingAtSend(2);
+
+    expect(await addNote(w)).toEqual(added);
+
+    w.expectTrip(untouched, ourNote);
+    expect(w.fake.ops).toHaveLength(1);
+  });
+});
+
+describe("a trip that cannot be read again after trouble", () => {
+  it.each<[string, Error]>([
+    ["a failure of another kind", new WanderlogError("offline", "ws_error")],
+    ["an error that is not Wanderlog's", new Error("offline")],
+  ])("is asked again at once after %s", async (_, failure) => {
+    const w = await world();
+    const waits = skipThrottleWaits();
+    w.fake.dropOnNextOp({ applied: true });
+    const refresh = vi.spyOn(w.ctx.tripCache, "refresh").mockRejectedValue(failure);
+
+    expect(await addNote(w)).toEqual(unconfirmed);
+
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(waits).toEqual([]);
+  });
+});
