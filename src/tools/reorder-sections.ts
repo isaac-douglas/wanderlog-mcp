@@ -74,16 +74,10 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
         .map((section, index) => ({ section, index }))
         .filter(({ section }) => customSections.some((item) => item.section.id === section.id));
 
-      let destinationIndex: number;
-      if (args.position <= remainingCustom.length) {
-        destinationIndex = defined(remainingCustom[args.position - 1]).index;
-      } else if (remainingCustom.length > 0) {
-        destinationIndex = defined(remainingCustom.at(-1)).index + 1;
-      } else {
-        destinationIndex = Math.min(source.index, remaining.length);
-      }
-
       if (currentCustomPosition !== args.position) {
+        // Before the list that will follow it, or right after the last one
+        const destinationIndex =
+          remainingCustom[args.position - 1]?.index ?? defined(remainingCustom.at(-1)).index + 1;
         const ops: Json0Op[] = [
           { p: ["itinerary", "sections", source.index], lm: destinationIndex },
         ];

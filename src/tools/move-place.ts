@@ -151,9 +151,9 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
             block.id === sourceBlock.id ? [{ section, block, index }] : [],
           ),
         );
-        const [only] = matches;
+        const [only, ...copies] = matches;
         if (
-          matches.length !== 1 ||
+          copies.length > 0 ||
           only?.section.id !== target.section.id ||
           !isDeepStrictEqual(only.block, sourceBlock)
         ) {

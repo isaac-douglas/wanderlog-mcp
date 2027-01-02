@@ -90,8 +90,7 @@ export async function reorderPlaces(ctx: AppContext, args: Args): Promise<ToolRe
         };
       }
       const reordered = entry.snapshot.itinerary.sections[target.index];
-      const placeIds = reordered?.blocks.filter(isPlaceBlock).map((block) => block.id) ?? [];
-      if (placeIds[args.position - 1] !== match.block.id) {
+      if (reordered?.blocks.filter(isPlaceBlock)[args.position - 1]?.id !== match.block.id) {
         throw new WanderlogError(
           "Reordered place is not at the requested position",
           "stale_target",
