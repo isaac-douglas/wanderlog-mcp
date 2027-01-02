@@ -79,13 +79,13 @@ export function parseOrdinal(ref: string): ParsedOrdinal | null {
     if (rest) return { position: "last", rest };
   }
 
-  const numMatch = /^(\d+)(?:st|nd|rd|th)\s+(.+)$/.exec(ref);
+  const numMatch = /^(\d+)(?:st|nd|rd|th)\s(.+)/.exec(ref);
   if (numMatch) {
     const n = Number.parseInt(defined(numMatch[1]), 10);
     if (n >= 1) return { position: n, rest: defined(numMatch[2]).trim() };
   }
 
-  const wordMatch = /^([a-z]+)\s+(.+)$/.exec(ref);
+  const wordMatch = /^([a-z]+)\s(.+)/.exec(ref);
   if (wordMatch) {
     const word = defined(wordMatch[1]);
     const n = WORD_ORDINALS[word];
@@ -264,7 +264,8 @@ export function refuseInsideAWord(trip: TripPlan, ref: string, takesNotes = fals
   const target = ordinal?.rest ?? phrase;
   // A kind word is in names by chance, as "bus" is in Columbus
   if (KINDS.some(([words]) => words.includes(target))) return;
-  if (findPlaceRefs(trip, phrase).length > 0 || findPlaceRefs(trip, target).length > 0) return;
+  // Whatever the whole phrase finds, what is left of it after an ordinal finds too
+  if (findPlaceRefs(trip, target).length > 0) return;
   if (ordinal) {
     const says = startingAWord(phrase);
     const said = matchBlocks(trip, (block) => !isPlaceBlock(block) && words(block).some(says));
@@ -384,7 +385,7 @@ function matchBlocks(
  * day, the words are part of a name. Dashes are left alone there, for ISO dates.
  */
 function splitCompound(trip: TripPlan, ref: string): { left: string; dates: string[] } | null {
-  const text = ref.replace(/\s+/g, " ");
+  const text = ref.replace(/\s/g, " ");
   const at = text.toLowerCase().lastIndexOf(" on ");
   if (at < 0) return null;
   const dates = datesMeant(trip, text.slice(at + 4));

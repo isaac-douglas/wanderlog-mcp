@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseOrdinal, resolvePlaceRef } from "../../src/resolvers/place-ref.ts";
+import { findUncounted, parseOrdinal, resolvePlaceRef } from "../../src/resolvers/place-ref.ts";
 import type { TripPlan } from "../../src/types.ts";
 import { isFlightBlock, isPlaceBlock, isTransitBlock } from "../../src/types.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
@@ -791,5 +791,38 @@ describe("a part of a name", () => {
     ["Cafe", "f."],
   ])("does not find %j by %j from inside a word", (name, ref) => {
     expect(find(name, ref)).toBe("none");
+  });
+});
+
+describe("names that differ only in what is passed over", () => {
+  const named = (...names: (string | undefined)[]) =>
+    ({
+      itinerary: {
+        sections: [
+          {
+            type: "normal",
+            mode: "placeList",
+            heading: "Places to visit",
+            blocks: names.map((name, id) => ({ id, type: "place", place: { name } })),
+          },
+        ],
+      },
+    }) as unknown as TripPlan;
+
+  it("goes by the accents as written before passing them over", () => {
+    expect(resolvePlaceRef(named("Cafe Luz", "Café Luz"), "cafe luz")).toMatchObject({
+      kind: "unique",
+      match: { blockIndex: 0 },
+    });
+  });
+
+  it("does the same where no word is read as a count", () => {
+    expect(findUncounted(named("Cafe Luz", "Café Luz"), "cafe luz")).toMatchObject([
+      { blockIndex: 0 },
+    ]);
+  });
+
+  it("finds no place without a name by words", () => {
+    expect(resolvePlaceRef(named(undefined), "here")).toEqual({ kind: "none" });
   });
 });

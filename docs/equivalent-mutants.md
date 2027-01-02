@@ -44,3 +44,7 @@ The mutation ratchet (`npm run test:mutation -- src/path.ts`, limits in `mutatio
 
 - The codes `"place_ref_not_found"` and `"stale_target"` given to `WanderlogError`: a tool result carries only the message and hint, and nothing here branches on these codes.
 - `"startTime" in existingBlock` and `"endTime" in existingBlock` to `true`: `od` is then `undefined`, which is dropped from the op as it is sent.
+
+## src/resolvers/place-ref.ts
+
+- `splitCompound`, `at < 0` to `<= 0`: a reference starts with " on " only if untrimmed, and `findPlaceRefs` reads it trimmed as well.
