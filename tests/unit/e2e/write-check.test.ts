@@ -1203,7 +1203,7 @@ function closingAtSend(nth: number): void {
   const { send } = prototype;
   let sends = 0;
   vi.spyOn(prototype, "send").mockImplementation(function (this: unknown, frame) {
-    if (frame.a === "op" && ++sends === nth) {
+    if (frame.a === "op" && nths.includes(++sends)) {
       throw new WanderlogError("WebSocket is not open", "ws_not_open");
     }
     send.call(this, frame);
@@ -1238,7 +1238,7 @@ describe("once a write has gone out", () => {
 
     const result = await addNote(w);
 
-    expect(result.isError, result.text).toBe(true);
+    expect(result).toEqual(unconfirmed);
     expect(w.fake.ops).toHaveLength(1);
   });
 
@@ -1261,9 +1261,22 @@ describe("once a write has gone out", () => {
 
     const result = await addNote(w);
 
-    expect(result.isError, result.text).toBe(true);
+    expect(result).toEqual(unconfirmed);
     expect(w.fake.ops).toHaveLength(1);
     expect(client.isSubscribed).toBe(false);
+  });
+
+  // Throttled and then cut off: neither send can have been taken, so nothing is in doubt
+  it("claims no doubt when the resend finds the socket closing after only refusals", async () => {
+    const w = await world();
+    skipThrottleWaits();
+    w.fake.rateLimitNextOps();
+    closingAtSend(2, 3);
+
+    const result = await addNote(w);
+
+    expect(result).toEqual({ isError: true, text: "WebSocket is not open" });
+    w.expectTrip(untouched);
   });
 
   it.each<[string, Record<string, unknown>]>([

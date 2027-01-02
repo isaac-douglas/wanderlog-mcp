@@ -75,6 +75,7 @@ export async function checkedSubmit(
   entry.justBefore = undefined;
   // Only for a batch of which nothing has gone out, and only once
   const moved: { already?: boolean } = {};
+  const earlier: Sends = {};
   const move = async () => {
     moved.already = true;
     ops = await onNewClient(ctx, tripKey, entry, ops);
@@ -88,7 +89,7 @@ export async function checkedSubmit(
     const before = entry.snapshot;
     let failure: { error: unknown; rejected: boolean } | undefined;
     try {
-      await submitWithRateLimitRetry(link.client, ops, resend);
+      await submitWithRateLimitRetry(link.client, ops, resend, earlier);
     } catch (error) {
       const code = error instanceof WanderlogError ? error.code : undefined;
       // A socket can be closing and not yet reported closed. Nothing went out on it
@@ -96,6 +97,11 @@ export async function checkedSubmit(
         await move();
         attempt = 0;
         continue;
+      }
+      // No connection to send again on, but "not open" would sound as if nothing had gone out
+      if (earlier.mayHaveArrived && (code === "ws_not_open" || code === "not_subscribed")) {
+        ctx.tripCache.invalidate(tripKey);
+        throw unconfirmed();
       }
       if (!isNeverProcessed(error)) ctx.tripCache.invalidate(tripKey);
       if (!code || !OUTCOME_UNKNOWN_CODES.has(code)) throw error;
@@ -291,6 +297,12 @@ function isNeverProcessed(err: unknown): boolean {
 const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
 const VERSION_AHEAD_RETRY_MS = 750;
 
+/** What is known of the sends of one batch so far. */
+interface Sends {
+  /** Set once the server may have one of them: any but a throttled or unsent one. */
+  mayHaveArrived?: boolean;
+}
+
 // A rate-limited op (code 4001) is rejected before the server processes it —
 // it never acks and never applies — so resubmitting the same ops at the same
 // version is safe. Every retry goes out under the first send's `src` and `seq`, so that a
@@ -300,6 +312,7 @@ async function submitWithRateLimitRetry(
   client: ShareDBClient,
   ops: Json0Op[],
   resend: SentOp | undefined,
+  sends: Sends,
 ): Promise<void> {
   // Edits that arrive during a backoff move the client on, but not the paths in these ops
   const writtenFor = client.version;
@@ -309,6 +322,7 @@ async function submitWithRateLimitRetry(
   for (;;) {
     try {
       await client.submit(ops, writtenFor, again);
+      sends.mayHaveArrived = true;
       return;
     } catch (err) {
       const code = err instanceof WanderlogError ? err.code : undefined;
@@ -317,6 +331,7 @@ async function submitWithRateLimitRetry(
       if (again !== resend && (code === "not_subscribed" || code === "ws_not_open")) {
         throw new WanderlogError("The connection dropped before a retry", "ws_closed");
       }
+      if (code !== "not_subscribed" && !isNeverProcessed(err)) sends.mayHaveArrived = true;
       again = client.lastSent;
       // The server gave us this version, so whatever it checked against was behind, and a
       // moment later it may not be. ShareDB applies nothing before refusing this way
