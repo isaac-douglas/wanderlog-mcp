@@ -17,6 +17,7 @@ import {
   lisbonTrip,
   newPlaceBlock,
   noteBlock,
+  placeBlock,
   S,
 } from "../../support/trips.ts";
 import { requestSignal } from "../../../src/cancellation.ts";
@@ -1197,8 +1198,117 @@ it("says where a moved item went when someone else added to the trip meanwhile",
   });
 });
 
+describe("the position a move reports when someone else was writing", () => {
+  const theirPlace = (section: number, at: number) => [
+    { p: ["itinerary", "sections", section, "blocks", at], li: placeBlock(900, "Theirs") },
+  ];
+
+  it("is where the item stands after it was written for a new connection", async () => {
+    const w = await world();
+    closingSocket(1);
+    unheard(w, S.day2);
+
+    const result = await w.call("wanderlog_move_block", {
+      trip_key,
+      block: "Belem Tower",
+      target_day: "day 2",
+    });
+
+    expect(blocksOf(w.fake.trip(KEY), S.day2).map((b) => b.id)).toEqual([900, 211]);
+    expect(result).toEqual({
+      isError: false,
+      text: 'Moved Belem Tower from day 2026-05-03 to day 2026-05-04 of "Lisbon Getaway", at position 2.',
+    });
+  });
+
+  it.each<[string, Record<string, unknown>, number, string]>([
+    [
+      "wanderlog_move_block",
+      { block: "Aquarium", position: 1 },
+      S.places,
+      'Moved Aquarium from position 2 to position 2 in "Places to visit" of "Lisbon Getaway".',
+    ],
+    [
+      "wanderlog_move_place",
+      { place_ref: "Belem Tower", target_section: "Food", position: 1 },
+      S.food,
+      'Moved Belem Tower from day 2026-05-03 to section "Food" at place position 2 in "Lisbon Getaway".',
+    ],
+    [
+      "wanderlog_reorder_places",
+      { place_ref: "Aquarium", section: "Places to visit", position: 1 },
+      S.places,
+      'Placed Aquarium at position 2 in section "Places to visit" of "Lisbon Getaway".',
+    ],
+  ])("%s says where it stands, not where it was put", async (tool, args, section, said) => {
+    const w = await world();
+    w.fake.editAfterNextAck(theirPlace(section, 0));
+
+    const result = await w.call(tool, { trip_key, ...args });
+
+    expect(result).toEqual({ isError: false, text: said });
+  });
+
+  it("wanderlog_reorder_sections says where the list stands", async () => {
+    const w = await world();
+    w.fake.editAfterNextAck([
+      {
+        p: ["itinerary", "sections", S.food],
+        li: { id: 900, type: "normal", mode: "placeList", heading: "Theirs", blocks: [] },
+      },
+    ]);
+
+    const result = await w.call("wanderlog_reorder_sections", {
+      trip_key,
+      section: "Sights",
+      position: 1,
+    });
+
+    expect(result).toEqual({
+      isError: false,
+      text: 'Placed custom section "Sights" at position 2 in "Lisbon Getaway".',
+    });
+  });
+
+  // A move to the end of a list stays one however the list has grown
+  it("does not name a neighbour that something has come between", async () => {
+    const w = await world();
+    closingSocket(1);
+    w.fake.editAsOtherClient(KEY, theirPlace(S.places, 2), 0);
+
+    const result = await w.call("wanderlog_move_block", {
+      trip_key,
+      block: "Belem Tower",
+      target_section: "Places to visit",
+      after: "Aquarium",
+    });
+
+    expect(result).toEqual({
+      isError: false,
+      text: 'Moved Belem Tower from day 2026-05-03 to "Places to visit" of "Lisbon Getaway", at position 4.',
+    });
+  });
+
+  it("does not claim a position for a list someone else removed", async () => {
+    const w = await world();
+    const sights = must(w.fake.trip(KEY).itinerary.sections[S.sights]);
+    w.fake.editAfterNextAck([{ p: ["itinerary", "sections", S.food], ld: sights }]);
+
+    const result = await w.call("wanderlog_reorder_sections", {
+      trip_key,
+      section: "Sights",
+      position: 1,
+    });
+
+    expect(result).toEqual({
+      isError: true,
+      text: 'The move could not be verified: the list "Sights" is no longer in the trip, so someone else seems to have removed it.\n\nCheck the trip with wanderlog_get_trip before doing anything else.',
+    });
+  });
+});
+
 /** A socket that is found closing at the nth op it is asked to send, and at no other. */
-function closingAtSend(nth: number): void {
+function closingAtSend(...nths: number[]): void {
   const prototype = ShareDBClient.prototype as unknown as { send: (frame: { a: string }) => void };
   const { send } = prototype;
   let sends = 0;

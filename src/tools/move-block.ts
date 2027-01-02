@@ -104,8 +104,7 @@ export async function moveBlock(ctx: AppContext, args: Args): Promise<ToolResult
 
       await submit(prepared.ops);
       if (!entry.othersChanged) return prepared.afterApply(entry.snapshot);
-      checkStandsOnce(entry.snapshot, prepared.blockId, prepared.outcome.blockName);
-      return prepared.outcome;
+      return prepared.amongOthers(entry.snapshot);
     });
 
     const done = outcome.across
@@ -123,8 +122,8 @@ function buildMove(
   args: Args,
 ): {
   ops: Json0Op[];
-  blockId: number;
-  outcome: MoveOutcome;
+  /** The outcome as read from a trip that others have changed too. */
+  amongOthers: (snapshot: TripPlan) => MoveOutcome;
   afterApply: (snapshot: TripPlan) => MoveOutcome;
 } {
   const source = findItem(trip, args.block, "block");
@@ -198,8 +197,18 @@ function buildMove(
 
   return {
     ops,
-    blockId: originalBlock.id,
-    outcome,
+    amongOthers: (snapshot) => {
+      const { section, index } = checkStandsOnce(snapshot, originalBlock.id, outcome.blockName);
+      const neighbour = section.blocks[index + (relation === "before" ? 1 : -1)];
+      return {
+        ...outcome,
+        sectionLabel: placeLabel(section),
+        across: section.id !== source.section.id,
+        toPosition: index + 1,
+        // Others may have put something between the two
+        beside: neighbour?.id === target?.block.id ? outcome.beside : "",
+      };
+    },
     // Found by id: others may have added or removed blocks around it meanwhile
     afterApply: (snapshot) => {
       const found = snapshot.itinerary.sections.flatMap((section) =>
@@ -236,14 +245,19 @@ function buildMove(
  * lists is a removal and an insert, so two at once leave two copies: an item standing
  * twice, or not at all, was not simply moved.
  */
-export function checkStandsOnce(trip: TripPlan, id: number, name: string): void {
+export function checkStandsOnce(
+  trip: TripPlan,
+  id: number,
+  name: string,
+): { section: Section; index: number } {
   // The website moves across lists by inserting a copy with a new id, listing the old ones
   const isIt = (block: Block) =>
     block.id === id || (block as { previousIds?: number[] }).previousIds?.includes(id) === true;
   const places = trip.itinerary.sections.flatMap((section) =>
-    section.blocks.filter(isIt).map(() => placeLabel(section)),
+    section.blocks.flatMap((block, index) => (isIt(block) ? [{ section, index }] : [])),
   );
-  if (places.length === 1) return;
+  const [only] = places;
+  if (only && places.length === 1) return only;
   if (places.length === 0) {
     throw new WanderlogError(
       `The move could not be verified: ${name} is no longer in the trip, so someone else seems to have removed it.`,
@@ -252,7 +266,7 @@ export function checkStandsOnce(trip: TripPlan, id: number, name: string): void 
     );
   }
   throw new WanderlogError(
-    `The move was saved, but ${name} now stands ${String(places.length)} times (${places.join(" and ")}), as happens when someone else moves it at the same moment.`,
+    `The move was saved, but ${name} now stands ${String(places.length)} times (${places.map(({ section }) => placeLabel(section)).join(" and ")}), as happens when someone else moves it at the same moment.`,
     UNVERIFIED,
     "Check the trip with wanderlog_get_trip and remove the extra copy.",
   );

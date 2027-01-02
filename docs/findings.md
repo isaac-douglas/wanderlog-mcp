@@ -57,6 +57,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - json0 has no move between lists, so it is `ld` plus `li` of the block as read. If someone edits that very item at the same moment their change is lost, and if two clients move it at once it ends up in both places. Edits to everything else are safe (`tests/unit/e2e/random-moves.test.ts`).
 - Assumed, confirm live: a booking cannot leave the Flights, Transit, Rental cars or Hotels list, and only notes and checklists go into Notes. `move_block` and `move_place` refuse both (a note or checklist among bookings may leave).
 - `move_block` and `move_place` look for a second copy even when `othersChanged` is set, so an item two clients moved at once is never reported as moved while it stands twice; the website's copy is found by its `previousIds`.
+- When others edited during a move or reorder, the position reported (and the list, and the neighbour named) is the one read from the trip after the write, not the one planned.
 
 ## Part of a name counts from the start of a word (2026-12-26)
 
