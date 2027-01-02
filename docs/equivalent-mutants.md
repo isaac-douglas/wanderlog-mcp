@@ -18,3 +18,13 @@ The mutation ratchet (`npm run test:mutation -- src/path.ts`, limits in `mutatio
 - `onNewClient`, `othersChanged = true` to `false`: ops move to a new connection only when all they rely on is unchanged, so each tool's own check passes either way.
 - The message "The connection dropped before a retry": its `ws_closed` code is what counts, and the caller is told what became of the write instead.
 - `covers`, the `logged.v < to` filter (dropped, always true, or `<=`): the client applies the ops a fetch returns, so the log reaches past the cached version only when the copy is behind, and that ends the call before the log is used.
+
+## src/rich-text.ts
+
+- `parseInline`, `i < src.length` to `<=`: one more round appends the empty `charAt`.
+- `matchSpan`, `outer > close` to `>=`: a single star that closes an italic is never in a run of two, which is what `close` starts.
+- `matchSpan`, the `<u>` search starting at `i - 3`: a `</u>` cannot start within the three characters before a `<u>`.
+- `opensItalicInside`, the `""` replacements to other text: only the stars are counted.
+- `findClosing`, `j < src.length` to `<=`: nothing closes on the character past the end.
+- `replaceInDelta`, `run.start < at` to `<=` in `runAt`, and `all[first]?.attributes` without `?.`: they differ only for an empty match, and `edit_note` never replaces one.
+- `replaceInDelta`, `keep`: `skipped === 0` to `true` and `last.attributes?.` without `?.`. A retain that can be merged into is always the op just written, and it has attributes.

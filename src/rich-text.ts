@@ -95,17 +95,16 @@ function parseInline(src: string, attrs: Attributes, ops: DeltaOp[]): void {
       continue;
     }
 
-    if (ch === "[" && !attrs["link"]) {
-      const match = MARKDOWN_LINK.exec(rest);
-      if (match) {
-        flush();
-        parseInline(defined(match[1]), { ...attrs, link: match[2] }, ops);
-        i += match[0].length;
-        continue;
-      }
+    // A label holds no "]", so no link is ever found inside another
+    const markdownLink = MARKDOWN_LINK.exec(rest);
+    if (markdownLink) {
+      flush();
+      parseInline(defined(markdownLink[1]), { ...attrs, link: markdownLink[2] }, ops);
+      i += markdownLink[0].length;
+      continue;
     }
 
-    if (ch === "h" && !attrs["link"] && (i === 0 || /[\s(]/.test(src.charAt(i - 1)))) {
+    if (!attrs["link"] && (i === 0 || /[\s(]/.test(src.charAt(i - 1)))) {
       const match = BARE_URL.exec(rest);
       if (match) {
         const url = trimUrl(match[0]);
@@ -144,7 +143,7 @@ interface Span {
 function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
   const span = (format: string, open: number, end: number, close: number): Span | null =>
     end > i + open ? { format, start: i + open, end, next: end + close } : null;
-  const next = src[i + 1];
+  const next = src.charAt(i + 1);
 
   if (src.startsWith("**", i) && !attrs["bold"]) {
     let close = findClosing(src, i + 2, (j) => src.startsWith("**", j));
@@ -157,19 +156,16 @@ function matchSpan(src: string, i: number, attrs: Attributes): Span | null {
     if (src[close + 2] === "*" && opensItalicInside(src.slice(i + 2, close))) close++;
     return span("bold", 2, close, 2);
   }
-  if (src[i] === "*" && !attrs["italic"] && next !== undefined && !/[\s*]/.test(next)) {
+  if (src[i] === "*" && !attrs["italic"] && !/[\s*]/.test(next)) {
     const close = findClosing(src, i + 1, (j, escaped) => closesStarItalic(src, j, escaped));
     return span("italic", 1, close, 1);
   }
-  if (src[i] === "_" && !attrs["italic"] && next !== undefined && !/\s/.test(next)) {
-    if (i > 0 && WORD_CHAR.test(src.charAt(i - 1))) return null;
+  if (src[i] === "_" && !attrs["italic"] && !/\s/.test(next)) {
+    if (WORD_CHAR.test(src.charAt(i - 1))) return null;
     const close = findClosing(
       src,
       i + 1,
-      (j) =>
-        src[j] === "_" &&
-        !/\s/.test(src.charAt(j - 1)) &&
-        (j + 1 >= src.length || !WORD_CHAR.test(src.charAt(j + 1))),
+      (j) => src[j] === "_" && !/\s/.test(src.charAt(j - 1)) && !WORD_CHAR.test(src.charAt(j + 1)),
     );
     return span("italic", 1, close, 1);
   }
@@ -336,9 +332,9 @@ export function deltaToMarkdown(delta: RichText | undefined): string {
         segment.bare = readsAsBareLink(line.segments, index);
       }
       let text = renderInline(line.segments, 0, struck);
-      const list = line.format?.["list"];
+      const { list, indent: stored } = line.format ?? {};
       if (list === "bullet" || list === "ordered") {
-        const indent = typeof line.format?.["indent"] === "number" ? line.format["indent"] : 0;
+        const indent = typeof stored === "number" ? stored : 0;
         counters.length = indent + 1;
         counters[indent] = list === "ordered" ? (counters[indent] ?? 0) + 1 : 0;
         text = `${"  ".repeat(indent)}${list === "ordered" ? `${String(counters[indent])}.` : "-"} ${text}`;
@@ -437,7 +433,7 @@ function escapeLineStart(text: string): string {
 /** Keeps surrounding whitespace outside the markers — `** x**` would not parse back. */
 function wrap(text: string, open: string, close: string): string {
   return text.replace(
-    /^(\s*)([\s\S]*?)(\s*)$/,
+    /(\s*)([\s\S]*?)(\s*)$/,
     (_match, lead: string, body: string, trail: string) => `${lead}${open}${body}${close}${trail}`,
   );
 }
@@ -507,8 +503,8 @@ export function composeDelta(document: DeltaOp[], change: DeltaOp[]): DeltaOp[] 
     } else if (typeof op.delete === "number") {
       let left = op.delete;
       while (left > 0 && iterator.hasNext()) left -= opLength(iterator.next(left));
-    } else if (typeof op.retain === "number") {
-      let left = op.retain;
+    } else {
+      let left = op.retain ?? 0;
       while (left > 0 && iterator.hasNext()) {
         const piece = iterator.next(left);
         left -= opLength(piece);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyOp } from "../../src/ot/apply.ts";
 import {
+  replaceInDelta,
   deltaOps,
   composeDelta,
   deltaPlainText,
@@ -615,5 +616,32 @@ describe("stars, tildes and links inside formatting", () => {
       const markdown = deltaToMarkdown({ ops });
       expect(chars(markdownToDelta(markdown)), markdown).toEqual(chars(ops));
     }
+  });
+});
+
+describe("stars that do not pair up", () => {
+  const italic = (insert: string) => ({ insert, attributes: { italic: true } });
+
+  it("stay as text before an italic word", () => {
+    expect(markdownToDelta("***a*")).toEqual([{ insert: "**" }, italic("a")]);
+  });
+
+  it("take an escaped star into the italic word that follows them", () => {
+    expect(markdownToDelta("***\\**")).toEqual([{ insert: "**" }, italic("*")]);
+  });
+});
+
+describe("a bare link that an edit glues letters to, after a named link", () => {
+  it("is no longer linked at all, as it no longer reads as a URL", () => {
+    const url = "http://x.io";
+    const document = [{ insert: url, attributes: { link: url } }, { insert: "\n" }];
+
+    const named = `[abc](https://y.example)zz${url}`;
+    const change = replaceInDelta(document, 0, url.length, named);
+
+    expect(composeDelta(document, change)).toEqual([
+      { insert: "abc", attributes: { link: "https://y.example" } },
+      { insert: `zz${url}\n` },
+    ]);
   });
 });
