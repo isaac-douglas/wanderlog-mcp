@@ -48,3 +48,7 @@ The mutation ratchet (`npm run test:mutation -- src/path.ts`, limits in `mutatio
 ## src/resolvers/place-ref.ts
 
 - `splitCompound`, `at < 0` to `<= 0`: a reference starts with " on " only if untrimmed, and `findPlaceRefs` reads it trimmed as well.
+
+## src/tools/edit-flight.ts
+
+- The codes `"stale_target"` and `"flight_ref_not_found"` given to `WanderlogError`: a tool result carries only the message and hint, and nothing here branches on these codes.

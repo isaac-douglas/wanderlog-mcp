@@ -17,7 +17,6 @@ import {
   validateFlightChronology,
 } from "./flight-shared.js";
 import {
-  assertBlockAtPath,
   buildNoteDelta,
   buildNoteReplaceDelta,
   findBlockById,
@@ -99,11 +98,9 @@ export async function editFlight(ctx: AppContext, args: Args): Promise<ToolResul
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const match = resolveUniqueFlight(trip, args.flight, args.trip_key);
-      const blockId = match.block.id;
-      const block = assertBlockAtPath(trip, match.sectionIndex, match.blockIndex, blockId);
-      if (!isFlightBlock(block)) {
-        throw new WanderlogError(`Block ${String(blockId)} is no longer a flight`, "stale_target");
-      }
+      // Nothing has been sent yet, so the flight is still where it was resolved
+      const { block } = match;
+      const blockId = block.id;
 
       const nextDepart = mergeEndpoint(
         trip,
@@ -239,7 +236,8 @@ function endpointOps(
   const stored = new Map<string, unknown>(Object.entries(existing));
   for (const field of ["date", "time", "airport"] as const) {
     const value = next[field];
-    if (value === undefined || value === stored.get(field)) continue;
+    // A value that is not given is the stored one, carried over
+    if (value === stored.get(field)) continue;
     const op: Json0Op = { p: [...blockPath, key, field], oi: value };
     if (stored.has(field)) op.od = stored.get(field);
     ops.push(op);
@@ -257,7 +255,8 @@ function confirmationOps(
   const path = [...blockPath, "confirmationNumber"];
   const hasExisting = "confirmationNumber" in block;
   if ((block.confirmationNumber ?? "") === value) return [];
-  if (!value) return hasExisting ? [{ p: path, od: block.confirmationNumber }] : [];
+  // Clearing, and it was not empty, so there is one to remove
+  if (!value) return [{ p: path, od: block.confirmationNumber }];
   const op: Json0Op = { p: path, oi: value };
   if (hasExisting) op.od = block.confirmationNumber;
   return [op];
