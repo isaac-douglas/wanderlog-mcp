@@ -370,9 +370,18 @@ It expires after a year; run the command again to replace it. In a fork, change 
 
 Every six hours [uptime.yml](.github/workflows/uptime.yml) also asks this repository's own server for `/healthz`, and GitHub mails the owner if it never says it is ok. It does nothing in a fork.
 
-### Add it to Claude
+### Add it to Claude (iPhone app)
 
-On claude.ai, [add a custom connector](https://claude.com/docs/connectors/custom/add-unlisted) with the URL `https://YOUR-APP.fly.dev/mcp`. Choose **API key**, send it as `Authorization: Bearer`, and enter the access key. If the dialog has **Request headers** instead, add the header `authorization` with the value `Bearer ` followed by the key. The connector then appears in the mobile apps too.
+1. In a browser, open [claude.ai/customize/connectors](https://claude.ai/customize/connectors).
+2. Choose **Add**, then **Add custom connector** ([how custom connectors work](https://claude.com/docs/connectors/custom/add-unlisted)).
+3. Enter the URL `https://YOUR-APP.fly.dev/mcp`.
+4. For sign-in, choose **API key**, send it as `Authorization: Bearer`, and enter the access key. If the dialog has **Request headers** instead, add the header `authorization` with the value `Bearer ` followed by the key.
+5. Choose **Connect**.
+6. In the Claude iPhone app, tap **+** in the message box, then **Connectors**, and switch it on.
+
+### ChatGPT (iPhone app)
+
+Not supported for now. [OpenAI's help page](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) (read 2027-01-01) says custom MCP servers are for Business, Enterprise and Edu plans on ChatGPT's website and not on mobile, and [ChatGPT signs in only with OAuth or without sign-in](https://developers.openai.com/api/docs/guides/custom-mcp-server), which this server doesn't offer. Never run the hosted server without its key to get around that.
 
 ### Replacing the login
 
