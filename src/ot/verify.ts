@@ -112,8 +112,8 @@ const child = (node: unknown, key: string | number): unknown =>
 function lastKey(op: Json0Op, from: unknown, to: unknown): string | number | undefined {
   const key = defined(op.p.at(-1));
   if (Array.isArray(from) && Array.isArray(to)) {
-    // An append stays an append, however the list grew
-    if (op.li !== undefined && op.ld === undefined && key === from.length) return to.length;
+    // An append, the only op that can name the end of a list, stays one however the list grew
+    if (key === from.length) return to.length;
     // A removal follows its item, as long as nobody has touched it
     if (op.ld !== undefined && op.li === undefined) {
       const index = sameKey(from, to, key);

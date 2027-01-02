@@ -201,3 +201,39 @@ describe("reanchorOps", () => {
     expect(reanchorOps(before, ops, doc({ rows: [{ n: [2] }] }))).toBeUndefined();
   });
 });
+
+describe("a note stored as a bare list of runs", () => {
+  const list = (last: string) => [{ insert: "Gate " }, { insert: last }];
+  const runs = (last: string) => doc({ text: list(last) });
+  const edit: Json0Op[] = [{ p: ["text"], od: list("B2\n"), oi: list("C7\n") }];
+
+  it("is judged missing while a later run still reads as before", () => {
+    expect(verifyOps(runs("B2\n"), edit, runs("B2\n"))).toBe("missing");
+  });
+});
+
+describe("a removal of something another editor has since changed", () => {
+  it("is judged not to have happened", () => {
+    const before = trip(a, b);
+    expect(verifyOps(before, remove, trip(item(1, { startTime: "09:00" }), b))).toBe("missing");
+  });
+});
+
+describe("reanchorOps when what held the change is gone", () => {
+  it.each<[string, TripPlan, Json0Op, TripPlan]>([
+    [
+      "the list holding the item",
+      trip(item(1, { done: false })),
+      { p: ["list", 0, "done"], od: false, oi: true },
+      doc({ title: "T" }),
+    ],
+    [
+      "an object two levels up",
+      doc({ budget: { amount: { value: 1 } } }),
+      { p: ["budget", "amount", "value"], od: 1, oi: 2 },
+      doc({}),
+    ],
+  ])("gives up on %s", (_case, before, op, now) => {
+    expect(reanchorOps(before, [op], now)).toBeUndefined();
+  });
+});

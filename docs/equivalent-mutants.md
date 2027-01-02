@@ -28,3 +28,9 @@ The mutation ratchet (`npm run test:mutation -- src/path.ts`, limits in `mutatio
 - `findClosing`, `j < src.length` to `<=`: nothing closes on the character past the end.
 - `replaceInDelta`, `run.start < at` to `<=` in `runAt`, and `all[first]?.attributes` without `?.`: they differ only for an empty match, and `edit_note` never replaces one.
 - `replaceInDelta`, `keep`: `skipped === 0` to `true` and `last.attributes?.` without `?.`. A retain that can be merged into is always the op just written, and it has attributes.
+
+## src/ot/verify.ts
+
+- The two `"unclear"` strings given to `found`, in `compareValue` and for an item moved elsewhere: `verifyOps` reads anything that is neither all `"present"` nor all `"missing"` as `"unclear"`.
+- `sameKey`, `index < 0` to `false`, and `reanchorOps`, `found === undefined` to `false`: the path then leads to nothing, and the last step refuses a path that does.
+- `lastKey`, `index !== undefined` to `true`: nothing is at an undefined index, so the item is not the same there either.
