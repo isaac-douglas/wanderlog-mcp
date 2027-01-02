@@ -79,13 +79,13 @@ export function parseOrdinal(ref: string): ParsedOrdinal | null {
     if (rest) return { position: "last", rest };
   }
 
-  const numMatch = /^(\d+)(?:st|nd|rd|th)\s(.+)/.exec(ref);
+  const numMatch = /^(\d+)(?:st|nd|rd|th)\s+(.+)$/.exec(ref);
   if (numMatch) {
     const n = Number.parseInt(defined(numMatch[1]), 10);
     if (n >= 1) return { position: n, rest: defined(numMatch[2]).trim() };
   }
 
-  const wordMatch = /^([a-z]+)\s(.+)/.exec(ref);
+  const wordMatch = /^([a-z]+)\s+(.+)$/.exec(ref);
   if (wordMatch) {
     const word = defined(wordMatch[1]);
     const n = WORD_ORDINALS[word];
