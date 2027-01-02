@@ -98,6 +98,26 @@ describe("an ordinary write", () => {
   });
 });
 
+describe("an earlier write stored again, late", () => {
+  it("is not taken for a second copy of the one being checked", async () => {
+    const w = await world();
+    await addNote(w);
+    const first = must(w.ctx.pool.get(KEY).lastSent);
+    // On the prototype, as the trip may be read again over another connection
+    const prototype = ShareDBClient.prototype as unknown as Pick<ShareDBClient, "fetchLog">;
+    const { fetchLog } = prototype as {
+      fetchLog: (this: unknown, from: number) => ReturnType<ShareDBClient["fetchLog"]>;
+    };
+    vi.spyOn(prototype, "fetchLog").mockImplementation(async function (this: ShareDBClient, from) {
+      const log = await fetchLog.call(this, from);
+      if (!Array.isArray(log)) return log;
+      return [...log, { v: from + 1, src: first.src, seq: first.seq, op: [] }];
+    });
+
+    expect(await addNote(w)).toEqual(added);
+  });
+});
+
 describe("a throttled fetch", () => {
   it("is asked again, and the write neither fails nor goes twice", async () => {
     const w = await world();

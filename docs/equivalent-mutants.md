@@ -14,7 +14,6 @@ The mutation ratchet (`npm run test:mutation -- src/path.ts`, limits in `mutatio
 - `!sent` to `false`: `ShareDBClient.submit` sets `lastSent` before it can be acknowledged; only a stand-in client leaves it unset.
 - `?? []` to `?? ["Stryker was here"]` for `ours`: without a log the call ends at the `!log` check before `ours` can matter.
 - `replay`, the `catch` block emptied: the function then returns `undefined` all the same.
-- `isOurs`, `logged.seq === sent.seq` to `true`: the log starts at the version the write was made for, which no earlier write of the same connection can be at or past.
 - The message "The connection dropped before a retry": its `ws_closed` code is what counts, and the caller is told what became of the write instead.
 - `covers`, the `logged.v < to` filter (dropped, always true, or `<=`): the client applies the ops a fetch returns, so the log reaches past the cached version only when the copy is behind, and that ends the call before the log is used.
 
