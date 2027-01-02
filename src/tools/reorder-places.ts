@@ -9,7 +9,8 @@ import {
   resolvePlaceWithinSection,
   validatePosition,
 } from "./organization-shared.js";
-import { submitOp, BLANK_OPTIONAL_SECTION } from "./shared.js";
+import { checkStandsOnce } from "./move-block.js";
+import { describeSection, submitOp, BLANK_OPTIONAL_SECTION } from "./shared.js";
 import { runTool, textResult, type ToolResult } from "./tool-result.js";
 import { titleText, oneLine } from "../guards.js";
 
@@ -77,23 +78,30 @@ export async function reorderPlaces(ctx: AppContext, args: Args): Promise<ToolRe
         await submit(ops);
       }
 
+      const name = oneLine(match.block.place.name);
+      const done = { name, tripTitle: titleText(entry.snapshot.title) };
+      // Read from the trip: others may have added or removed places around it meanwhile
+      if (entry.othersChanged) {
+        const { section, index } = checkStandsOnce(entry.snapshot, match.block.id, name);
+        return {
+          ...done,
+          targetLabel: section.id === target.section.id ? target.label : describeSection(section),
+          position: section.blocks.slice(0, index + 1).filter(isPlaceBlock).length,
+        };
+      }
       const reordered = entry.snapshot.itinerary.sections[target.index];
       const placeIds = reordered?.blocks.filter(isPlaceBlock).map((block) => block.id) ?? [];
-      if (!entry.othersChanged && placeIds[args.position - 1] !== match.block.id) {
+      if (placeIds[args.position - 1] !== match.block.id) {
         throw new WanderlogError(
           "Reordered place is not at the requested position",
           "stale_target",
         );
       }
-      return {
-        name: oneLine(match.block.place.name),
-        targetLabel: target.label,
-        tripTitle: titleText(entry.snapshot.title),
-      };
+      return { ...done, targetLabel: target.label, position: args.position };
     });
 
     return textResult(
-      `Placed ${result.name} at position ${String(args.position)} in ${result.targetLabel} of "${result.tripTitle}".`,
+      `Placed ${result.name} at position ${String(result.position)} in ${result.targetLabel} of "${result.tripTitle}".`,
     );
   });
 }

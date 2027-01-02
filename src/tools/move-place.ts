@@ -11,7 +11,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { describeBlock } from "../resolvers/booking.js";
 import { refuseUnclearPlace, resolvePlaceRef } from "../resolvers/place-ref.js";
 import { countMatches, retryAdvice } from "../resolvers/retry.js";
-import { isPlaceBlock } from "../types.js";
+import { isPlaceBlock, type Section } from "../types.js";
 import {
   placeInsertionIndex,
   resolveOrganizationTarget,
@@ -141,32 +141,36 @@ export async function movePlace(ctx: AppContext, args: Args): Promise<ToolResult
             },
           ];
       await submit(ops);
+      // Read from the trip: others may have added or removed places around it meanwhile
+      let stands: { section: Section; index: number };
       if (entry.othersChanged) {
-        checkStandsOnce(entry.snapshot, sourceBlock.id, describeBlock(sourceBlock));
-      }
-
-      const matches = entry.snapshot.itinerary.sections.flatMap((section, sectionIndex) =>
-        section.blocks.flatMap((block, blockIndex) =>
-          block.id === sourceBlock.id ? [{ section, sectionIndex, block, blockIndex }] : [],
-        ),
-      );
-      if (
-        !entry.othersChanged &&
-        (matches.length !== 1 ||
-          matches[0]?.section.id !== target.section.id ||
-          !isDeepStrictEqual(matches[0].block, sourceBlock))
-      ) {
-        throw new WanderlogError(
-          "Moved place could not be verified with all metadata intact",
-          "stale_target",
+        stands = checkStandsOnce(entry.snapshot, sourceBlock.id, describeBlock(sourceBlock));
+      } else {
+        const matches = entry.snapshot.itinerary.sections.flatMap((section) =>
+          section.blocks.flatMap((block, index) =>
+            block.id === sourceBlock.id ? [{ section, block, index }] : [],
+          ),
         );
+        const [only] = matches;
+        if (
+          matches.length !== 1 ||
+          only?.section.id !== target.section.id ||
+          !isDeepStrictEqual(only.block, sourceBlock)
+        ) {
+          throw new WanderlogError(
+            "Moved place could not be verified with all metadata intact",
+            "stale_target",
+          );
+        }
+        stands = only;
       }
 
       return {
         placeName: describeBlock(sourceBlock),
         sourceLabel: describeSection(source.section),
-        targetLabel: target.label,
-        position,
+        targetLabel:
+          stands.section.id === target.section.id ? target.label : describeSection(stands.section),
+        position: stands.section.blocks.slice(0, stands.index + 1).filter(isPlaceBlock).length,
         tripTitle: titleText(trip.title),
         unchanged: false,
       };

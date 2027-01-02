@@ -447,3 +447,21 @@ describe("annotatePlace through the server", () => {
     }
   });
 });
+
+describe("a stored time that is not a time", () => {
+  // Never trust a block's shape: this one would read as 09:00 if turned into text
+  it("is not shown as one in the reply", async () => {
+    const trip = lisbonTrip();
+    const castle = must(trip.itinerary.sections[S.places]?.blocks[0]);
+    Object.assign(castle, { startTime: ["09:00"] });
+    const w = await startWorld(trip);
+
+    const result = await w.call("wanderlog_annotate_place", {
+      trip_key: KEY,
+      place: "Castle",
+      end_time: "11:00",
+    });
+
+    expect(result.text).toBe('Updated Castle in "Lisbon Getaway". Time: ends 11:00.');
+  });
+});

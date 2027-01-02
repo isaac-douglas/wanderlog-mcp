@@ -17,6 +17,7 @@ import {
   lisbonTrip,
   newPlaceBlock,
   noteBlock,
+  placeBlock,
   S,
 } from "../../support/trips.ts";
 import { requestSignal } from "../../../src/cancellation.ts";
@@ -94,6 +95,26 @@ describe("an ordinary write", () => {
     expect(await addNote(w)).toEqual(added);
 
     expect([w.fake.fetchCount, w.fake.subscribeCount, w.fake.ops.length]).toEqual([1, 1, 1]);
+  });
+});
+
+describe("an earlier write stored again, late", () => {
+  it("is not taken for a second copy of the one being checked", async () => {
+    const w = await world();
+    await addNote(w);
+    const first = must(w.ctx.pool.get(KEY).lastSent);
+    // On the prototype, as the trip may be read again over another connection
+    const prototype = ShareDBClient.prototype as unknown as Pick<ShareDBClient, "fetchLog">;
+    const { fetchLog } = prototype as {
+      fetchLog: (this: unknown, from: number) => ReturnType<ShareDBClient["fetchLog"]>;
+    };
+    vi.spyOn(prototype, "fetchLog").mockImplementation(async function (this: ShareDBClient, from) {
+      const log = await fetchLog.call(this, from);
+      if (!Array.isArray(log)) return log;
+      return [...log, { v: from + 1, src: first.src, seq: first.seq, op: [] }];
+    });
+
+    expect(await addNote(w)).toEqual(added);
   });
 });
 
@@ -509,7 +530,7 @@ function skipThrottleWaits(): number[] {
   const waits: number[] = [];
   vi.spyOn(globalThis, "setTimeout").mockImplementation(
     (fn: () => void, ms?: number, ...args: []) => {
-      const throttle = ms === 2_000 || ms === 4_000;
+      const throttle = ms === 2_000 || ms === 4_000 || ms === 8_000;
       if (throttle) waits.push(ms);
       const wait = throttle || LAG_WAITS_MS.includes(ms ?? 0) ? 0 : ms;
       return realSetTimeout(fn, wait, ...args);
@@ -1194,5 +1215,312 @@ it("says where a moved item went when someone else added to the trip meanwhile",
   expect(result).toEqual({
     isError: false,
     text: 'Moved Belem Tower from day 2026-05-03 to "Sights" of "Lisbon Getaway", at position 1.',
+  });
+});
+
+describe("the position a move reports when someone else was writing", () => {
+  const theirPlace = (section: number, at: number) => [
+    { p: ["itinerary", "sections", section, "blocks", at], li: placeBlock(900, "Theirs") },
+  ];
+
+  it("is where the item stands after it was written for a new connection", async () => {
+    const w = await world();
+    closingSocket(1);
+    unheard(w, S.day2);
+
+    const result = await w.call("wanderlog_move_block", {
+      trip_key,
+      block: "Belem Tower",
+      target_day: "day 2",
+    });
+
+    expect(blocksOf(w.fake.trip(KEY), S.day2).map((b) => b.id)).toEqual([900, 211]);
+    expect(result).toEqual({
+      isError: false,
+      text: 'Moved Belem Tower from day 2026-05-03 to day 2026-05-04 of "Lisbon Getaway", at position 2.',
+    });
+  });
+
+  it.each<[string, Record<string, unknown>, number, string]>([
+    [
+      "wanderlog_move_block",
+      { block: "Aquarium", position: 1 },
+      S.places,
+      'Moved Aquarium to position 2 in "Places to visit" of "Lisbon Getaway".',
+    ],
+    [
+      "wanderlog_move_place",
+      { place_ref: "Belem Tower", target_section: "Food", position: 1 },
+      S.food,
+      'Moved Belem Tower from day 2026-05-03 to section "Food" at place position 2 in "Lisbon Getaway".',
+    ],
+    [
+      "wanderlog_reorder_places",
+      { place_ref: "Aquarium", section: "Places to visit", position: 1 },
+      S.places,
+      'Placed Aquarium at position 2 in section "Places to visit" of "Lisbon Getaway".',
+    ],
+  ])("%s says where it stands, not where it was put", async (tool, args, section, said) => {
+    const w = await world();
+    w.fake.editAfterNextAck(theirPlace(section, 0));
+
+    const result = await w.call(tool, { trip_key, ...args });
+
+    expect(result).toEqual({ isError: false, text: said });
+  });
+
+  it("wanderlog_reorder_sections says where the list stands", async () => {
+    const w = await world();
+    w.fake.editAfterNextAck([
+      {
+        p: ["itinerary", "sections", S.food],
+        li: { id: 900, type: "normal", mode: "placeList", heading: "Theirs", blocks: [] },
+      },
+    ]);
+
+    const result = await w.call("wanderlog_reorder_sections", {
+      trip_key,
+      section: "Sights",
+      position: 1,
+    });
+
+    expect(result).toEqual({
+      isError: false,
+      text: 'Placed custom section "Sights" at position 2 in "Lisbon Getaway".',
+    });
+  });
+
+  // A move to the end of a list stays one however the list has grown
+  it("does not name a neighbour that something has come between", async () => {
+    const w = await world();
+    closingSocket(1);
+    w.fake.editAsOtherClient(KEY, theirPlace(S.places, 2), 0);
+
+    const result = await w.call("wanderlog_move_block", {
+      trip_key,
+      block: "Belem Tower",
+      target_section: "Places to visit",
+      after: "Aquarium",
+    });
+
+    expect(result).toEqual({
+      isError: false,
+      text: 'Moved Belem Tower from day 2026-05-03 to "Places to visit" of "Lisbon Getaway", at position 4.',
+    });
+  });
+
+  it("does not claim a position for a list someone else removed", async () => {
+    const w = await world();
+    const sights = must(w.fake.trip(KEY).itinerary.sections[S.sights]);
+    w.fake.editAfterNextAck([{ p: ["itinerary", "sections", S.food], ld: sights }]);
+
+    const result = await w.call("wanderlog_reorder_sections", {
+      trip_key,
+      section: "Sights",
+      position: 1,
+    });
+
+    expect(result).toEqual({
+      isError: true,
+      text: 'The move could not be verified: the list "Sights" is no longer in the trip, so someone else seems to have removed it.\n\nCheck the trip with wanderlog_get_trip before doing anything else.',
+    });
+  });
+});
+
+/** A socket that is found closing at the nth op it is asked to send, and at no other. */
+function closingAtSend(...nths: number[]): void {
+  const prototype = ShareDBClient.prototype as unknown as { send: (frame: { a: string }) => void };
+  const { send } = prototype;
+  let sends = 0;
+  vi.spyOn(prototype, "send").mockImplementation(function (this: unknown, frame) {
+    if (frame.a === "op" && nths.includes(++sends)) {
+      throw new WanderlogError("WebSocket is not open", "ws_not_open");
+    }
+    send.call(this, frame);
+  });
+}
+
+/** The server answers the next op with an error frame in place of taking it. */
+function errorFrameForNextOp(answer: Record<string, unknown>): void {
+  const prototype = ShareDBClient.prototype as unknown as {
+    send: (frame: { a: string }) => void;
+    handleFrame: (frame: unknown) => void;
+  };
+  const { send } = prototype;
+  let answered = false;
+  vi.spyOn(prototype, "send").mockImplementation(function (this: typeof prototype, frame) {
+    if (frame.a === "op" && !answered) {
+      answered = true;
+      queueMicrotask(() => {
+        this.handleFrame(answer);
+      });
+      return;
+    }
+    send.call(this, frame);
+  });
+}
+
+/** Lets the first op go out, and fails every later one. */
+function failSendsAfterFirst(error: Error): void {
+  const prototype = ShareDBClient.prototype as unknown as { send: (frame: { a: string }) => void };
+  const { send } = prototype;
+  let sends = 0;
+  vi.spyOn(prototype, "send").mockImplementation(function (this: unknown, frame) {
+    if (frame.a === "op" && ++sends > 1) throw error;
+    send.call(this, frame);
+  });
+}
+
+describe("once a write has gone out", () => {
+  it("is not moved to another connection when the resend finds the socket closing", async () => {
+    const w = await world();
+    w.fake.loseNextOp();
+    closingAtSend(2);
+
+    const result = await addNote(w);
+
+    expect(result).toEqual(unconfirmed);
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  it("is not moved to another connection when the old one goes before the resend", async () => {
+    const w = await world();
+    w.fake.loseNextOp();
+    const client = w.ctx.pool.get(KEY);
+    const refresh = w.ctx.tripCache.refresh.bind(w.ctx.tripCache);
+    vi.spyOn(w.ctx.tripCache, "refresh").mockImplementationOnce(async (key, entry) => {
+      await refresh(key, entry);
+      const fresh = entry.client;
+      const fetchLog = fresh.fetchLog.bind(fresh);
+      vi.spyOn(fresh, "fetchLog").mockImplementationOnce(async (from) => {
+        const log = await fetchLog(from);
+        w.fake.dropConnections();
+        await until(() => !fresh.isSubscribed);
+        return log;
+      });
+    });
+
+    const result = await addNote(w);
+
+    expect(result).toEqual(unconfirmed);
+    expect(w.fake.ops).toHaveLength(1);
+    expect(client.isSubscribed).toBe(false);
+  });
+
+  // Throttled and then cut off: neither send can have been taken, so nothing is in doubt
+  it("claims no doubt when the resend finds the socket closing after only refusals", async () => {
+    const w = await world();
+    skipThrottleWaits();
+    w.fake.rateLimitNextOps();
+    closingAtSend(2, 3);
+
+    const result = await addNote(w);
+
+    expect(result).toEqual({ isError: true, text: "WebSocket is not open" });
+    w.expectTrip(untouched);
+  });
+
+  it.each(["rate_limited", "ws_send_failed"])(
+    "is still in doubt when every resend fails with %s",
+    async (code) => {
+      const w = await world();
+      skipThrottleWaits();
+      w.fake.loseNextOp();
+      failSendsAfterFirst(new WanderlogError("No luck", code));
+
+      expect(await addNote(w)).toEqual(unconfirmed);
+
+      expect(w.fake.ops).toHaveLength(1);
+    },
+  );
+
+  // ShareDB applies nothing before refusing a version as ahead, so that send cannot have arrived
+  it("claims no doubt when a refusal as ahead is followed by no connection", async () => {
+    const w = await world();
+    w.fake.refuseNextOpsAsAhead(1, { applied: false });
+    closingAtSend(2, 3);
+
+    const result = await addNote(w);
+
+    expect(result).toEqual({ isError: true, text: "WebSocket is not open" });
+    w.expectTrip(untouched);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["an error it cannot pin on a write", { error: { code: "ERR_X" } }],
+    ["a refusal with a bare code", { code: 4002 }],
+  ])("is made after all when the server answers %s and the trip lacks it", async (_, answer) => {
+    const w = await world();
+    errorFrameForNextOp(answer);
+
+    expect(await addNote(w)).toEqual(added);
+
+    w.expectTrip(untouched, ourNote);
+  });
+
+  it("is judged by the trip when the log stays throttled after trouble", async () => {
+    const w = await world();
+    const waits = skipThrottleWaits();
+    w.fake.dropOnNextOp({ applied: true });
+    w.fake.rateLimitNextFetches(3);
+
+    expect(await addNote(w)).toEqual(added);
+
+    expect(waits).toEqual([2_000, 4_000]);
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  // Moved there and back, the trip looks untouched: only the log can tell
+  it("is reported as saved twice, and not sent again, when the log holds it twice", async () => {
+    const w = await world();
+    w.fake.storeNextOpTwice({ inLog: true });
+
+    const write = submitOp(w.ctx, KEY, (_entry, submit) =>
+      submit([{ p: ["itinerary", "sections", S.places, "blocks", 0], lm: 1 }]),
+    );
+
+    await expect(write).rejects.toMatchObject({ code: "stored_twice" });
+    expect(w.fake.ops).toHaveLength(1);
+  });
+
+  it("keeps the cached trip when neither connection could send it", async () => {
+    const w = await world();
+    closingSocket(2);
+    expect((await addNote(w)).isError).toBe(true);
+    const subscribed = w.fake.subscribeCount;
+
+    await w.call("wanderlog_get_trip", { trip_key });
+
+    expect(w.fake.subscribeCount).toBe(subscribed);
+  });
+
+  // The server took it before refusing it, so a fresh write of it would add a second note
+  it("is not written afresh when a retry finds the socket closing", async () => {
+    const w = await world();
+    skipThrottleWaits();
+    w.fake.refuseNextOpsAsAhead(1, { applied: true });
+    closingAtSend(2);
+
+    expect(await addNote(w)).toEqual(added);
+
+    w.expectTrip(untouched, ourNote);
+    expect(w.fake.ops).toHaveLength(1);
+  });
+});
+
+describe("a trip that cannot be read again after trouble", () => {
+  it.each<[string, Error]>([
+    ["a failure of another kind", new WanderlogError("offline", "ws_error")],
+    ["an error that is not Wanderlog's", new Error("offline")],
+  ])("is asked again at once after %s", async (_, failure) => {
+    const w = await world();
+    const waits = skipThrottleWaits();
+    w.fake.dropOnNextOp({ applied: true });
+    const refresh = vi.spyOn(w.ctx.tripCache, "refresh").mockRejectedValue(failure);
+
+    expect(await addNote(w)).toEqual(unconfirmed);
+
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(waits).toEqual([]);
   });
 });

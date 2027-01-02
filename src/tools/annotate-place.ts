@@ -164,22 +164,9 @@ export async function annotatePlace(ctx: AppContext, args: Args): Promise<ToolRe
       }
 
       if (args.note) {
-        const current = findBlockById(entry.snapshot, blockId);
-        if (!current) throw new WanderlogError("Place moved or was removed", "stale_target");
-        const target = assertBlockAtPath(
-          entry.snapshot,
-          current.sectionIndex,
-          current.blockIndex,
-          blockId,
-        );
-        const path = [
-          "itinerary",
-          "sections",
-          current.sectionIndex,
-          "blocks",
-          current.blockIndex,
-          "text",
-        ];
+        // Nothing has been sent yet, so the place is still where it was resolved
+        const { sectionIndex, blockIndex, block: target } = resolved.match;
+        const path = ["itinerary", "sections", sectionIndex, "blocks", blockIndex, "text"];
         const stored = (target as { text?: RichText }).text;
         const change = buildNoteReplaceDelta(toDelta(stored), args.note);
         const textOps: Json0Op[] = [richTextEdit(path, stored, change)];

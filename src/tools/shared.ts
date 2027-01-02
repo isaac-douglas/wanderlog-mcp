@@ -572,10 +572,8 @@ export interface TargetSection {
 export function findTargetSection(trip: TripPlan, day?: string): TargetSection {
   if (day) {
     const daySection = resolveDay(trip, day);
-    const found = findDaySectionByDate(trip, daySection.date);
-    if (!found) {
-      throw new WanderlogValidationError(`Day ${day} not found in trip`);
-    }
+    // The date of a day of this trip, so there is a section for it
+    const found = defined(findDaySectionByDate(trip, daySection.date));
     return { index: found.index, section: found.section, label: `day ${daySection.date}` };
   }
   const places = findPlacesToVisitSection(trip);
@@ -851,9 +849,8 @@ export function isValidDate(dateStr: string): boolean {
   const month = Number(dateStr.slice(5, 7));
   const day = Number(dateStr.slice(8, 10));
   const date = new Date(Date.UTC(year, month - 1, day));
-  return (
-    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-  );
+  // A date that is not on the calendar rolls over into another one
+  return date.toISOString().startsWith(dateStr);
 }
 
 /**
@@ -940,7 +937,7 @@ export function validateDateRange(startDate: string, endDate: string): void {
  * plain text instead leaves part of the old note behind when it holds an image.
  */
 export function quillLength(delta: QuillDelta | undefined): number {
-  return (delta?.ops ?? []).reduce((total, op) => {
+  return deltaOps(delta).reduce((total, op) => {
     if (typeof op.insert === "string") return total + op.insert.length;
     return op.insert === undefined ? total : total + 1;
   }, 0);

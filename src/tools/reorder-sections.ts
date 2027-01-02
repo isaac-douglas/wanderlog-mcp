@@ -93,21 +93,32 @@ export async function reorderSections(ctx: AppContext, args: Args): Promise<Tool
       // The lists counted before the move: one put before the hidden unnamed list takes its
       // place as the protected one, and would be left out if they were told apart again
       const counted = new Set(customSections.map((item) => item.section.id));
-      const finalCustom = entry.snapshot.itinerary.sections.filter(({ id }) => counted.has(id));
-      if (!entry.othersChanged && finalCustom[args.position - 1]?.id !== source.section.id) {
+      const existed = new Set(trip.itinerary.sections.map(({ id }) => id));
+      // With any list that others have added meanwhile
+      const finalCustom = entry.snapshot.itinerary.sections.filter(
+        ({ id }, index) =>
+          counted.has(id) || (!existed.has(id) && isMovable(entry.snapshot, index)),
+      );
+      const position = finalCustom.findIndex(({ id }) => id === source.section.id) + 1;
+      const heading = headingLabel(source.section);
+      if (entry.othersChanged && position === 0) {
+        throw new WanderlogError(
+          `The move could not be verified: the list "${heading}" is no longer in the trip, so someone else seems to have removed it.`,
+          "move_verification_failed",
+          "Check the trip with wanderlog_get_trip before doing anything else.",
+        );
+      }
+      if (!entry.othersChanged && position !== args.position) {
         throw new WanderlogError(
           "Reordered custom list is not at the requested position",
           "stale_target",
         );
       }
-      return {
-        heading: headingLabel(source.section),
-        tripTitle: titleText(trip.title),
-      };
+      return { heading, position, tripTitle: titleText(trip.title) };
     });
 
     return textResult(
-      `Placed custom section "${result.heading}" at position ${String(args.position)} in "${result.tripTitle}".`,
+      `Placed custom section "${result.heading}" at position ${String(result.position)} in "${result.tripTitle}".`,
     );
   });
 }

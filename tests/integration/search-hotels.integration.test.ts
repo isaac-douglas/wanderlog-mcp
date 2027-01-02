@@ -44,7 +44,7 @@ describe("wanderlog_search_hotels (integration)", () => {
 
     expect(parsed.available_filters).toBeDefined();
     expect(typeof parsed.total_results).toBe("number");
-  }, 30_000);
+  }, 60_000);
 });
 
 // Also read-only. Live data changes between searches, so each reply is checked against itself

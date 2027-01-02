@@ -203,6 +203,15 @@ describe("editFlight: confirmation number and notes", () => {
     expect(sent).toEqual([]);
   });
 
+  it("changes nothing when clearing a confirmation number that is stored as null", async () => {
+    const trip = withFlight((f) => (f["confirmationNumber"] = null));
+
+    const { result, sent } = await edit({ confirmation_number: "" }, trip);
+
+    expect(reply(result)).toEqual(unchanged);
+    expect(sent).toEqual([]);
+  });
+
   it("rewrites existing notes as a text edit", async () => {
     const { sent } = await edit(
       { notes: "Gate C" },

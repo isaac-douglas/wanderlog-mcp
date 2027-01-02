@@ -57,6 +57,7 @@ Not tested: website UI edits, rate limiting, socket drop mid-write.
 - json0 has no move between lists, so it is `ld` plus `li` of the block as read. If someone edits that very item at the same moment their change is lost, and if two clients move it at once it ends up in both places. Edits to everything else are safe (`tests/unit/e2e/random-moves.test.ts`).
 - Assumed, confirm live: a booking cannot leave the Flights, Transit, Rental cars or Hotels list, and only notes and checklists go into Notes. `move_block` and `move_place` refuse both (a note or checklist among bookings may leave).
 - `move_block` and `move_place` look for a second copy even when `othersChanged` is set, so an item two clients moved at once is never reported as moved while it stands twice; the website's copy is found by its `previousIds`.
+- When others edited during a move or reorder, the position reported (and the list, and the neighbour named) is the one read from the trip after the write, not the one planned.
 
 ## Part of a name counts from the start of a word (2026-12-26)
 
@@ -104,6 +105,7 @@ What proves what:
 - **A copy older than the trip is known to be** (by the ack, the log or anything heard before) settles nothing, either way: an old copy lacks what was added and also what was removed from it. It is asked for again, and if it stays old the answer is "could not confirm". Without an ack, a change that is not there is looked for twice, 750 ms apart.
 - A missing write is sent once more only on the word of a readable log, and only if what it relies on is unchanged (`reanchorOps`). Without a log, a copy behind its own writes looks like a lost write, so the answer is "could not confirm". The resend keeps the first `src` and `seq`, so the server drops it if the edit is there after all; once the log shows the edit was taken and the trip lacks it, it goes as a new one, or it would only be acked again.
 - A socket found closing when a first send is about to go out is replaced, once, as nothing went out on it. A throttled read of the trip is tried again after 2 s.
+- A resend that finds no connection, fails to go out or is throttled to the end is reported as "could not confirm" if an earlier send may have reached the server. A throttled or unsent one cannot have, nor can one refused as `version_ahead`, so after only those the resend's own error is passed on.
 - A connection lost while waiting to retry counts as an unknown outcome. One lost between the steps of a call is replaced, and the next step, not yet sent, is written for the trip as it then reads.
 - "Wanderlog did not save this change" is said only when nothing went out, or after an ack whose version the copy without it has reached. A send never acked ends as done or "could not confirm". A rejection is Wanderlog's own word and is passed on, always with advice to look before trying again.
 - **A throttled fetch** (code 4001) is asked again after 2 and 4 s. If it is still throttled after a clean ack, the ack is trusted: throttling never fails a write or sends it twice.

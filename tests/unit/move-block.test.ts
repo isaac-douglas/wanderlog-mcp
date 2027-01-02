@@ -319,6 +319,20 @@ describe("moveBlock reference and safety errors", () => {
     expect(fake.submittedOps).toHaveLength(0);
   });
 
+  it("does not drop what follows a line break in a reference with an order", async () => {
+    const fake = makeFakeContext(fixture());
+
+    const result = await moveBlock(fake.ctx, {
+      trip_key: "trip",
+      block: "1st Alpha walk\nBravo Cafe",
+      position: 1,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(must(result.content[0]).text).toContain("No itinerary block matching");
+    expect(fake.submittedOps).toHaveLength(0);
+  });
+
   it("returns candidates for an ambiguous source", async () => {
     const trip = fixture();
     must(trip.itinerary.sections[1]).blocks.push(place(105, "Alpha Museum"));

@@ -88,6 +88,7 @@ describe("isValidDate", () => {
     expect(isValidDate("2026-13-01")).toBe(false); // invalid month
     expect(isValidDate("2026-05-32")).toBe(false); // invalid day
     expect(isValidDate("abc")).toBe(false);
+    expect(isValidDate("2026-05-03T10:00")).toBe(false); // a time is not part of a date
   });
 });
 
