@@ -39,3 +39,8 @@ The mutation ratchet (`npm run test:mutation -- src/path.ts`, limits in `mutatio
 
 - `headingLabel`, the `""` default of `type` to other text: neither is a kind of booking section.
 - `describeTimes`, `end < start` to `<=`: every caller that gives both times has refused equal ones.
+
+## src/tools/annotate-place.ts
+
+- The codes `"place_ref_not_found"` and `"stale_target"` given to `WanderlogError`: a tool result carries only the message and hint, and nothing here branches on these codes.
+- `"startTime" in existingBlock` and `"endTime" in existingBlock` to `true`: `od` is then `undefined`, which is dropped from the op as it is sent.
