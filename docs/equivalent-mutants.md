@@ -34,3 +34,8 @@ The mutation ratchet (`npm run test:mutation -- src/path.ts`, limits in `mutatio
 - The two `"unclear"` strings given to `found`, in `compareValue` and for an item moved elsewhere: `verifyOps` reads anything that is neither all `"present"` nor all `"missing"` as `"unclear"`.
 - `sameKey`, `index < 0` to `false`, and `reanchorOps`, `found === undefined` to `false`: the path then leads to nothing, and the last step refuses a path that does.
 - `lastKey`, `index !== undefined` to `true`: nothing is at an undefined index, so the item is not the same there either.
+
+## src/tools/shared.ts
+
+- `headingLabel`, the `""` default of `type` to other text: neither is a kind of booking section.
+- `describeTimes`, `end < start` to `<=`: every caller that gives both times has refused equal ones.
