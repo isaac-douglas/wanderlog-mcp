@@ -24,7 +24,7 @@ import { requestSignal } from "../../../src/cancellation.ts";
 import { WanderlogError } from "../../../src/errors.ts";
 import { submitOp } from "../../../src/tools/shared.ts";
 import { ShareDBClient } from "../../../src/transport/sharedb.ts";
-import type { TripPlan } from "../../../src/types.ts";
+import type { Block, TripPlan } from "../../../src/types.ts";
 
 beforeEach(skipLagWaits);
 
@@ -1287,6 +1287,136 @@ describe("the position a move reports when someone else was writing", () => {
     expect(result).toEqual({
       isError: false,
       text: 'Placed custom section "Sights" at position 2 in "Lisbon Getaway".',
+    });
+  });
+
+  // Their move is of the item as ours left it: first in the list it was put in
+  const movedOn = (from: number, to: number, block: Block) => [
+    { p: ["itinerary", "sections", from, "blocks", 0], ld: block },
+    { p: ["itinerary", "sections", to, "blocks", 0], li: block },
+  ];
+  const tower = () => must(blocksOf(lisbonTrip(), S.day1)[0]);
+  const aquarium = () => must(blocksOf(lisbonTrip(), S.places)[1]);
+
+  it.each<[string, Record<string, unknown>, ReturnType<typeof movedOn>, string]>([
+    [
+      "wanderlog_move_place",
+      { place_ref: "Belem Tower", target_section: "Food" },
+      movedOn(S.food, S.sights, tower()),
+      'Moved Belem Tower from day 2026-05-03 to section "Sights" at place position 1 in "Lisbon Getaway".',
+    ],
+    [
+      "wanderlog_reorder_places",
+      { place_ref: "Aquarium", section: "Places to visit", position: 1 },
+      movedOn(S.places, S.food, aquarium()),
+      'Placed Aquarium at position 1 in section "Food" of "Lisbon Getaway".',
+    ],
+  ])("%s names the list someone else took it on to", async (tool, args, theirs, said) => {
+    const w = await world();
+    w.fake.editAfterNextAck(theirs);
+
+    const result = await w.call(tool, { trip_key, ...args });
+
+    expect(result).toEqual({ isError: false, text: said });
+  });
+
+  it.each<[string, Record<string, unknown>, number, string]>([
+    [
+      "wanderlog_move_place",
+      { place_ref: "Belem Tower", target_section: "Food" },
+      S.food,
+      'Moved Belem Tower from day 2026-05-03 to section "Food" at place position 1 in "Lisbon Getaway".',
+    ],
+    [
+      "wanderlog_reorder_places",
+      { place_ref: "Aquarium", section: "Places to visit", position: 1 },
+      S.places,
+      'Placed Aquarium at position 1 in section "Places to visit" of "Lisbon Getaway".',
+    ],
+  ])("%s keeps the list's name as the call knew it", async (tool, args, section, said) => {
+    const w = await world();
+    const { heading } = must(lisbonTrip().itinerary.sections[section]);
+    w.fake.editAfterNextAck([
+      { p: ["itinerary", "sections", section, "heading"], od: heading, oi: "Renamed" },
+    ]);
+
+    const result = await w.call(tool, { trip_key, ...args });
+
+    expect(result).toEqual({ isError: false, text: said });
+  });
+
+  it("counts only places in the position of a reordered place", async () => {
+    const w = await world();
+    w.fake.editAfterNextAck(theirNote(S.places));
+
+    const result = await w.call("wanderlog_reorder_places", {
+      trip_key,
+      place_ref: "Aquarium",
+      section: "Places to visit",
+      position: 1,
+    });
+
+    expect(result).toEqual({
+      isError: false,
+      text: 'Placed Aquarium at position 1 in section "Places to visit" of "Lisbon Getaway".',
+    });
+  });
+
+  it.each<[Record<string, unknown>, string]>([
+    [
+      { block: "Belem Tower", target_section: "Places to visit", before: "Aquarium" },
+      'Moved Belem Tower from day 2026-05-03 to "Places to visit" of "Lisbon Getaway", at position 2, before Aquarium.',
+    ],
+    [
+      { block: "Belem Tower", target_section: "Places to visit", after: "Castle" },
+      'Moved Belem Tower from day 2026-05-03 to "Places to visit" of "Lisbon Getaway", at position 2, after Castle.',
+    ],
+    [
+      { block: "Castle", after: "Aquarium" },
+      'Moved Castle to position 2 in "Places to visit" of "Lisbon Getaway", after Aquarium.',
+    ],
+  ])("still names a neighbour it was put next to: %o", async (args, said) => {
+    const w = await world();
+    w.fake.editAfterNextAck(theirNote(S.food));
+
+    const result = await w.call("wanderlog_move_block", { trip_key, ...args });
+
+    expect(result).toEqual({ isError: false, text: said });
+  });
+
+  const theirSection = (type: string, mode: string) => [
+    {
+      p: ["itinerary", "sections", S.food],
+      li: { id: 900, type, mode, heading: "Theirs", blocks: [] },
+    },
+  ];
+
+  it.each<[string, Parameters<W["fake"]["editAfterNextAck"]>[0]]>([
+    ["someone else added a section that is no list", theirSection("textOnly", "placeList")],
+    // Counted as it was when the call was made, though it is no longer the protected list
+    [
+      "someone else renamed the default list",
+      [
+        {
+          p: ["itinerary", "sections", S.places, "heading"],
+          od: "Places to visit",
+          oi: "Later",
+        },
+      ],
+    ],
+  ])("wanderlog_reorder_sections counts only its lists when %s", async (_case, theirs) => {
+    const w = await world();
+    w.fake.editAfterNextAck(theirs);
+
+    const result = await w.call("wanderlog_reorder_sections", {
+      trip_key,
+      section: "Sights",
+      position: 1,
+    });
+
+    expect(result).toEqual({
+      isError: false,
+      text: 'Placed custom section "Sights" at position 1 in "Lisbon Getaway".',
     });
   });
 

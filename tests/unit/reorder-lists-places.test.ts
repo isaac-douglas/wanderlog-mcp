@@ -261,6 +261,25 @@ describe("reorder_places replies", () => {
     expect(reply(result)).toEqual(failure("Reordered place is not at the requested position"));
   });
 
+  it("reports a place that went from a list now too short for the position", async () => {
+    const world = toolContext(lisbonTrip(), {
+      apply: (snapshot, ops) => {
+        const after = applyOp(snapshot, ops);
+        must(after.itinerary.sections[S.places]).blocks.pop();
+        return after;
+      },
+    });
+
+    const result = await reorderPlaces(world.ctx, {
+      trip_key: "T",
+      section: "places",
+      place_ref: "Castle",
+      position: 2,
+    });
+
+    expect(reply(result)).toEqual(failure("Reordered place is not at the requested position"));
+  });
+
   it("reports a section that vanished while reordering", async () => {
     const world = toolContext(lisbonTrip(), {
       apply: (snapshot) => ({ ...snapshot, itinerary: { sections: [] } }),

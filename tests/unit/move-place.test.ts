@@ -331,6 +331,12 @@ describe("move_place replies and ops", () => {
       lisbonTrip(),
       "Destination position must be an integer from 1 to 1; received 2.",
     ],
+    [
+      "a position that only notes and checklists would make room for",
+      { place_ref: "Castle", target_day: "day 1", position: 4 },
+      lisbonTrip(),
+      "Destination position must be an integer from 1 to 3; received 4.",
+    ],
   ])("refuses %s", async (_case, args, trip, message) => {
     const { result, submitted } = await move(args, trip);
 

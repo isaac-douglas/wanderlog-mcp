@@ -50,3 +50,7 @@ The mutation ratchet (`npm run test:mutation -- src/path.ts`, limits in `mutatio
 ## src/tools/edit-flight.ts
 
 - The codes `"stale_target"` and `"flight_ref_not_found"` given to `WanderlogError`: a tool result carries only the message and hint, and nothing here branches on these codes.
+
+## src/tools/move-block.ts, move-place.ts, reorder-places.ts, reorder-sections.ts
+
+- The codes `"move_verification_failed"` and `"stale_target"` given to `WanderlogError` by the checks after a move: a tool result carries only the message and hint, and nothing here branches on these codes.

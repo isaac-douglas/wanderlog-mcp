@@ -173,14 +173,14 @@ function buildMove(
   const originalBlock = structuredClone(source.block);
   const order = source.section.blocks.map((block) => block.id);
   const moved = !same || destinationIndex !== sourceIndex;
-  const outcome: MoveOutcome = {
+  // Where it ended up is read from the trip, below
+  const outcome: Omit<MoveOutcome, "toPosition"> = {
     moved,
     blockName: blockName(source.block),
     sourceLabel: placeLabel(source.section),
     sectionLabel: placeLabel(destination.section),
     tripTitle: titleText(trip.title),
     fromPosition: sourceIndex + 1,
-    toPosition: destinationIndex + 1,
     across: !same,
     beside: target ? `, ${relation} ${blockName(target.block)}` : "",
   };

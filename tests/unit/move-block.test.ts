@@ -417,7 +417,14 @@ const NOT_VERIFIED =
 
 describe("moveBlock replies", () => {
   const move = async (
-    args: { block: string; position?: number; before?: string; after?: string },
+    args: {
+      block: string;
+      position?: number;
+      before?: string;
+      after?: string;
+      target_day?: string;
+      target_section?: string;
+    },
     trip = lisbonTrip(),
   ) => {
     const world = toolContext(trip);
@@ -483,6 +490,16 @@ describe("moveBlock replies", () => {
       "two destinations",
       { block: "Castle", position: 1, before: "Aquarium" },
       "Provide exactly one of position, before, or after.",
+    ],
+    [
+      "two places on another day",
+      { block: "Castle", position: 1, before: "Belem Tower", target_day: "day 1" },
+      "Provide exactly one of position, before, or after.",
+    ],
+    [
+      "two places and two destinations",
+      { block: "Castle", position: 1, after: "Aquarium", target_day: "day 1", target_section: "x" },
+      "Provide exactly one of position, before, or after. Provide at most one of target_day and target_section.",
     ],
   ])("refuses %s", async (_case, args, message) => {
     const { result, submitted } = await move(args);
